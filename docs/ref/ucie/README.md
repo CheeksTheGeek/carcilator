@@ -204,6 +204,10 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 * `advrep` / `advrev`: two Rust dies as an x64 Advanced Package link (self mode of the foreign module) with a failed lane (TD_P[5] / TD_P[7]) that is repaired onto TRD_P[0], with and
   without a reversed board: **the lane repair runs** (the reference module is Standard Package x16 and has no repair; Standard Package width degrade is exercised in
   `crates/ucie/tests/train.rs` and `clean.rs` between Rust dies, not under Carcilator, see section 8).
+* `adv` (round 7c, `-G LANES=64 -G ADV=1`): the Rust Advanced Package x64 die against the **SystemVerilog x64 module** (`N = 64` data lanes + 4 redundant lanes, redundant clock / Valid pins). Channel defects on the clock, track and
+  Valid pins are injected with `+UCIE_PINDEF_SV=` / `+UCIE_PINDEF_RUST=` (module -> Rust die / Rust die -> module; in self mode `_AB` / `_BA`), e.g. `ckp:lo,trk:hi,vld:lo,short=ckp+ckn`; the checker is told the same defects and judges
+  UC-CR1 .. UC-CR7 from the pins and the sideband messages (`ckchk.rs`). The PASS line has `ckrep_tx / ckrep_rx / valrep_tx / valrep_rx` (the Rust die's own repairs) and `reg_extra` (the read of 9.5.3.39). Faults 214 .. 220 = CR1 .. CR7.
+  Not modelled by the x64 module: data lane repair (a failed data lane goes to TRAINERROR) and sideband repair (4.5.3.2).
 
 ## 6. Rules and negatives
 

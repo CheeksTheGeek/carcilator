@@ -64,6 +64,8 @@
 
 module ucie_die #(
   parameter integer N = 16,
+  parameter integer R = (N >= 32) ? 4 : 0,    // redundant data lanes of an Advanced Package module (4 for x64)
+  parameter integer NT = N + R,
   parameter integer MS = 20000,       // ticks in one millisecond of the timers (spec: 8,000,000)
   parameter integer MAXRATE = 1,      // 0: 4 GT/s, 1: 8 GT/s
   parameter integer CONT = 0,         // request continuous clock mode
@@ -75,22 +77,29 @@ module ucie_die #(
   input  wire         rst_n,
   input  wire         rx_sb_d,
   input  wire         rx_sb_ck,
-  input  wire [N-1:0] rx_data,
+  input  wire [NT-1:0] rx_data,
   input  wire         rx_vld,
   input  wire         rx_ckp,
   input  wire         rx_ckn,
   input  wire         rx_trk,
+  input  wire         rx_rdck,     // Advanced Package: redundant clock / track receiver and redundant Valid receiver
+  input  wire         rx_rdvld,
   output reg          tx_sb_d,
   output reg          tx_sb_ck,
-  output reg  [N-1:0] tx_data,
+  output reg  [NT-1:0] tx_data,
   output reg          tx_vld,
   output reg          tx_ckp,
   output reg          tx_ckn,
   output reg          tx_trk,
-  output reg  [N-1:0] tx_data_oe,   // per-lane output enable: 0 = the lane is tri-stated (Z)
+  output reg          tx_rdck,
+  output reg          tx_rdvld,
+  output reg  [NT-1:0] tx_data_oe,   // per-lane output enable: 0 = the lane is tri-stated (Z)
   output reg          tx_vld_oe,
   output reg          tx_ck_oe,
+  output reg          tx_ckn_oe,   // (Advanced Package: the clock pins are enabled one at a time)
   output reg          tx_trk_oe,
+  output reg          tx_rdck_oe,
+  output reg          tx_rdvld_oe,
   output reg  [7:0]   mon_state,
   output reg  [31:0]  st_blocks_tx,
   output reg  [31:0]  st_blocks_rx,
@@ -298,8 +307,53 @@ module ucie_die #(
 
   // ---- mainband receive ----------------------------------------------------------------------------------------------------------
   reg rx_ckp_q; reg rx_known_q;
-  integer c_edges [0:2]; integer c_quiet [0:2]; reg c_prev [0:2]; integer c_best [0:2]; integer c_run [0:2];
+  integer c_edges [0:3]; integer c_quiet [0:3]; reg c_prev [0:3]; integer c_best [0:3]; integer c_run [0:3];
   reg [7:0] v_hist; integer v_n; integer v_best, v_run;
+  reg [7:0] v2_hist; integer v2_n; integer v2_best, v2_run;
+
+  // ---- Advanced Package clock / track / Valid repair (UCIe 4.0 4.3.4 .. 4.3.7, 4.5.3.3.3, 4.5.3.3.4), written from the text -----------------------------------------
+  // pins are numbered like the rounds of 4.5.3.3.3: 0 CKP, 1 CKN, 2 RDCK (redundant clock), 3 TRK; the {result resp} MsgInfo has CKP, CKN, TRK, RDCK at bits 0, 1, 2, 3
+  localparam ADVP = (N >= 32);
+  reg [1:0] cr_pin; integer cr_round, cr_chk; reg cr_phase; reg [15:0] cr_log [0:3]; reg [1:0] cr_bad; reg [1:0] cr_enc;
+  reg [1:0] tx_rm_ckp, tx_rm_ckn, tx_rm_trk, rx_rm_ckp, rx_rm_ckn, rx_rm_trk;
+  reg tx_vrep, rx_vrep; reg vp_pin; reg vcr_phase; integer vcr_round; reg [1:0] vcr_log0;
+  reg l_ckp, l_ckn, l_rdck, l_trk, l_vld, l_rdvld;
+  reg [3:0] r_txck, r_rxck; reg [1:0] r_txv, r_rxv;
+  reg jc, jv, jid; integer jp0, rkk;
+  reg [3:0] lvv, lve, ph_v, ph_e; reg vv, ve, rvv, rve;
+  reg [3:0] cp_good; reg cp_short; integer cp_need;
+  task adv_reset;
+    begin
+      cr_round = 0; cr_chk = 0; cr_phase = 0; cr_pin = 0; cr_bad = 0; cr_enc = 0;
+      tx_rm_ckp = 0; tx_rm_ckn = 1; tx_rm_trk = 3; rx_rm_ckp = 0; rx_rm_ckn = 1; rx_rm_trk = 3;
+      r_txck = 4'hf; r_rxck = 4'hf; r_txv = 2'b11; r_rxv = 2'b11;
+      tx_vrep = 0; rx_vrep = 0; vp_pin = 0; vcr_phase = 0; vcr_round = 0; vcr_log0 = 0;
+    end
+  endtask
+  function automatic pick_rx(input [1:0] p);
+    pick_rx = (p == 2'd0) ? rx_ckp : (p == 2'd1) ? rx_ckn : (p == 2'd2) ? rx_rdck : rx_trk;
+  endfunction
+  function automatic [1:0] wbit(input [1:0] p);
+    wbit = (p == 2'd0) ? 2'd0 : (p == 2'd1) ? 2'd1 : (p == 2'd2) ? 2'd3 : 2'd2;
+  endfunction
+  // MBINIT.REPAIRCLK steps 5, 10, 15, 20, 21: the plan from the four logs; returns the next program counter
+  task clk_plan(output integer nxt);
+    integer r; reg [3:0] lg; reg [3:0] ownb; integer nbad; reg [1:0] who;
+    begin
+      cp_short = 0; nbad = 0; who = 0;
+      for (r = 0; r < 4; r = r + 1) begin
+        lg = cr_log[r][3:0]; ownb = 4'b0001 << wbit(r[1:0]);
+        cp_good[r] = (lg == ownb);
+        if (lg == 4'b1111) cp_short = 1;
+        if (r != 2 && lg != ownb) begin nbad = nbad + 1; who = r[1:0]; end
+      end
+      nxt = L_CLK_DONE;
+      if (cp_short || nbad > 1 || (nbad == 1 && !cp_good[2])) begin to_trainerror(); nxt = PROG_LEN; end
+      else if (nbad == 1) begin cr_bad = who; nxt = L_CLK_APPLY; end
+      else if (FAULT == 216) begin cr_bad = 2'd0; nxt = L_CLK_APPLY; end
+      cr_enc = (cr_bad == 2'd3) ? 2'd2 : cr_bad;
+    end
+  endtask
   reg [15:0] id_hist [0:N-1]; integer id_since [0:N-1]; integer id_run [0:N-1]; integer id_best [0:N-1];
   reg [22:0] rlf [0:N-1]; integer lane_err [0:N-1];
   integer rblk_k; reg rblk_on; reg [7:0] rblk_b [0:N-1];
@@ -443,7 +497,7 @@ module ucie_die #(
         default: tidle = 3;
       endcase
       if (s == S_RESET || s == S_TRAINERROR || s == S_PHYRETRAIN) cont_run = 0;
-      if (s == S_RESET) begin sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0; end
+      if (s == S_RESET) begin sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0; adv_reset(); end
       if (s == S_MBTRAIN_RXCLKCAL) cont_run = cont_neg;
       alt_park = (s == S_ACTIVE);
       grid_set = 0;
@@ -467,8 +521,8 @@ module ucie_die #(
   task rx_clear;
     integer q;
     begin
-      for (q = 0; q < 3; q = q + 1) begin c_best[q] = 0; c_run[q] = 0; end
-      v_best = 0; v_run = 0;
+      for (q = 0; q < 4; q = q + 1) begin c_best[q] = 0; c_run[q] = 0; end
+      v_best = 0; v_run = 0; v2_best = 0; v2_run = 0;
       for (q = 0; q < N; q = q + 1) begin id_best[q] = 0; id_run[q] = 0; id_since[q] = 0; lane_err[q] = 0; rlf[q] = seed_of(q); end
       rblk_on = 0;
     end
@@ -1705,6 +1759,8 @@ module ucie_die #(
         end
         // Header Log 2 (9.5.3.8): Parameter Exchange Successful, Flit Format
         if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E00F) | lnk_hw(1);
+        // Clock, Track, Valid and Sideband Repair (9.5.3.39, Advanced Package): TRDCK_P, RRDCK_P, TRDVLD_P, RRDVLD_P; the sideband repair fields stay 0
+        if (ADVP && b == 2'd1 && o == 16'h1134) sv_rg_read = {20'd0, r_rxv, r_txv, r_rxck, r_txck};
       end
     end
   endfunction
@@ -2152,9 +2208,23 @@ module ucie_die #(
           rdata[14] = (SBFE != 0) && data[14];
           if (FAULT == 11) rdata[3:0] = (neg_rate == 0) ? 4'd1 : 4'd0;
         end
-        16'hA503, 16'hA509, 16'hA50E, 16'h8502: rx_clear();
-        16'hA504: rinfo = {13'd0, (c_best[2] >= 16), (c_best[1] >= 16), (c_best[0] >= 16)};
-        16'hA50A: rinfo = {15'd0, (v_best >= 16)};
+        16'hA503, 16'hA506, 16'hA509, 16'hA50E, 16'h8502: rx_clear();
+        16'hA504, 16'hA507: begin
+          rinfo = {12'd0, (c_best[3] >= 16), (c_best[2] >= 16), (c_best[1] >= 16), (c_best[0] >= 16)};
+          if (FAULT == 215 && {code, sub} == 16'hA504) rinfo[1] = ~rinfo[1];
+        end
+        16'hA505: begin
+          // 4.3.4: the Receiver applies the repair the Transmitter announced (0: RCKP_L, 1: RCKN_L, 2: RTRK_L)
+          r_rxck = info[3:0];
+          if (info[3:0] == 4'd0) begin rx_rm_ckp = 2'd1; rx_rm_ckn = 2'd2; rx_rm_trk = 2'd3; end
+          if (info[3:0] == 4'd1) begin rx_rm_ckp = 2'd0; rx_rm_ckn = 2'd2; rx_rm_trk = 2'd3; end
+          if (info[3:0] == 4'd2) begin rx_rm_ckp = 2'd0; rx_rm_ckn = 2'd1; rx_rm_trk = 2'd2; end
+        end
+        16'hA50A: begin
+          rinfo = {14'd0, (v2_best >= 16), (v_best >= 16)};
+          if (FAULT == 220) rinfo[0] = ~rinfo[0];
+        end
+        16'hA50B: if (info[1:0] == 2'd0) begin rx_vrep = 1; r_rxv = 2'b00; end
         16'hA50F: begin
           r = lane_results(1'b1); rdata = r; rhas = 1'b1;
           rinfo = {11'd0, ((popc({{(64-N){1'b0}}, r[N-1:0]}) * 2) > N), 4'd0};
@@ -2279,12 +2349,50 @@ module ucie_die #(
       if (out_pc == L_SBFE) sbtx_mtp = (SBFE != 0) && data[0];
       case (post)
         P_PARAM: begin neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE; cont_neg = data[9]; sfes_neg = data[14]; if (!data[14] && FAULT != 166) nxt = out_pc + 2; end
-        P_CLK_PAT: job_start(J_CLK);
-        P_VAL_PAT: job_start(J_VAL);
+        P_CLK_PAT: begin
+          if (ADVP) cr_pin = cr_phase ? ((cr_chk == 0) ? 2'd0 : (cr_chk == 1) ? 2'd1 : 2'd3) : cr_round[1:0];
+          job_start(J_CLK);
+        end
+        P_CLK_CHK_PAT: begin cr_pin = (cr_chk == 0) ? 2'd0 : (cr_chk == 1) ? 2'd1 : 2'd3; job_start(J_CLK); end
+        P_VAL_PAT: begin vp_pin = ADVP && !vcr_phase && (vcr_round == 1); job_start(J_VAL); end
         P_ID_PAT: job_start(J_ID);
         P_LFSR_PAT: begin for (q = 0; q < N; q = q + 1) tlf[q] = seed_of(q); job_start(J_LFSR); end
-        P_CLK_CHECK: if (info[2:0] != 3'b111) to_trainerror();
-        P_VAL_CHECK: if (!info[0]) to_trainerror();
+        P_CLK_CHECK: begin
+          if (!ADVP) begin
+            if (info[2:0] != 3'b111) to_trainerror();
+            nxt = L_CLK_DONE;
+          end else begin
+            cr_log[cr_round] = info; cr_round = cr_round + 1;
+            if (cr_round < 4) nxt = L_CLK_INIT; else clk_plan(nxt);
+          end
+        end
+        P_CLK_APPLY: begin
+          if (FAULT != 217) begin
+            if (cr_bad == 2'd0) begin tx_rm_ckp = 2'd1; tx_rm_ckn = 2'd2; tx_rm_trk = 2'd3; end
+            if (cr_bad == 2'd1) begin tx_rm_ckp = 2'd0; tx_rm_ckn = 2'd2; tx_rm_trk = 2'd3; end
+            if (cr_bad == 2'd3) begin tx_rm_ckp = 2'd0; tx_rm_ckn = 2'd1; tx_rm_trk = 2'd2; end
+          end
+          cr_phase = 1; cr_chk = 0; r_txck = {2'b00, cr_enc};
+        end
+        P_CLK_CHK_RES: begin
+          // 4.5.3.3.3 step 22: successful only if the pattern was detected only on the Receiver of the repaired lane
+          if (!((cr_chk == 0) ? (info[2:0] == 3'b001) : (cr_chk == 1) ? (info[2:0] == 3'b010) : (info[2:0] == 3'b100)) || (FAULT == 218 && cr_chk == 0)) begin r_txck = 4'd7; to_trainerror(); nxt = PROG_LEN; end
+          else begin cr_chk = cr_chk + 1; nxt = (cr_chk < 3) ? L_CLK_CHK : L_CLK_DONE; end
+        end
+        P_VAL_CHECK: begin
+          if (!ADVP) begin
+            if (!info[0]) to_trainerror();
+            nxt = L_VAL_DONE;
+          end else if (vcr_phase) begin
+            if (!(info[0] && !info[1])) begin to_trainerror(); nxt = PROG_LEN; end else nxt = L_VAL_DONE;
+          end else if (vcr_round == 0) begin vcr_log0 = info[1:0]; vcr_round = 1; nxt = L_VAL_INIT; end
+          else begin
+            if (vcr_log0 == 2'b01) nxt = L_VAL_DONE;
+            else if (vcr_log0 == 2'b00 && info[1:0] == 2'b10) nxt = L_VAL_APPLY;
+            else begin to_trainerror(); nxt = PROG_LEN; end
+          end
+        end
+        P_VAL_APPLY: begin tx_vrep = 1; r_txv = 2'b00; vcr_phase = 1; nxt = L_VAL_INIT; end
         P_REV_DECIDE: begin
           if ((popc({{(64-N){1'b0}}, data[N-1:0]}) * 2) > N) nxt = L_REV_DONE;
           else if (!rev_tried) begin rev_tried = 1; tx_rev = 1; nxt = L_REV_TEST; end
@@ -2293,8 +2401,13 @@ module ucie_die #(
         P_RMB_RESULT: test_results = data;
         P_RMB_DECIDE: begin
           // failures among the lanes in use give the lane map code of this Transmitter; "Degrade not possible" ends in TRAINERROR
+          if (ADVP) begin
+            // Advanced Package: no failed lane, no repair (4.5.3.3.6; the data lane repair of the Advanced Package is not modelled by this module)
+            if (((~test_results[N-1:0]) & tx_func) != {N{1'b0}}) begin to_trainerror(); nxt = PROG_LEN; end else nxt = L_RMB_END;
+          end else begin
           if (((~test_results[N-1:0]) & tx_func) != {N{1'b0}}) my_code = std_code((~test_results[N-1:0]) & tx_func);
           if (my_code == 3'd0) to_trainerror(); else nxt = L_RMB_DEGRADE;
+          end
         end
         P_DEGRADE: begin
           deg_mine_done = 1;
@@ -2340,11 +2453,11 @@ module ucie_die #(
       def_valid = 0; def_code = 0; def_sub = 0; def_info = 0; def_data = 0; def_has = 0; def_t = 0;
       tidle = 0; ui_ticks = 2; ui_tk = 0; job = J_NONE; job_left = 0; job_pos = 0; clk_st = 0; pre_left = 0; ckp_r = 0; post_left = 0; park_next = 1; cont_run = 0;
       q_n = 0; blk_on = 0; blk_pos = 0; last_bits = 0; ui_count = 0; grid = 0; grid_set = 0; alt_park = 0; tx_blk_n = 0;
-      rx_ckp_q = 0; rx_known_q = 0; v_hist = 0; v_n = 0; cmp_lfsr = 0; rx_framing_err = 0; rx_blk_n = 0; rblk_k = 0; rblk_on = 0;
-      for (i = 0; i < 3; i = i + 1) begin c_edges[i] = 0; c_quiet[i] = 0; c_prev[i] = 0; end
+      rx_ckp_q = 0; rx_known_q = 0; v_hist = 0; v_n = 0; v2_hist = 0; v2_n = 0; adv_reset(); cmp_lfsr = 0; rx_framing_err = 0; rx_blk_n = 0; rblk_k = 0; rblk_on = 0;
+      for (i = 0; i < 4; i = i + 1) begin c_edges[i] = 0; c_quiet[i] = 0; c_prev[i] = 0; end
       for (i = 0; i < N; i = i + 1) begin tlf[i] = seed_of(i); end
       rx_clear();
-      tx_sb_d = 0; tx_sb_ck = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0;
+      tx_sb_d = 0; tx_sb_ck = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0; tx_rdck = 0; tx_rdvld = 0; tx_rdck_oe = 0; tx_rdvld_oe = 0; tx_ckn_oe = 0;
       st_x = 0; st_y = 0; mon_state = S_RESET; st_blocks_tx = 0; st_blocks_rx = 0; st_blocks_bad = 0; st_crc_err = 0; st_replays = 0; st_flits_tx = 0; mon_ifc = 0;
       ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0; nrt = 0; nf_seen = 0; nf_down = 0; f208 = 0; f209 = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
@@ -2533,9 +2646,13 @@ module ucie_die #(
       rx_ck_q = (rx_sb_ck === 1'b1);
 
       // ================= mainband receive =================
-      // clock repair pattern bursts on CKP, CKN, TRK
-      for (k = 0; k < 3; k = k + 1) begin
-        bit_v = (k == 0) ? (rx_ckp === 1'b1) : (k == 1) ? (rx_ckn === 1'b1) : (rx_trk === 1'b1);
+      // the pins as the logical lanes of the repaired Receiver (4.3.4, 4.3.7)
+      l_ckp = pick_rx(rx_rm_ckp); l_ckn = pick_rx(rx_rm_ckn); l_trk = pick_rx(rx_rm_trk);
+      l_rdck = (rx_rm_ckp == 2'd2 || rx_rm_ckn == 2'd2 || rx_rm_trk == 2'd2) ? 1'bz : rx_rdck;
+      l_vld = rx_vrep ? rx_rdvld : rx_vld; l_rdvld = rx_vrep ? 1'bz : rx_rdvld;
+      // clock repair pattern bursts on CKP, CKN, TRK and the redundant clock
+      for (k = 0; k < 4; k = k + 1) begin
+        bit_v = (k == 0) ? (l_ckp === 1'b1) : (k == 1) ? (l_ckn === 1'b1) : (k == 2) ? (l_trk === 1'b1) : (l_rdck === 1'b1);
         if (bit_v != c_prev[k]) begin c_edges[k] = c_edges[k] + 1; c_quiet[k] = 0; end
         else begin
           c_quiet[k] = c_quiet[k] + 1;
@@ -2547,12 +2664,17 @@ module ucie_die #(
         end
         c_prev[k] = bit_v;
       end
-      edge_now = (rx_ckp === 1'b1 || rx_ckp === 1'b0) && rx_known_q && (rx_ckp !== rx_ckp_q) && (rx_ckn === !rx_ckp);
-      rx_known_q = (rx_ckp === 1'b1 || rx_ckp === 1'b0);
-      rx_ckp_q = rx_ckp;
+      edge_now = (l_ckp === 1'b1 || l_ckp === 1'b0) && rx_known_q && (l_ckp !== rx_ckp_q) && (l_ckn === !l_ckp);
+      rx_known_q = (l_ckp === 1'b1 || l_ckp === 1'b0);
+      rx_ckp_q = l_ckp;
       if (edge_now) begin
         // valid pattern
-        v_hist = {v_hist[6:0], (rx_vld === 1'b1)};
+        v2_hist = {v2_hist[6:0], (l_rdvld === 1'b1)}; v2_n = v2_n + 1;
+        if (v2_n >= 8 && (v2_n % 8) == 0) begin
+          if (v2_hist == 8'b1111_0000) begin v2_run = v2_run + 1; if (v2_run > v2_best) v2_best = v2_run; end
+          else v2_run = 0;
+        end
+        v_hist = {v_hist[6:0], (l_vld === 1'b1)};
         v_n = v_n + 1;
         if (v_n >= 8 && (v_n % 8) == 0) begin
           if (v_hist == 8'b1111_0000) begin v_run = v_run + 1; if (v_run > v_best) v_best = v_run; end
@@ -2568,7 +2690,7 @@ module ucie_die #(
         end
         // blocks
         if (!rblk_on) begin
-          if (rx_vld === 1'b1) begin rblk_on = 1; rblk_k = 0; for (lane = 0; lane < N; lane = lane + 1) rblk_b[lane] = 8'd0; block_ui(0); end
+          if (l_vld === 1'b1) begin rblk_on = 1; rblk_k = 0; for (lane = 0; lane < N; lane = lane + 1) rblk_b[lane] = 8'd0; block_ui(0); end
         end else begin
           rblk_k = rblk_k + 1;
           block_ui(rblk_k);
@@ -2641,7 +2763,8 @@ module ucie_die #(
           endcase
         end
         S_TRAINERROR: begin
-          if (!tx_act && txq_n == 0 && ph_age > 16) begin
+          // (the age of the state itself: `ph_age` was taken before a TRAINERROR entry of this very tick, when it still was the age of the state left)
+          if (!tx_act && txq_n == 0 && (t - st_t0) > 16) begin
             rev_tried = 0; tx_rev = 0; rate = 0; ui_ticks = 2; out_valid = 0; def_valid = 0; pc = 0; next_valid = 0; pat_wait = 0;
             tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; nf = N; nr = N;
             for (i = 0; i < 1; i = i + 1) begin end
@@ -2875,7 +2998,7 @@ module ucie_die #(
                 out_pc = -2;
               end
               if (pr_c[7]) begin end
-              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514 || {pr_c[21:14], pr_c[13:6]} == 16'hB51E) ? {13'd0, my_code} : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
+              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514 || {pr_c[21:14], pr_c[13:6]} == 16'hB51E) ? {13'd0, my_code} : ({pr_c[21:14], pr_c[13:6]} == 16'hA505) ? {14'd0, cr_enc} : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
               if (pr_c[21:6] == 16'hA500) begin end
               out_valid = 1; out_pc = pc; out_code = pr_c[21:14]; out_sub = pr_c[13:6];
               if (FAULT == 12 && st == S_MBINIT_CAL) begin end
@@ -2972,7 +3095,7 @@ module ucie_die #(
   task block_ui(input integer kk);
     integer p; reg b;
     begin
-      if ((rx_vld === 1'b1) != (kk < 4)) rx_framing_err = rx_framing_err + 1;
+      if ((l_vld === 1'b1) != (kk < 4)) rx_framing_err = rx_framing_err + 1;
       for (p = 0; p < N; p = p + 1) begin
         b = (rx_data[p] === 1'b1) ^ rlf[p][22];
         rlf[p] = lf_next(rlf[p]);
@@ -3018,7 +3141,7 @@ module ucie_die #(
   endtask
 
   // one UI of the transmitter
-  task tx_ui_step;
+  task tx_ui_core;
     integer p; reg flit; reg aligned; reg want; reg on; reg b; reg [7:0] byt; integer bp;
     begin
       ui_count = ui_count + 1;
@@ -3106,6 +3229,48 @@ module ucie_die #(
             end
           end
         end
+      end
+    end
+  endtask
+
+  // one UI of the transmitter: the Standard Package behaviour above, then (Advanced Package) the clock / track / Valid pins of 4.5.3.3.3 / 4.5.3.3.4 and the repair remap of 4.3.4 / 4.3.7
+  task tx_ui_step;
+    begin
+      jc = (job == J_CLK); jv = (job == J_VAL); jid = (job == J_ID) && (tidle == 3); jp0 = job_pos;
+      tx_ui_core;
+      if (ADVP) begin
+        // the redundant lanes carry their Per Lane ID (64 + k, Table 4-2) in the Per Lane ID pattern and are tri-stated otherwise
+        for (rkk = 0; rkk < R; rkk = rkk + 1) begin
+          tx_data[N + rkk] = (id_pat(64 + rkk) >> (jp0 % 16)) & 1'b1;
+          tx_data_oe[N + rkk] = jid;
+        end
+      end
+      tx_rdck = 1'b0; tx_rdvld = 1'b0; tx_rdck_oe = 1'b0; tx_rdvld_oe = 1'b0; tx_ckn_oe = tx_ck_oe;
+      if (ADVP) begin
+        // logical pins 0 CKP, 1 CKN, 2 RDCK, 3 TRK as the Standard Package code left them (the Clk job drives CKP, CKN and TRK together)
+        lvv = {tx_trk, 1'b0, tx_ckn, tx_ckp};
+        lve = {tx_trk_oe, 1'b0, tx_ck_oe, tx_ck_oe};
+        lve[2] = (tidle == 1) || (tidle == 3);
+        if (jc) begin
+          // 4.5.3.3.3: the pattern of the round on its pin only, the other three tri-stated
+          ph_v = {4{tx_ckp}}; lvv = 4'b0000; lve = 4'b0000; lvv[cr_pin] = ph_v[0]; lve[cr_pin] = 1'b1;
+          if (FAULT == 214 && cr_pin == 2'd3) begin lvv[2] = ph_v[0]; lve[2] = 1'b1; end
+        end else if (tidle == 1) begin lvv = 4'b0000; lve = 4'b1111; end
+        vv = tx_vld; ve = tx_vld_oe; rvv = 1'b0; rve = (tidle == 3);
+        if (tidle == 2) begin
+          ve = jv && !vp_pin; rve = jv && vp_pin; rvv = tx_vld;
+          if (FAULT == 219 && jv && !vp_pin) begin rve = 1'b1; rvv = tx_vld; end
+        end
+        // the lanes of the physical pins after the repair: the failed lane is tri-stated, the redundant lane carries the logical lane that moved to it
+        ph_v = 4'b0000; ph_e = 4'b0000;
+        ph_v[2] = lvv[2]; ph_e[2] = lve[2];
+        ph_v[tx_rm_ckp] = lvv[0]; ph_e[tx_rm_ckp] = lve[0];
+        ph_v[tx_rm_ckn] = lvv[1]; ph_e[tx_rm_ckn] = lve[1];
+        ph_v[tx_rm_trk] = lvv[3]; ph_e[tx_rm_trk] = lve[3];
+        tx_ckp = ph_v[0]; tx_ckn = ph_v[1]; tx_rdck = ph_v[2]; tx_trk = ph_v[3];
+        tx_ck_oe = ph_e[0]; tx_ckn_oe = ph_e[1]; tx_rdck_oe = ph_e[2]; tx_trk_oe = ph_e[3];
+        if (tx_vrep) begin tx_vld = 1'b0; tx_vld_oe = 1'b0; tx_rdvld = vv; tx_rdvld_oe = ve | rve; end
+        else begin tx_vld = vv; tx_vld_oe = ve; tx_rdvld = rvv; tx_rdvld_oe = rve; end
       end
     end
   endtask

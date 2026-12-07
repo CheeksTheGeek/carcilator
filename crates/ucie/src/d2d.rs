@@ -683,7 +683,7 @@ pub fn reg_expect(ops: &[RegOp]) -> Vec<(u8, Option<u32>)> {
             } else if op.write {
                 f.write(blk, off, op.data, 0xf);
                 (0, None)
-            } else if matches!((blk, off), (0, 0x14) | (1, 0x2c)) {
+            } else if matches!((blk, off), (0, 0x14) | (1, 0x2c) | (1, 0x1134)) {
                 (0, None)
             } else {
                 (0, Some(f.read(blk, off)))

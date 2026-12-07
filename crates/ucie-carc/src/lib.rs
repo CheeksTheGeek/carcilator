@@ -14,6 +14,7 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ucie::chk::Checker;
+use ucie::pindef::PinDefects;
 use ucie::mpg::{MpgCfg, MpgFlt};
 use ucie::d2d::Adapter;
 use ucie::ifc::{self, IfcChecker, Kind};
@@ -38,9 +39,14 @@ struct Ports {
     sv_ckp: usize,
     sv_ckn: usize,
     sv_trk: usize,
+    sv_rdck: usize,
+    sv_rdvld: usize,
+    oe_rdck: usize,
+    oe_rdvld: usize,
     oe_data: usize,
     oe_vld: usize,
     oe_ck: usize,
+    oe_ckn: usize,
     oe_trk: usize,
     sv_state: usize,
     blocks_tx: usize,
@@ -61,6 +67,8 @@ struct Ports {
     rx_ckp: usize,
     rx_ckn: usize,
     rx_trk: usize,
+    rx_rdck: usize,
+    rx_rdvld: usize,
 }
 
 pub struct UcieEnv {
@@ -141,8 +149,8 @@ fn lvl(io: &Io<'_>, i: usize) -> Level {
 
 fn vec(io: &Io<'_>, i: usize, mask: u128) -> Lv {
     let b = io.input(i);
-    let (v, u) = (b.val_plane().first().copied().unwrap_or(0), b.unk_plane().first().copied().unwrap_or(0));
-    Lv { v: u128::from(v) & mask, u: u128::from(u) & mask }
+    let w = |p: &[u64]| u128::from(p.first().copied().unwrap_or(0)) | u128::from(p.get(1).copied().unwrap_or(0)) << 64;
+    Lv { v: w(b.val_plane()) & mask, u: w(b.unk_plane()) & mask }
 }
 
 fn set_lvl(io: &mut Io<'_>, i: usize, l: Level) {
@@ -228,22 +236,24 @@ impl UcieEnv {
             sb_ckrd: Level::Z,
             data,
             vld: gate(lvl(io, self.p.sv_vld), ov),
-            rdvld: Level::Z,
+            rdvld: if self.g.adv() { gate(lvl(io, self.p.sv_rdvld), oe(self.p.oe_rdvld)) } else { Level::Z },
             ckp: gate(lvl(io, self.p.sv_ckp), oc),
-            ckn: gate(lvl(io, self.p.sv_ckn), oc),
+            ckn: gate(lvl(io, self.p.sv_ckn), oe(self.p.oe_ckn)),
             trk: gate(lvl(io, self.p.sv_trk), ot),
-            rdck: Level::Z,
+            rdck: if self.g.adv() { gate(lvl(io, self.p.sv_rdck), oe(self.p.oe_rdck)) } else { Level::Z },
         }
     }
 
     fn drive(&self, io: &mut Io<'_>, d: &Dir) {
         set_lvl(io, self.p.rx_sb_d, d.sb_d);
         set_lvl(io, self.p.rx_sb_ck, d.sb_ck);
-        io.set_output_planes(self.p.rx_data, &[d.data.v as u64], &[d.data.u as u64]);
+        io.set_output_planes(self.p.rx_data, &[d.data.v as u64, (d.data.v >> 64) as u64], &[d.data.u as u64, (d.data.u >> 64) as u64]);
         set_lvl(io, self.p.rx_vld, d.vld);
         set_lvl(io, self.p.rx_ckp, d.ckp);
         set_lvl(io, self.p.rx_ckn, d.ckn);
         set_lvl(io, self.p.rx_trk, d.trk);
+        set_lvl(io, self.p.rx_rdck, d.rdck);
+        set_lvl(io, self.p.rx_rdvld, d.rdvld);
     }
 
     /// The Runtime Recalibration iterations the run asked for (`+UCIE_RECAL`) are through: the Rust die's requests completed, the module's requests were served.
@@ -282,13 +292,15 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={} ato_rust={} ato_sv={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={} ato_rust={} ato_sv={} ckrep_tx={} ckrep_rx={} valrep_tx={} valrep_rx={} reg_extra={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
                     self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls,
                     c.inv_pe, self.sv_x & 0xf, c.inv_pe_down + u64::from((self.sv_x >> 4) & 0xf), u8::from(self.ad.as_ref().is_some_and(|a| a.nr)), (self.sv_x >> 8) & 1,
                     c.rlt_ins, c.rlt_chk, c.rlt_err, self.sv_y & 0xff, (self.sv_y >> 8) & 0xff, (self.sv_y >> 16) & 0xff, c.rlt_nak_rx, (self.sv_y >> 28) & 0xf, c.rlt_req, (self.sv_y >> 24) & 0xf,
-                    self.ad.as_ref().map_or(0, |a| a.regs.read(1, 0x2c) & 0xf), (self.sv_x >> 12) & 0xf
+                    self.ad.as_ref().map_or(0, |a| a.regs.read(1, 0x2c) & 0xf), (self.sv_x >> 12) & 0xf,
+                    u8::from(self.phy.mbtx.ck_remap != ucie::ckrepair::Remap::NORMAL), u8::from(self.phy.mbrx.rx_remap != ucie::ckrepair::Remap::NORMAL), u8::from(self.phy.mbtx.val_repaired), u8::from(self.phy.mbrx.val_repaired),
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len().saturating_sub(ucie::d2d::reg_test_ops().len()))
                 )
             }
         };
@@ -310,9 +322,14 @@ impl Foreign for UcieEnv {
             sv_ckp: idx_in(init, "sv_ckp"),
             sv_ckn: idx_in(init, "sv_ckn"),
             sv_trk: idx_in(init, "sv_trk"),
+            sv_rdck: idx_in(init, "sv_rdck"),
+            sv_rdvld: idx_in(init, "sv_rdvld"),
+            oe_rdck: idx_in(init, "sv_rdck_oe"),
+            oe_rdvld: idx_in(init, "sv_rdvld_oe"),
             oe_data: idx_in(init, "sv_data_oe"),
             oe_vld: idx_in(init, "sv_vld_oe"),
             oe_ck: idx_in(init, "sv_ck_oe"),
+            oe_ckn: idx_in(init, "sv_ckn_oe"),
             oe_trk: idx_in(init, "sv_trk_oe"),
             sv_state: idx_in(init, "sv_state"),
             blocks_tx: idx_in(init, "sv_blocks_tx"),
@@ -333,8 +350,11 @@ impl Foreign for UcieEnv {
             rx_ckp: idx_out(init, "rx_ckp"),
             rx_ckn: idx_out(init, "rx_ckn"),
             rx_trk: idx_out(init, "rx_trk"),
+            rx_rdck: idx_out(init, "rx_rdck"),
+            rx_rdvld: idx_out(init, "rx_rdvld"),
         };
-        let g = if init.param_int("SELF").unwrap_or(0) != 0 && init.param_int("ADV").unwrap_or(0) != 0 {
+        // ADV: an Advanced Package x64 module (the Rust die too); with SELF = 1 two Rust dies, else the module under test is the SystemVerilog x64 module
+        let g = if init.param_int("ADV").unwrap_or(0) != 0 {
             Geometry::ADV64
         } else if init.param_int("LANES").unwrap_or(16) == 8 {
             Geometry::STD8
@@ -358,6 +378,13 @@ impl Foreign for UcieEnv {
         }
         let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, ..Channel::default() };
         let mut ch2 = ch.clone();
+        // `+UCIE_PINDEF_SV=` / `+UCIE_PINDEF_RUST=` (and `+UCIE_PINDEF_AB=` / `_BA=` between the two Rust dies of a SELF run): defects of the clock, track and Valid pins of the channel,
+        // `ckp:lo,trk:hi,vld:lo,short=ckp+ckn` (Advanced Package repair); the checker is told the same defects
+        let pindef = |n: &str| init.plusarg(n).map(PinDefects::parse).unwrap_or_default();
+        let selfmode = init.param_int("SELF").unwrap_or(0) != 0;
+        ch.pins = pindef("UCIE_PINDEF_SV=");
+        ch2.pins = pindef("UCIE_PINDEF_RUST=");
+        let (pd_a, pd_b) = if selfmode { (pindef("UCIE_PINDEF_AB="), pindef("UCIE_PINDEF_BA=")) } else { (ch2.pins.clone(), ch.pins.clone()) };
         if let Some(l) = init.plusarg("UCIE_STUCKSV=").and_then(|v| v.parse::<usize>().ok()) {
             ch.stuck.push((l, Level::Hi));
         }
@@ -394,6 +421,8 @@ impl Foreign for UcieEnv {
             phy,
             chk: {
                 let mut c = Checker::new(g, ms);
+                c.declare_pin_defects(0, pd_a.clone());
+                c.declare_pin_defects(1, pd_b.clone());
                 c.strict_initial_reset = true;
                 c.mbx_local[1] = init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0");
                 c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
@@ -453,6 +482,8 @@ impl Foreign for UcieEnv {
                 ca.mtp = sbfe;
                 ca.sbfe_neg = sbfe;
                 let mut l = Link::new(ca.clone(), ca, init.param_int("BOARD_REV").unwrap_or(0) != 0);
+                l.a_to_b.pins = pd_a.clone();
+                l.b_to_a.pins = pd_b.clone();
                 let bad = init.param_int("BAD").unwrap_or(-1);
                 if bad >= 0 {
                     l.a_to_b.stuck.push((bad as usize, Level::Hi));
@@ -588,6 +619,11 @@ impl Foreign for UcieEnv {
                 // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
                 for op in ucie::d2d::reg_test_ops() {
                     a.reg_access(op);
+                }
+                if g.adv() {
+                    // 9.5.3.39 Clock, Track, Valid and Sideband Repair of the module (the checker judges the value, UC-RG5)
+                    a.extra_reads = true;
+                    a.reg_access(ucie::d2d::RegOp { write: false, cfg: false, addr: 0x1134, data: 0 });
                 }
                 a.pm_plan = match init.plusarg("UCIE_PM=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) {
                     1 => vec![ucie::phy::RDI_L1],

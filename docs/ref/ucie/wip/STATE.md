@@ -24,9 +24,20 @@ environment, `runq.sh` runs one quick E2E run, `lint.sh` is a fast SV lint), tar
   runs 318 / 319 (one-direction RLT) demanded both `rlt_req_*>=1`: only the requesting die sends the Req, gate lines fixed (requester >=1, other <=0); run323 (Format 2, RLT=900) got 1 insert per direction, the counter needs 2: RLT raised to 1400 (2 inserts each, checked). All three re-run: match.
   Counts of the final tree: `cargo test --release -p ucie` 256 tests ok, clippy -D warnings clean, tools/ucie/test.sh rc=0.
 
+## Lane ucie7c (done, committed on top of ucie7b)
+* **Item 1, Advanced Package clock / track / Valid repair wired end to end**: program (`gen_seq.py`: labels CLK_INIT / CLK_APPLY / CLK_CHK / CLK_DONE, VAL_INIT / VAL_APPLY / VAL_DONE; Standard Package jumps to *_DONE),
+  `phy.rs` (`AdvRepair`, `CkFlt` faults, plan / apply / check rounds, `trainerror_stop`), `mb.rs` (per-pin rounds, detectors, remap permutation of Tx outputs / Rx inputs), `pindef.rs` + `link.rs` (channel pin defects),
+  `ckchk.rs` + `chk.rs` (UC-CR1 .. CR7 from pins and messages, `declare_pin_defects`), register 9.5.3.39 bits 11:0 (`d2d.rs` hw_regs, `chk.rs` hw_bits, SV `sv_rg_read`), SV x64 mode in `ucie_die.sv` (`ADVP`, `R` / `NT`
+  parameters, redundant lanes 64 .. 67 carry their Lane IDs, `adv_out` pin stage), shell / tb / `crates/ucie-carc` widened (68 data bits, RDCK / RDVLD / CKN-enable pins, `+UCIE_PINDEF_SV / _RUST / _AB / _BA=ckp:lo,trk:hi,vld:lo,short=ckp+ckn`).
+  Model bugs found: the SV reference's TRAINERROR state used a stale `ph_age` and lasted 0 ticks when the TRAINERROR entry came from the partner (LT1 / LT4 false reports): fixed in `ucie_die.sv`; Rust `complete()` re-sent the answered
+  step while the TRAINERROR handshake ran (LT3 in the new flows): `trainerror_stop`; `check_clock` demanded exactly 3 check rounds even when the first failed check is the exit (now: in order, the first failure is the last).
+* Tests: `tests/ckwire.rs` (13: repairs, unrepairable, one test per CR rule with exactly its own rule); 269 tests in `cargo test --release -p ucie`, clippy clean, `tools/ucie/test.sh` rc 0.
+* E2E (`adv` config of run_all.sh, `-G LANES=64 -G ADV=1`): 10 PASS runs (no defect, each of ckp / ckn / trk / vld defect in both directions, a mixed one) + faults 214 .. 220 (CR1 .. CR7), 17 / 17 match.
+  A sample of the other configs was re-run after the shell / SV changes (see the report of the lane).
+
 ## Left (exactly)
-1. **Item 2 wiring and reference** (big): data-dependent REPAIRCLK / REPAIRVAL program in phy.rs + gen_seq.py (6 pattern rounds, branches to apply repair / check repair), per-pin patterns and per-pin detection in mb.rs / pins.rs (`rdck`, `rdvld` exist), channel defects on clock / track / Valid pins in link.rs, chk.rs judging UC-CR1..CR7 from the pins (UC-TR1 / TR2 / PN3 / PN4 judge three pins as one today), register 9.5.3.39, sideband repair (4.5.3.2), and an Advanced Package x64 SV module (gen_shell.py / tb_ucie.sv with RDCK, RDVLD, redundant sideband pins) for an independent reference; then fault runs 214+ (one per CR rule) and Carcilator E2E.
-2. **Final gates on ONE final SHA** (the ucie7b gate ran on the round 7 tip, not on the final tree): `b.sh`-style env (scratch /mnt/bulk/carc-scratch-models/ucie7b/b.sh <gate|main> <script>; gate = `git archive` copy of the tree), full `tools/ucie/run_all.sh` with RUN_TIMEOUT=3600 (~3 h, 331 runs + CR runs), then `SWEEP=1 SKIP_BUILD=1` with the SAME OUT_ROOT (NOT run in ucie7b), then tools/ucie/test.sh. Update README section 5 counts.
-3. **Mutation**: unchanged from before (see ucie7 note: `/mnt/bulk/carc-scratch-models/ucie7/mut_all.sh`, ~20 h in total, per file; survivor `rlt.rs:57 lit 1->0`; also new ckrepair.rs mutants, none run yet).
-4. Known limits listed in spec-review.md (round 7 section); SV mute-responder not E2E-tested.
-Target dirs of ucie7b are deleted; rebuild with the b.sh above.
+1. **Sideband repair (4.5.3.2)** with the redundant sideband pair and the 9.5.3.39 fields 19:16 / 23:20 (still 0); the SV x64 module has no redundant sideband pins; data lane repair is not modelled by the x64 module (a failed data lane -> TRAINERROR).
+2. **Final gates on ONE final SHA**: full `tools/ucie/run_all.sh` with RUN_TIMEOUT=3600 (~3 h, 331 runs + the 17 adv runs; the `adv` config is a new build), then `SWEEP=1 SKIP_BUILD=1` with the SAME OUT_ROOT, then tools/ucie/test.sh. Update README section 5 counts.
+   Scratch: `/mnt/bulk/carc-scratch-models/ucie7c/b.sh <script> ...` (lane environment; OUT_ROOT /mnt/bulk/carc-scratch-models/ucie7c/out); targets /mnt/bulk/carc-target/ucie7c*.
+3. **Mutation** of `ckrepair.rs`, `ckchk.rs`, the new `mb.rs` / `phy.rs` branches and the rest as before (see the ucie7 note: `/mnt/bulk/carc-scratch-models/ucie7/mut_all.sh`; survivor `rlt.rs:57 lit 1->0`; none of the new code mutated yet).
+4. Known limits listed in spec-review.md (round 7 section); SV mute-responder not E2E-tested; check rounds of the Rust die as the SV's Receiver with a Rust-injected fault (`CkFlt`) are unit-tested only, the E2E faults are the SV's.

@@ -28,6 +28,7 @@ CONFIGS=(
   "g4|-G MS=20000 -G MAXRATE=0"
   "spec|-G MS=8000000"
   "advrep|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=5"
+  "adv|-G MS=20000 -G LANES=64 -G ADV=1"
   "advrev|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=7 -G BOARD_REV=1"
   "mgmt|-G MS=20000 -G SELF=1"
   "x8|-G MS=20000 -G LANES=8"
@@ -39,6 +40,8 @@ NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1
 NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
 NEED_NR="rust_reg_ok>=13,sv_reg_ok>=63,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1,nr_rust>=1,nr_sv>=1"
 NEED_RLT="$NEED_AD,rlt_req_rust>=1,rlt_req_sv>=1"
+# Advanced Package x64: the module under test is the SystemVerilog x64 module, 9.5.3.39 is read over the sideband (reg_extra), the repair counters are the Rust die's own
+NEED_ADV="rust_reg_ok>=13,reg_extra>=1,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_RAW="rust_reg_ok>=13,sv_reg_ok>=63,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -374,6 +377,23 @@ RUNS=(
   "quick|FAIL:UC-RL2|+UCIE_RLT_RUST=30 +UCIE_RLT_SV=30 +UCIE_RLT=700 +FAULT=211"
   "quick|FAIL:UC-RL3|+UCIE_RLT_RUST=30 +UCIE_RLT_SV=30 +UCIE_RLT=700 +UCIE_RLT_BAD=1 +FAULT=212"
   "quick|FAIL:UC-RL3|+UCIE_RLT_RUST=00 +UCIE_RLT_SV=10 +UCIE_RLT=300 +FAULT=213"
+  "adv|PASS||$NEED_ADV,ckrep_tx<=0,ckrep_rx<=0,valrep_tx<=0,valrep_rx<=0"
+  "adv|PASS|+UCIE_PINDEF_SV=ckp:lo|$NEED_ADV,ckrep_rx>=1,ckrep_tx<=0,valrep_rx<=0"
+  "adv|PASS|+UCIE_PINDEF_SV=ckn:hi|$NEED_ADV,ckrep_rx>=1,ckrep_tx<=0,valrep_rx<=0"
+  "adv|PASS|+UCIE_PINDEF_SV=trk:lo|$NEED_ADV,ckrep_rx>=1,ckrep_tx<=0,valrep_rx<=0"
+  "adv|PASS|+UCIE_PINDEF_RUST=ckp:hi|$NEED_ADV,ckrep_tx>=1,ckrep_rx<=0,valrep_tx<=0"
+  "adv|PASS|+UCIE_PINDEF_RUST=ckn:lo|$NEED_ADV,ckrep_tx>=1,ckrep_rx<=0,valrep_tx<=0"
+  "adv|PASS|+UCIE_PINDEF_RUST=trk:hi|$NEED_ADV,ckrep_tx>=1,ckrep_rx<=0,valrep_tx<=0"
+  "adv|PASS|+UCIE_PINDEF_SV=vld:lo|$NEED_ADV,valrep_rx>=1,valrep_tx<=0,ckrep_rx<=0"
+  "adv|PASS|+UCIE_PINDEF_RUST=vld:hi|$NEED_ADV,valrep_tx>=1,valrep_rx<=0,ckrep_tx<=0"
+  "adv|PASS|+UCIE_PINDEF_SV=ckp:lo,vld:lo +UCIE_PINDEF_RUST=trk:lo|$NEED_ADV,ckrep_rx>=1,ckrep_tx>=1,valrep_rx>=1"
+  "adv|FAIL:UC-CR1|+FAULT=214"
+  "adv|FAIL:UC-CR2|+FAULT=215"
+  "adv|FAIL:UC-CR3|+FAULT=216"
+  "adv|FAIL:UC-CR4|+FAULT=217 +UCIE_PINDEF_SV=ckp:lo"
+  "adv|FAIL:UC-CR5|+FAULT=218 +UCIE_PINDEF_SV=ckn:lo"
+  "adv|FAIL:UC-CR6|+FAULT=219"
+  "adv|FAIL:UC-CR7|+FAULT=220"
 )
 # SWEEP=1: the 20-seed sweep of the end-to-end scenarios of rounds 3 / 4 (seeds 1 .. 20: the module starts at a random time after the Rust die and the line flips bits at random
 # ticks, `+UCIE_SEED`): the compliance scenarios, the late lane faults and the width degrade; every run keeps the counters it needs. Run it with `RUN_FILTER=UCIE_SEED` to leave the

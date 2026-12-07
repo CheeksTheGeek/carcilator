@@ -508,7 +508,7 @@ impl CkTrack {
             trainerror: plan_te,
         };
         for r in ckrepair::check_clock(&t) {
-            out.push((r, format!("clock repair: plan {:?}, remap {:?}, driven {:?}", t.plan, t.remap, t.driven)));
+            out.push((r, format!("clock repair: plan {:?}, remap {:?}, driven {:?}, logs {:?}, runs {:?}", t.plan, t.remap, t.driven, t.logged, t.runs)));
         }
         out
     }

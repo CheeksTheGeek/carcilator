@@ -98,6 +98,45 @@ pub fn cases() -> Cases {
         b.wr(bank(0, 1), 0, false, false, false, &d16(), None);
         finish(b)
     });
+    // Tables 256-257: the limit relates EVERY two writes of a bank group; a write of another bank group at tCCD_S spacing in between does not reset it
+    case!(v, "tCCD_L_WR2 (same bank group, another group between)", [Rule::tCCD_L_WR2], |bad| {
+        let mut b = ready(x8());
+        b.act(bank(0, 0), 5);
+        b.idle(n(&b, "tRRD_S(1K)"));
+        b.act(bank(1, 0), 5);
+        b.idle(n(&b, "tRRD_L(1K)"));
+        b.act(bank(0, 1), 5);
+        b.idle(n(&b, "tRCD") + 2);
+        let c0 = b.cyc;
+        let (s, k) = (n(&b, "tCCD_S"), n(&b, "tCCD_L_WR2"));
+        assert!(k > 2 * s, "the case needs tCCD_L_WR2 > 2 x tCCD_S");
+        b.wr(bank(0, 0), 0, false, false, false, &d16(), None);
+        gap(&mut b, c0, s);
+        b.wr(bank(1, 0), 0, false, false, false, &d16(), None);
+        gap(&mut b, c0, k - bad);
+        b.wr(bank(0, 1), 0, false, false, false, &d16(), None);
+        finish(b)
+    });
+    // the same for WR to RD: the read of bank group 0 is inside tWTR_L of the first write although it is outside tWTR_S of the last one
+    case!(v, "tWTR_L (same bank group, another group's write between)", [Rule::tWTR_L], |bad| {
+        let mut b = ready(x8());
+        b.act(bank(0, 0), 5);
+        b.idle(n(&b, "tRRD_S(1K)"));
+        b.act(bank(1, 0), 5);
+        b.idle(n(&b, "tRRD_L(1K)"));
+        b.act(bank(0, 1), 5);
+        b.idle(n(&b, "tRCD") + 2);
+        let c0 = b.cyc;
+        let (s, wl, l, ws) = (n(&b, "tCCD_S"), b.dev.wl(), n(&b, "tWTR_L"), n(&b, "tWTR_S"));
+        assert!(l > ws + s, "the case needs tWTR_L > tWTR_S + tCCD_S");
+        b.wr(bank(0, 0), 0, false, false, false, &d16(), None);
+        gap(&mut b, c0, s);
+        b.wr(bank(1, 0), 0, false, false, false, &d16(), None);
+        // data of the first write ends at c0 + WL + 8: the read of the same group may follow tWTR_L later
+        gap(&mut b, c0, wl + 8 + l - bad);
+        b.rd(bank(0, 1), 0, false, false);
+        finish(b)
+    });
     case!(v, "tCCD_L_WR (x4 plain BL16)", [Rule::tCCD_L_WR], |bad| {
         let mut b = ready(cfg(Width::X4, 4800, 'B'));
         two_open(&mut b, bank(0, 1));

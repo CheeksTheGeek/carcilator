@@ -175,8 +175,10 @@ pub struct Ddr5Mc {
     queues: Vec<VecDeque<Queued>>,
     seq: u64,
     // shadow of the device's command history
-    last_rd: Option<(i64, u8)>,
-    last_wr: Option<(i64, u8, i64)>,
+    /// Per bank group: the clock of the last read, and of the last write with the clock its data ends (JESD79-5 Tables 255 to 257 relate every two column
+    /// commands of a bank group, not only neighbours).
+    last_rd: Vec<Option<i64>>,
+    last_wr: Vec<Option<(i64, i64)>>,
     last_act_bg: Vec<i64>,
     last_act_bg_idx: Option<u8>,
     faw: VecDeque<i64>,
@@ -248,8 +250,8 @@ impl Ddr5Mc {
             banks: vec![bank; nb],
             queues: (0..nb).map(|_| VecDeque::new()).collect(),
             seq: 0,
-            last_rd: None,
-            last_wr: None,
+            last_rd: vec![None; p.bank_groups as usize],
+            last_wr: vec![None; p.bank_groups as usize],
             last_act_bg: vec![NONE; p.bank_groups as usize],
             last_act_bg_idx: None,
             faw: VecDeque::new(),
@@ -403,18 +405,24 @@ impl Ddr5Mc {
         let bg = (bi / self.p.banks_per_group as usize) as u8;
         let mut t = b.t_act + self.lim(Lim::Trcd);
         if write {
-            if let Some((tw, wbg, _)) = self.last_wr {
-                t = t.max(tw + if wbg == bg { self.lim(Lim::TccdLWr) } else { self.lim(Lim::TccdS) });
+            for (g, w) in self.last_wr.iter().enumerate() {
+                if let Some((tw, _)) = *w {
+                    t = t.max(tw + if g as u8 == bg { self.lim(Lim::TccdLWr) } else { self.lim(Lim::TccdS) });
+                }
             }
-            if let Some((tr, _)) = self.last_rd {
+            for tr in self.last_rd.iter().flatten() {
                 t = t.max(tr + self.lim(Lim::Trtw));
             }
         } else {
-            if let Some((tr, rbg)) = self.last_rd {
-                t = t.max(tr + if rbg == bg { self.lim(Lim::TccdL) } else { self.lim(Lim::TccdS) });
+            for (g, r) in self.last_rd.iter().enumerate() {
+                if let Some(tr) = *r {
+                    t = t.max(tr + if g as u8 == bg { self.lim(Lim::TccdL) } else { self.lim(Lim::TccdS) });
+                }
             }
-            if let Some((_, wbg, wend)) = self.last_wr {
-                t = t.max(wend + if wbg == bg { self.lim(Lim::TwtrL) } else { self.lim(Lim::TwtrS) });
+            for (g, w) in self.last_wr.iter().enumerate() {
+                if let Some((_, wend)) = *w {
+                    t = t.max(wend + if g as u8 == bg { self.lim(Lim::TwtrL) } else { self.lim(Lim::TwtrS) });
+                }
             }
         }
         t
@@ -597,7 +605,7 @@ impl Ddr5Mc {
                 self.last_col_bg = Some(bank.bg);
                 if r.write {
                     let wend = m + self.p.wl + BURST_CLOCKS;
-                    self.last_wr = Some((m, bank.bg, wend));
+                    self.last_wr[bank.bg as usize] = Some((m, wend));
                     self.banks[bi].t_wr_end = wend;
                     let e = m + 1 + self.p.tphy_wrlat;
                     for k in 0..BURST_CLOCKS {
@@ -610,7 +618,7 @@ impl Ddr5Mc {
                     let (a, b2) = enc_wr(bank, r.col, false, false, false);
                     (a, Some(b2))
                 } else {
-                    self.last_rd = Some((m, bank.bg));
+                    self.last_rd[bank.bg as usize] = Some(m);
                     self.banks[bi].t_rd = m;
                     let e = m + 1 + self.p.trddata_en;
                     for k in 0..BURST_CLOCKS {

@@ -31,3 +31,10 @@ Scratch/targets of this lane: /mnt/bulk/carc-scratch-models/hmc2, /mnt/bulk/carc
 - Verified by hand (base build, PWR=3): clean run PASS (300 requests, 70 atomics, 179 reads checked, 3 trainings, no violations). Faults 2,3,4,6,7,8,9 each gave exactly PK7,PK8,TX1,TX3,TX4,TX6,TX7. Fault 13/14 with the pulse gave IN4 (+watchdog): re-run with +PWR=2 (in run_all).
 - NOT verified: the full tools/hmc/run_all.sh matrix (33 runs, 7 builds) was still running when the lane ended; its log is /mnt/bulk/carc-scratch-models/hmc2/out/run_all.log and summary.txt. Fault 1 (new orphan), 5 (stall path), 15, PW2/4/5/7, LK*, HQ*, lag runs are untested; expectations in the RUNS table are guesses until run. 20-seed sweep not run.
 - Next: run `tools/hmc/run_all.sh` (TMPDIR=/mnt/bulk/carc-scratch-models/hmc2/tmp), fix mismatches (note SV faults 13/14 interplay, HQ expectations), then SEED sweeps, then mutate.sh, then the PHY layer (scrambling, run-length).
+
+## run_all result (completed after the report): 20 match, 12 mismatch (log /mnt/bulk/carc-scratch-models/hmc2/out/run_all.log)
+Matching: base PASS runs, PWR=1/2/0, faults 1-9, 13, 14, 15, PW2, PW5, PW7, lag IN4.
+Mismatches to fix next:
+- All +FLIPH/+FLIPC runs: flips=0, the flip never fires (flip cycle 3000 is before traffic starts or host idle at that clock; use a later cycle / trigger on the Nth packet). This explains every LK*/HQ* mismatch (no corruption injected).
+- PW4 (+LRP_NS=50): also IN4 and PW1 and a watchdog; the short pulse leaves cube/host retrain out of step.
+- g8 (8 GB, 128 B block): TX3 TX4 TX6 TX7 reported on a clean run: SV cube vs Rust golden disagree for DENS=1/BLOCK=2 (find which side is wrong against the spec address map before touching either).

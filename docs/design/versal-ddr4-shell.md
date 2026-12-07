@@ -47,6 +47,16 @@ returned; the model dropped them: a model bug found by this work), `Controller::
 
 Gates: `cargo test --release -p versal-ddr4 -p versal-ddr4-ecc -p ddr4-mig`, `python3 -I tools/memshell/test_check_ports.py`, `tools/memshell/run_all.sh <scratch>`.
 
+## Results (final tree)
+
+`tools/memshell/run_all.sh <scratch>` (raw output: `docs/ref/memshell/versal-ddr4-e2e-results.txt`): shell ports 76 compared / 0 differences, `test_check_ports.py` 5 damages detected; clean runs
+composed and fast: `V4REF: PASS` (1191 checks), Rust monitor `V4: PASS`, 53 register compares, 307 correctable and 3 uncorrectable errors logged, 0 DDR4 / DFI / MIG violations;
+25 fault runs, each reported by the Rust monitor as exactly its rule and failed by the SV reference; 24 sweep runs (20 seeds fast, 4 composed), 0 failed. 51 Carcilator runs in all.
+
+Two model bugs found by the bench and fixed in the model (not papered over in the bench): the read phase of a read-modify-write did not signal its errors; the fault injection was applied when
+the write reached the DRAM (a register write between the write response and the DRAM write changed the injected bits) instead of when its data was accepted. The benches also had two defects of their
+own (strobes outside the valid lanes of an unaligned first beat; a `rready` not re-drawn while waiting), fixed there.
+
 ## Version history
 
 PG353's Revision History (2021-11-03, 2023-10-18, 2024-11-13, 2025-06-25) names none of the clauses above; every rule is dated 2021-11-03 (the earliest on disk) and unchanged since. The

@@ -374,8 +374,15 @@ impl Link {
             L::RcvrHold | L::RcvHold => {
                 if self.st == L::RcvHold && self.rx_abort_dmatp {
                     Prim::Dmat.dword()
+                } else if self.cfg.f.no_holda && self.st == L::RcvHold {
+                    // the receiver does not answer the sender's HOLDP: it goes on with its R_IP of L_RcvData (SYNCP here would be an escape that ends the frame, and the
+                    // sender's data after it a second defect: SATA-L3)
+                    Prim::RIp.dword()
                 } else if self.cfg.f.no_holda {
-                    Prim::Sync.dword()
+                    // the sender does not answer the receiver's HOLDP: it goes on with the frame's data as in L_SendData (same reason)
+                    let w = self.tx_data.pop_front().unwrap_or(0);
+                    self.tx_crc = crc_dword(self.tx_crc, w);
+                    Dword::data(w ^ self.tx_scr.next_dword())
                 } else {
                     Prim::HoldA.dword()
                 }

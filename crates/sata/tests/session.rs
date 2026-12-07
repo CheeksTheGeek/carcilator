@@ -106,6 +106,42 @@ fn power_cycle(slumber: bool, host_wakes: bool, h: Speed, d: Speed) {
     assert!(s.tap.chk.violations.is_empty(), "slumber {slumber} host_wakes {host_wakes}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
 }
 
+/// SATA 3.2 Figure 259: HP9 (HR_Partial) / HP10 (HR_Slumber) leave to HR_COMWAKE (HP4, the host transmits COMWAKE) only when no COMWAKE was detected from the
+/// device (transition 1, the wake request originates from the host); with COMWAKE detected from the device (transition 2, footnote a: "the wakeup request
+/// originated from the Phy") they go straight to HR_AwaitNoCOMWAKE (HP5B) and the host does not transmit a COMWAKE of its own. The device end follows
+/// DP8 / DP9 the same way. The host / device that did not wake therefore never visits HR_COMWAKE / DR_COMWAKE.
+#[test]
+fn only_the_end_that_requests_the_wake_transmits_comwake() {
+    use sata::phy::St;
+    for slumber in [false, true] {
+        for host_wakes in [true, false] {
+            let mut s = session(Speed::G3, Speed::G3, false);
+            s.run_until(6_000_000_000);
+            s.host.host_mut().unwrap().request_pm(slumber);
+            let t = s.now + 100_000_000;
+            s.run_until(t);
+            let (mut host_wake_tx, mut dev_wake_tx) = (false, false);
+            if host_wakes {
+                s.host.wake();
+            } else {
+                s.dev.wake();
+            }
+            let t = s.now + 40_000_000_000;
+            while s.now < t && !(s.host.phyrdy() && s.dev.phyrdy()) {
+                s.clock();
+                host_wake_tx |= s.host.phy_state() == St::Comwake;
+                dev_wake_tx |= s.dev.phy_state() == St::Comwake;
+            }
+            assert!(s.host.phyrdy() && s.dev.phyrdy(), "slumber {slumber} host_wakes {host_wakes}");
+            // the requester transmits COMWAKE; the other end answers with its own COMWAKE as the device always does (DP6, 8.4.4.3), the host never does
+            assert_eq!(host_wake_tx, host_wakes, "slumber {slumber} host_wakes {host_wakes}: host visited HR_COMWAKE");
+            assert!(dev_wake_tx, "slumber {slumber} host_wakes {host_wakes}: the device answers / requests with COMWAKE");
+            s.finish();
+            assert!(s.tap.chk.violations.is_empty(), "{:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+        }
+    }
+}
+
 #[test]
 fn golden_power_cycles_are_clean() {
     use Speed::*;

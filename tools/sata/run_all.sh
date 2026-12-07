@@ -13,7 +13,7 @@
 # The seed sweep (SEEDS, default 20): PASS runs of the model and of the SV device with +SATA_SEED=1..SEEDS, where the host's HOLD / FIFO pressure pattern follows the seed.
 # Usage: tools/sata/run_all.sh [config-name ...]      (default: all configs)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/sata/out), SEEDS (default 20), CPUS (default 1-15,17-31), RUN_TIMEOUT (s, default 1800), JOBS (parallel runs, default 6,
-#      at most 6), SKIP_BUILD=1 (use the built models in OUT_ROOT), MEM_BYTES (address space cap per run).
+#      at most 6), FAULT_SWEEP=1 (every fault at every seed 1..SEEDS), SKIP_BUILD=1 (use the built models in OUT_ROOT), MEM_BYTES (address space cap per run).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/sata/out}
@@ -64,12 +64,14 @@ n=0
 while IFS=$'\t' read -r name rule side; do
   case "$name" in '#'*|'') continue ;; esac
   n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
-  # HoldNotAnswered is single-rule only for some HOLD / FIFO patterns (at seed 5 the unanswered HOLD also streams data past the frame: SATA-L3); pinned to seed 1 (open item in STATE.md)
-  [ "$name" = HoldNotAnswered ] && seed=1
-  RUNS+=("model|FAIL:$rule|+SATA_FAULT=$name +SATA_SEED=$seed|")
-  if grep -qx "$name" "$HERE/tools/sata/ref_faults.txt"; then
-    RUNS+=("ref|FAIL:$rule|+SATA_FAULT=$name +SATA_SEED=$seed +SATA_BASIC|")
-  fi
+  # FAULT_SWEEP=1: every fault at every seed 1..SEEDS (default: one seed per fault, rotating)
+  if [ -n "${FAULT_SWEEP:-}" ]; then seeds=$(seq 1 "$SEEDS"); else seeds=$seed; fi
+  for seed in $seeds; do
+    RUNS+=("model|FAIL:$rule|+SATA_FAULT=$name +SATA_SEED=$seed|")
+    if grep -qx "$name" "$HERE/tools/sata/ref_faults.txt"; then
+      RUNS+=("ref|FAIL:$rule|+SATA_FAULT=$name +SATA_SEED=$seed +SATA_BASIC|")
+    fi
+  done
 done < "$HERE/tools/sata/faults.tsv"
 
 want=("$@")

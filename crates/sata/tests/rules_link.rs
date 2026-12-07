@@ -554,3 +554,50 @@ fn l4_holda_latency_is_ps_exact() {
         }
     }
 }
+
+/// Regression (sata3, item 8): the `no_holda` defect of the Link layer ("HOLDP is never answered", SATA-L4 only) must not substitute SYNCP for the missing
+/// HOLDAP. A SYNCP in the middle of a frame is the escape of 9.6.3 LT4:5 that ends the frame, so the sender's data after the release of the HOLDP was a
+/// second defect (SATA-L3 at sweep seed 5 of the HoldNotAnswered fault). The sender that ignores the HOLDP goes on with the frame's data; the receiver that
+/// ignores one goes on with R_IPP.
+#[test]
+fn the_unanswered_holdp_defect_never_leaves_the_frame() {
+    use sata::link::{Link, LinkCfg};
+    let mut host_cfg = LinkCfg::new(true);
+    host_cfg.rx_stall = 90;
+    let mut dev_cfg = LinkCfg::new(false);
+    dev_cfg.f.no_holda = true;
+    let (mut h, mut d) = (Link::new(host_cfg), Link::new(dev_cfg));
+    let (mut hw, mut dw) = (Prim::Align.dword(), Prim::Align.dword());
+    fn step(h: &mut Link, d: &mut Link, hw: &mut Dword, dw: &mut Dword) -> Dword {
+        let (nh, nd) = (h.step(*dw, true), d.step(*hw, true));
+        (*hw, *dw) = (nh, nd);
+        nd
+    }
+    for _ in 0..200 {
+        step(&mut h, &mut d, &mut hw, &mut dw);
+    }
+    assert!(d.send_frame((0..300u32).map(|i| i.wrapping_mul(0x9E37_79B1)).collect()));
+    let (mut in_frame, mut data_in_frame, mut holds_seen, mut sync_in_frame, mut sofs) = (false, 0, 0, 0, 0);
+    for _ in 0..2000 {
+        let o = step(&mut h, &mut d, &mut hw, &mut dw);
+        // the HOLDP of the receiver (host) is the Dword the host drives
+        if classify(hw) == Rx::Prim(Prim::Hold) {
+            holds_seen += 1;
+        }
+        match classify(o) {
+            Rx::Prim(Prim::Sof) => {
+                in_frame = true;
+                sofs += 1;
+            }
+            Rx::Prim(Prim::Eof) => in_frame = false,
+            Rx::Prim(Prim::Sync) if in_frame => sync_in_frame += 1,
+            Rx::Data(_) if in_frame => data_in_frame += 1,
+            Rx::Data(_) => panic!("data outside the frame"),
+            _ => {}
+        }
+    }
+    assert_eq!(sofs, 1, "one frame");
+    assert!(holds_seen > 5, "the receiver holds ({holds_seen})");
+    assert_eq!(sync_in_frame, 0, "the sender that ignores HOLDP must not escape with SYNCP");
+    assert!(data_in_frame >= 300, "the whole frame is sent ({data_in_frame})");
+}

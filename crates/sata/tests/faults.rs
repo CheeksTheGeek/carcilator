@@ -78,6 +78,24 @@ fn the_fault_table_has_unique_names_and_known_rules() {
     }
 }
 
+/// The sweep seeds (`+SATA_SEED=1..20` of tools/sata/run_all.sh) vary the HOLD / FIFO pressure patterns: the HOLD defects fire exactly their rule at each.
+/// (All faults at all seeds are proven end to end by `FAULT_SWEEP=1 tools/sata/run_all.sh`; a Session run of every one takes too long for a unit test.)
+#[test]
+fn the_hold_defects_fire_exactly_their_rule_at_all_twenty_sweep_seeds() {
+    for f in FAULTS.iter().filter(|f| f.rule == "SATA-L4") {
+        for seed in 1..=20u32 {
+            let mut s = Scn::new();
+            s.seed = seed;
+            (f.apply)(&mut s);
+            let sess = s.run();
+            let mut ids: Vec<&str> = sess.tap.chk.violations.iter().map(|x| x.rule.id()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids, vec![f.rule], "{} seed {seed}", f.name);
+        }
+    }
+}
+
 #[test]
 fn the_standard_program_is_clean_and_complete() {
     let s = Scn::new().run();

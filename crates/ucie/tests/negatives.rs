@@ -504,6 +504,16 @@ fn case(r: Rule) -> Vec<&'static str> {
         ),
         Rule::PdsIdle => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::NoPds(3, 200)), |_| {}),
         Rule::RawData => ad_case_f(1, |a, _| a.flt2 = Some(F2Flt::RawByte(10)), |_| {}),
+        Rule::NrHdr => ad_case_f(
+            3,
+            |a, _| {
+                a.adv &= !d2d::ADV_RETRY;
+                a.flt_nr_hdr = Some((0, 1));
+            },
+            |_| {},
+        ),
+        Rule::NrCrc => nr_crc_run(3, true, 2_000_000).0,
+        Rule::NoFormat => nofmt_run(2, 3, true, 6 * 8 * MS).0,
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),

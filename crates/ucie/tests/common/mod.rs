@@ -258,3 +258,90 @@ pub fn lsi_val(en: bool, typ: u32, req: u32, rsp: u32) -> u32 {
 }
 
 pub const LSI: [u32; 2] = [CI_LSI0, CI_LSI1];
+
+// ---- flit formats without Retry (UC-AD17 .. UC-AD19) ---------------------------------------------------------------------------------
+
+/// An Adapter that advertises Format `fmt` (2 .. 6) and, when `retry` is false, no Retry.
+pub fn nr_adapter(total: u64, fmt: u8, retry: bool) -> Adapter {
+    let mut a = Adapter::with_format(total, fmt);
+    if !retry {
+        a.adv &= !ucie::d2d::ADV_RETRY;
+    }
+    a
+}
+
+/// Two Adapters of Format `fmt` with no common Retry (A advertises none), the checker, and a channel that corrupts module A's flits towards B from the first protocol flits on. With
+/// `fault` B's Adapter does not treat a CRC error as a UIE (UC-AD18). Returns (rule IDs, TRAINERRORs of B, CRC errors B saw, tick of the first CRC error, tick B entered TRAINERROR).
+pub fn nr_crc_run(fmt: u8, fault: bool, max: u64) -> (Vec<&'static str>, u32, u64, Option<u64>, Option<u64>) {
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    let mut b = nr_adapter(400, fmt, false);
+    b.flt_nr_crc = fault;
+    l.ada = Some(nr_adapter(400, fmt, false));
+    l.adb = Some(b);
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    let (mut armed, mut seen, mut first, mut te_at) = (false, 0u64, None, None);
+    for _ in 0..max {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if !armed && l.ada.as_ref().is_some_and(|a| a.cnt.flits_tx > 20) {
+            armed = true;
+            let t0 = l.t;
+            l.a_to_b.flips = (1..400).map(|k| (t0 + 83 * k, 3)).collect();
+        }
+        let n = l.adb.as_ref().map_or(0, |a| a.cnt.crc_err);
+        if n > seen {
+            seen = n;
+            first.get_or_insert(l.t);
+            chk.declare_flit_error(1);
+        }
+        if te_at.is_none() && l.b.stats.trainerrors >= 1 {
+            te_at = Some(l.t);
+        }
+        // the defect: the Link stays up, the checker's 8 ms run out
+        if (!fault && te_at.is_some_and(|t| l.t > t + 20_000)) || (fault && first.is_some_and(|t| l.t > t + 8 * MS + 40_000)) {
+            break;
+        }
+    }
+    (chk.rule_ids(), l.b.stats.trainerrors, seen, first, te_at)
+}
+
+/// Two Adapters with no common flit format (A advertises Format `fa`, B Format `fb`), run `max` ticks; with `fault` neither times out (UC-AD19).
+/// Returns (rule IDs, [Invalid Parameter Exchanges, Links taken down] of A, of B, flits sent, tick of A's Param entry, tick of A's LinkError request, Uncorrectable Error Status of A).
+#[allow(clippy::type_complexity)]
+pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [u64; 2], [u64; 2], u64, Option<u64>, Option<u64>, u32) {
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    let (mut a, mut b) = (Adapter::with_format(60, fa), Adapter::with_format(60, fb));
+    a.flt_nofmt = fault;
+    b.flt_nofmt = fault;
+    l.ada = Some(a);
+    l.adb = Some(b);
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    let (mut param_at, mut down_at, mut ue) = (None, None, 0);
+    for _ in 0..max {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        let ad = l.ada.as_ref().unwrap();
+        if param_at.is_none() && ad.lsm == ucie::d2d::Lsm::Param {
+            param_at = Some(l.t);
+        }
+        if down_at.is_none() && ad.cnt.inv_pe_down >= 1 {
+            down_at = Some(l.t);
+            ue = ad.regs.read(1, 0x10);
+        }
+        // judged until the Link is down for good and has retrained once more
+        if l.b.stats.trainerrors >= 1 && l.a.stats.trainerrors >= 1 && l.t > down_at.unwrap_or(u64::MAX) + 12 * MS && !fault {
+            break;
+        }
+        if fault && l.t > 14 * MS + param_at.unwrap_or(0) + 20_000 {
+            break;
+        }
+    }
+    let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+    (chk.rule_ids(), [a.cnt.inv_pe, a.cnt.inv_pe_down], [b.cnt.inv_pe, b.cnt.inv_pe_down], a.cnt.flits_tx + b.cnt.flits_tx, param_at, down_at, ue)
+}

@@ -160,6 +160,11 @@ struct Side {
     flr_t: Option<u64>,
     /// Tick of a sideband packet with a wrong parity that this module received and has not yet answered with TRAINERROR (UC-SB16).
     uie_t: Option<u64>,
+    /// Tick at which this module's Adapter must have taken the Link to TRAINERROR: a flit CRC error without Retry (UC-AD18, declared by `declare_flit_error`) or a parameter exchange
+    /// without a common format (UC-AD19).
+    crc_uie_t: Option<u64>,
+    nf_t: Option<u64>,
+    /// Tick at which the Adapter has to answer a line error: the two CRC / format deadlines are judged in `tick`.
     /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
     /// at which the RDI handshake was complete.
     ld_adapter: Option<u8>,
@@ -307,6 +312,8 @@ impl Side {
             te_req_t: None,
             flr_t: None,
             uie_t: None,
+            crc_uie_t: None,
+            nf_t: None,
             ld_adapter: None,
             pm_adapter: None,
             lc: None,
@@ -634,6 +641,8 @@ impl Checker {
                 }
                 s.flr_t = None;
                 s.uie_t = None;
+                s.crc_uie_t = None;
+                s.nf_t = None;
                 s.ld_adapter = None;
                 s.ld_rsp_sent = false;
                 s.ld_rsp_got = false;
@@ -784,6 +793,22 @@ impl Checker {
                 } else if t - t0 > limu("sb_uie_ms", 8) * ms {
                     self.s[i].uie_t = None;
                     self.report(Rule::SbUie, format!("module {i}: a sideband packet with a wrong parity was received {} ticks ago, the Link has not gone to TRAINERROR", t - t0));
+                }
+            }
+            if let Some(t0) = self.s[i].crc_uie_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].crc_uie_t = None;
+                } else if t - t0 > limu("sb_uie_ms", 8) * ms {
+                    self.s[i].crc_uie_t = None;
+                    self.report(Rule::NrCrc, format!("module {i}: a flit with a CRC error (no Retry) was received {} ticks ago, the Link has not gone to TRAINERROR", t - t0));
+                }
+            }
+            if let Some(t0) = self.s[i].nf_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].nf_t = None;
+                } else if t - t0 > limu("pe_timeout_ms", 12) * ms {
+                    self.s[i].nf_t = None;
+                    self.report(Rule::NoFormat, format!("module {i}: the two {{AdvCap.Adapter}} have no common format, {} ticks later the Link has not gone to TRAINERROR", t - t0));
                 }
             }
             if let Some(t0) = self.s[i].flr_t {
@@ -1173,6 +1198,19 @@ impl Checker {
         self.s[i].pm_adapter = Some(k);
     }
 
+    /// Test hook / harness: a flit with a CRC error (a line error) arrives at module `rx`, which has no Retry: its Adapter has to take the Link to TRAINERROR (UC-AD18).
+    pub fn declare_flit_error(&mut self, rx: usize) {
+        if !matches!(self.s[rx].st, S_RESET | S_TRAINERROR) && self.s[rx].crc_uie_t.is_none() {
+            self.s[rx].crc_uie_t = Some(self.t);
+        }
+    }
+
+    /// Test hook: the two {AdvCap.Adapter} have no common format as of now (UC-AD19).
+    pub fn assume_no_format(&mut self) {
+        self.s[0].nf_t = Some(self.t);
+        self.s[1].nf_t = Some(self.t);
+    }
+
     /// Test hook: module `i` has sent a packet with a wrong Control Parity (a line error when `declare_line_error` came first).
     pub fn inject_parity_error(&mut self, i: usize) {
         self.parity_error(i, &[sb::Fault::ControlParity]);
@@ -1544,6 +1582,11 @@ impl Checker {
                 }
                 if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
                     let f = d2d::resolve(a0, a1);
+                    if d2d::fmt_of(f) == 0 && f & (d2d::ADV_CXL256 | d2d::ADV_68B) == 0 {
+                        // 3.2.1.2, 9.5.3.2: no valid protocol or Flit Format: the parameter exchange does not complete and times out (UC-AD19)
+                        self.s[0].nf_t = Some(t);
+                        self.s[1].nf_t = Some(t);
+                    }
                     if f & d2d::ADV_STREAM != 0 {
                         // Streaming: no FinCap is exchanged, the format follows from the two AdvCaps (Table 3-10)
                         self.s[0].fin = Some(f);
@@ -2046,11 +2089,18 @@ impl Checker {
                     self.s[i].pay_since_pds = false;
                     let (b0, b1) = (hdr[0], hdr[1]);
                     let seq = (b0 & 0xf) << 4 | (b1 & 0xf);
-                    if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
-                        self.report(Rule::PdsHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x}"));
-                    }
-                    if b1 & 0x30 != 0 || seq != fmt2::pds_seq_field(next_new) {
-                        self.report(Rule::PdsSeq, format!("module {i}: PDS sequence field {seq:02x}, expected {:02x}", fmt2::pds_seq_field(next_new)));
+                    if self.nr(i) {
+                        // Table 3-2: a PDS Flit Header without Retry drives byte 0 bit 4 and byte 1 bit 7; the other bits are reserved
+                        if b0 & 0xf != 0 || b1 & 0x7f != 0 {
+                            self.report(Rule::NrHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x} without Retry"));
+                        }
+                    } else {
+                        if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
+                            self.report(Rule::PdsHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x}"));
+                        }
+                        if b1 & 0x30 != 0 || seq != fmt2::pds_seq_field(next_new) {
+                            self.report(Rule::PdsSeq, format!("module {i}: PDS sequence field {seq:02x}, expected {:02x}", fmt2::pds_seq_field(next_new)));
+                        }
                     }
                     match body {
                         PdsBody::Short => self.report(Rule::PdsLen, format!("module {i}: data resumes inside the PDS token")),
@@ -2072,13 +2122,33 @@ impl Checker {
         }
     }
 
+    /// Retry was not negotiated for a flit format (2 .. 6): the flits have the headers of Tables 3-2 / 3-4 and the sequence numbers are implicit.
+    fn nr(&self, i: usize) -> bool {
+        self.caps(i).is_some_and(|c| {
+            let f = d2d::fmt_of(c);
+            f >= 2 && c & d2d::ADV_RETRY == 0
+        })
+    }
+
+    /// The implicit sequence number of the next new protocol flit of module `i` (the count of its protocol flits so far, wrapping 255 -> 1).
+    fn next_new(&self, i: usize) -> u8 {
+        if self.s[i].last_new == 0 { 1 } else { d2d::next_seq(self.s[i].last_new) }
+    }
+
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
         let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
         let cxl = self.is_cxl(i);
         let mg_on = self.mgmt_main(i);
         let lay = self.caps(i).and_then(|c| flit256::layout(d2d::fmt_of(c), Class::Stream)).unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
         let (b0, b1) = lay.header(f);
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let mut h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if self.nr(i) {
+            // Table 3-4: byte 0 bits 3:0 and byte 1 bits 5:0 are reserved (no Ack / Nak and sequence number fields)
+            if b0 & 0xf != 0 || b1 & 0x3f != 0 {
+                self.report(Rule::NrHdr, format!("module {i}: Format {} flit header {b0:02x}{b1:02x} without Retry", lay.fmt));
+            }
+            (h.an, h.seq) = (d2d::AN_EXPLICIT, if h.is_nop() { 0 } else { self.next_new(i) });
+        }
         // CXL.io flits have the DLP bytes (Figures 3-18, 3-20, 3-23): the class of the flit follows from its protocol identifier
         let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
         // Management flits (flit type 10b) have their own layout with the CRD bytes
@@ -2302,10 +2372,19 @@ impl Checker {
             self.report(Rule::AdCrc2, format!("module {i}: 68B flit CRC"));
         }
         let (b0, b1) = (f[0], f[1]);
-        if b1 >> 6 != 0 || (b1 >> 4) & 3 == 3 {
+        let nr = self.nr(i);
+        if nr {
+            // Table 3-2: byte 0 bits 3:0 and byte 1 bits 6:0 are reserved, byte 1 bit 7 = 0 for a regular flit header
+            if b0 & 0xf != 0 || b1 != 0 {
+                self.report(Rule::NrHdr, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x} without Retry"));
+            }
+        } else if b1 >> 6 != 0 || (b1 >> 4) & 3 == 3 {
             self.report(Rule::AdHdr2, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x}"));
         }
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let mut h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if nr {
+            (h.an, h.seq) = (d2d::AN_EXPLICIT, if h.is_nop() { 0 } else { self.next_new(i) });
+        }
         self.stack_route(i, h, &f[2..66]);
         let zero = f[2..66].iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, Some(off));

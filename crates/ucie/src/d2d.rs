@@ -511,6 +511,9 @@ pub struct Counters {
     pub acks_tx: u64,
     pub replays: u64,
     pub discards: u64,
+    /// Parameter exchanges that found no common protocol / flit format (Invalid Parameter Exchange, 9.5.3.2 bit 5; UC-AD19) and the Links they took to LinkError.
+    pub inv_pe: u64,
+    pub inv_pe_down: u64,
     /// NOP flits inserted by the stack multiplexer, payload flits sent / received per stack.
     pub nop_ins: u64,
     pub stack_tx: [u64; 2],
@@ -834,6 +837,11 @@ pub struct Adapter {
     pub extra_reads: bool,
     /// A defect: the hardware-driven Link Status bits do not follow the Link (UC-RG5).
     pub flt_hw_regs: bool,
+    /// Defects of the no-Retry rules: a reserved header bit set in one flit (UC-AD17), a CRC error that is not a UIE (UC-AD18), a parameter exchange without a common format that never times out (UC-AD19).
+    /// (XOR mask of header byte 0, of header byte 1) applied to one no-Retry flit: reserved bits that must stay zero.
+    pub flt_nr_hdr: Option<(u8, u8)>,
+    pub flt_nr_crc: bool,
+    pub flt_nofmt: bool,
     pub flt_fdi_no_stall: bool,
     /// Bursty Protocol Layer stub (ticks on / ticks off, 0: always has data); 700 for Format 2 so that PDS tokens occur mid-run.
     pub stub_gap: u64,
@@ -885,6 +893,12 @@ pub struct Adapter {
     pub shp_exits: u64,
     pub shp_timeouts: u64,
     shp_retrain: bool,
+    /// Retry was not negotiated for a flit format (2 .. 6): Tables 3-2 / 3-4 (no Ack / Nak and sequence number fields), an implicit sequence number, a CRC error is an Uncorrectable Internal Error.
+    pub nr: bool,
+    /// A CRC error of a flit without Retry was seen: the Adapter takes the RDI to LinkError (3.3.2: "strongly recommended to treat a CRC error as an Uncorrectable Internal Error").
+    nr_uie: bool,
+    /// The tick at which this Adapter began its parameter exchange (the timeout of 8 ms of 3.2.1.2 counts from the RDI going Active), while it has found no valid format.
+    pe_t0: Option<u64>,
     prev_rdi: u8,
 }
 
@@ -998,6 +1012,9 @@ impl Adapter {
             hw_crc: 0,
             extra_reads: false,
             flt_hw_regs: false,
+            flt_nr_hdr: None,
+            flt_nr_crc: false,
+            flt_nofmt: false,
             flt_fdi_no_stall: false,
             stub_gap: if fmt == 2 { 700 } else { 0 },
             f2_tx: 0,
@@ -1041,6 +1058,9 @@ impl Adapter {
             shp_exits: 0,
             shp_timeouts: 0,
             shp_retrain: false,
+            nr: false,
+            nr_uie: false,
+            pe_t0: None,
             prev_rdi: RDI_RESET,
             acm: 0,
             lsi: [Lsi::default(), Lsi::default()],
@@ -1176,6 +1196,7 @@ impl Adapter {
         self.lay = flit256::layout(self.fmt, Class::Stream);
         self.mux = fin & ADV_MULTI != 0;
         self.rx2.retry = fin & ADV_RETRY != 0;
+        self.nr = self.fmt >= 2 && fin & ADV_RETRY == 0;
         // Management Transport on the mainband works over the 256B formats only (8.2.5.2.3: with Format 1 or 2 the management protocol is disabled)
         self.mpg = match self.mg_cfg {
             Some(cfg) if fin & FIN_MGMT != 0 && matches!(self.fmt, 3..=6) => {
@@ -1301,6 +1322,9 @@ impl Adapter {
     pub fn msgs(&mut self, phy: &mut Phy) {
         self.tk += 1;
         self.stall_acks(phy);
+        if std::mem::take(&mut self.nr_uie) {
+            phy.force_link_error();
+        }
         self.comp_poll();
         self.acm_poll(phy);
         if std::mem::take(&mut self.ci.retrain_req) {
@@ -1308,7 +1332,7 @@ impl Adapter {
         }
         if phy.rdi_sts == crate::phy::RDI_RETRAIN {
             self.ci.retry_events = 0;
-            if self.prev_rdi != crate::phy::RDI_RETRAIN && self.fmt >= 3 {
+            if self.prev_rdi != crate::phy::RDI_RETRAIN && self.fmt >= 3 && !self.nr {
                 // 3.3.2.1: partially received flits are discarded after the state change; the partial flit this side was sending is dropped too and comes again from the retry buffer
                 self.rx_cur.clear();
                 self.txq.clear();
@@ -1473,7 +1497,22 @@ impl Adapter {
                     Self::send_msg(phy, "AdvCap.Adapter", 0, Some(self.adv));
                     self.adv_sent = true;
                 }
+                let t0 = *self.pe_t0.get_or_insert(self.tk);
                 if let Some(pa) = self.peer_adv
+                    && !self.fin_sent
+                    && fmt_of(resolve(self.adv, pa)) == 0
+                {
+                    // 3.2.1.2 / 9.5.3.2: no valid protocol or Flit Format: "Invalid Parameter Exchange" is set, the parameter exchange does not complete and its 8 ms timeout (RDI Active)
+                    // is a UIE: the RDI goes to LinkError
+                    if self.cnt.inv_pe_down == self.cnt.inv_pe {
+                        self.cnt.inv_pe += 1;
+                        self.regs.hw_write(1, 0x10, 1 << 5, 1 << 5);
+                    }
+                    if self.tk - t0 >= 8 * phy.cfg.ms && self.cnt.inv_pe_down < self.cnt.inv_pe && !self.flt_nofmt {
+                        self.cnt.inv_pe_down += 1;
+                        phy.force_link_error();
+                    }
+                } else if let Some(pa) = self.peer_adv
                     && !self.fin_sent
                 {
                     let fin = resolve(self.adv, pa);
@@ -2025,6 +2064,7 @@ impl Adapter {
     }
 
     fn ctl_flit(&self, an: u8, s: u8) -> (Vec<u8>, Hdr) {
+        let (an, s) = if self.nr { (AN_EXPLICIT, 0) } else { (an, s) };
         (Vec::new(), Hdr { pid: PID_NOP, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an, seq: s })
     }
 
@@ -2098,7 +2138,9 @@ impl Adapter {
         p.extend_from_slice(&crd.to_le_bytes());
         let s = self.tx.next;
         self.tx.next = next_seq(s);
-        self.tx.window.push_back((s, p.clone(), 0, KIND_MGMT));
+        if !self.nr {
+            self.tx.window.push_back((s, p.clone(), 0, KIND_MGMT));
+        }
         self.mg_flits_tx += 1;
         Some(Pick::Flit(p, self.pay_hdr(s, KIND_MGMT)))
     }
@@ -2180,7 +2222,9 @@ impl Adapter {
         let pid = if self.cxl.is_some() { kind as u8 + 1 } else { pid_of(self.fin) };
         let base = stub_base(stack, s) ^ kind_mask(pid);
         let p: Vec<u8> = (0..self.plen(pid)).map(|j| stub_byte(base, j)).collect();
-        self.tx.window.push_back((s, p.clone(), stack, pid));
+        if !self.nr {
+            self.tx.window.push_back((s, p.clone(), stack, pid));
+        }
         self.cnt.payload_tx += 1;
         self.cnt.stack_tx[usize::from(stack)] += 1;
         self.rr = 1 - stack;
@@ -2868,6 +2912,11 @@ impl Adapter {
     fn crc_bad(&mut self) {
         self.cnt.crc_err += 1;
         self.cnt.discards += 1;
+        if self.nr {
+            // no Retry: the flit is lost for good, an Uncorrectable Internal Error (3.3.2, 3.3.3: "strongly recommended to treat a CRC error as an Uncorrectable Internal Error")
+            self.nr_uie = !self.flt_nr_crc;
+            return;
+        }
         if !self.nak_sched {
             self.nak_pending = Some(self.rx_exp);
             self.nak_sched = true;
@@ -2881,7 +2930,11 @@ impl Adapter {
             return;
         }
         let (b0, b1) = lay.header(f);
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let mut h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if self.nr {
+            // Table 3-4: no Ack / Nak and sequence number fields; the sequence number of the stub is implicit (the count of the protocol flits so far)
+            (h.an, h.seq) = (AN_EXPLICIT, self.rx_exp);
+        }
         // the class of the flit follows from its protocol identifier (CXL.io flits have DLP bytes)
         if h.ftype == FT_MGMT {
             self.on_mgmt_flit(&lay, f, h);
@@ -2950,7 +3003,10 @@ impl Adapter {
             return;
         }
         let h2 = fmt2::parse2(f);
-        let h = Hdr { pid: h2.pid, stack: h2.stack, dlp_kind: false, ftype: FT_PAYLOAD, an: h2.an, seq: h2.seq };
+        let mut h = Hdr { pid: h2.pid, stack: h2.stack, dlp_kind: false, ftype: FT_PAYLOAD, an: h2.an, seq: h2.seq };
+        if self.nr {
+            (h.an, h.seq) = (AN_EXPLICIT, self.rx_exp);
+        }
         self.rx_hdr(h, &|s, st, pid| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(stub_base(st, s) ^ kind_mask(pid), j)));
     }
 
@@ -3001,7 +3057,7 @@ impl Adapter {
             self.rx_exp = next_seq(h.seq);
             self.nak_sched = false;
             self.rx_since_ack += 1;
-            if self.rx_since_ack >= ACK_EVERY {
+            if self.rx_since_ack >= ACK_EVERY && !self.nr {
                 self.ack_pending = true;
             }
         } else {
@@ -3079,7 +3135,17 @@ impl Adapter {
 
     /// Append a 68B flit to the stream.
     fn put2(&mut self, p: &[u8], h: Hdr) {
-        let mut f = fmt2::build2(p, Hdr2 { pid: h.pid, stack: h.stack, pds: false, an: h.an, seq: h.seq });
+        // Table 3-2 (no Retry): byte 0 bits 3:0 and byte 1 bits 6:0 are reserved, no Ack / Nak and sequence number fields
+        let (an, seq) = if self.nr { (0, 0) } else { (h.an, h.seq) };
+        let mut f = fmt2::build2(p, Hdr2 { pid: h.pid, stack: h.stack, pds: false, an, seq });
+        if self.nr && self.flt_nr_hdr.is_some() && !h.is_nop() && self.cnt.flits_tx >= 40 {
+            // the defect of UC-AD17: reserved bits of the header are set (the CRC is right)
+            let m = self.flt_nr_hdr.take().unwrap_or((0, 0));
+            f[0] ^= m.0;
+            f[1] ^= m.1;
+            let c = crc16(&f[..66]);
+            (f[66], f[67]) = (c as u8, (c >> 8) as u8);
+        }
         self.cnt.flits_tx += 1;
         self.f2_tx += 1;
         let n = self.cnt.flits_tx;
@@ -3108,6 +3174,10 @@ impl Adapter {
         self.pds_tx += 1;
         let k = self.pds_tx;
         let mut t = fmt2::pds_token(self.s_off, fmt2::pds_seq_field(self.tx.next));
+        if self.nr {
+            // Table 3-2: only byte 0 bit 4 and byte 1 bit 7 are defined (a Receiver without Retry recognises a PDS Flit Header by conditions (1) and (2)), the rest is reserved
+            (t[0], t[1]) = (0x10, 0x80);
+        }
         let pad_end = (self.s_off + 2).div_ceil(64) * 64 - self.s_off;
         match self.flt2 {
             Some(F2Flt::PdsHdr(n)) if k >= n => {
@@ -3181,7 +3251,7 @@ impl Adapter {
 
     /// Acknowledge after a pause so the partner's window drains; the replay timeout.
     fn idle_work(&mut self) {
-        if self.rx_since_ack > 0 && self.idle_ticks > ACK_IDLE_TICKS {
+        if self.rx_since_ack > 0 && !self.nr && self.idle_ticks > ACK_IDLE_TICKS {
             self.ack_pending = true;
         }
         if !self.tx.window.is_empty() {
@@ -3212,7 +3282,14 @@ impl Adapter {
                     lay.put_dlp(&mut f, h.seq);
                 }
             }
-            lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | (h.seq >> 4), h.ftype << 6 | h.an << 4 | (h.seq & 0xf));
+            if self.nr {
+                // Table 3-4: no Ack / Nak and sequence number fields
+                // the defect of UC-AD17: a bit of the reserved sequence number field is set in one flit
+                let bad = if !h.is_nop() && self.cnt.flits_tx >= 40 { self.flt_nr_hdr.take().unwrap_or((0, 0)) } else { (0, 0) };
+                lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | bad.0, h.ftype << 6 | bad.1);
+            } else {
+                lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | (h.seq >> 4), h.ftype << 6 | h.an << 4 | (h.seq & 0xf));
+            }
             lay.seal(&mut f);
             if self.cnt.flits_tx + 1 >= 60 && !h.is_nop() {
                 match self.flt_cxl {

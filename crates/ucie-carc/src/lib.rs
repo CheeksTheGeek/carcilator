@@ -712,7 +712,26 @@ impl Foreign for UcieEnv {
             return;
         }
         if self.t >= self.watch {
-            self.finish(io, Some(format!("watchdog at {} ticks (rust state {:02x}, sv state {:02x})", self.t, self.phy.st, self.sv_state)));
+            let why = self.ad.as_ref().map_or(String::new(), |ad| {
+                format!(
+                    "; done={} comp={} reg_done={} sv_reg={:#x} sv_mg={:#x} rust_payload tx {} rx {} of {}, sv blocks tx {} rx {}, rust fmt {} fin {:#x}, sv crc_err {} replays {}",
+                    ad.done(),
+                    ad.comp_done(),
+                    ad.reg_done(),
+                    self.sv_reg,
+                    self.sv_mg,
+                    ad.cnt.payload_tx,
+                    ad.cnt.payload_rx_ok,
+                    ad.total,
+                    self.sv_blocks.0,
+                    self.sv_blocks.1,
+                    ad.fmt,
+                    ad.fin,
+                    self.sv_ad.0,
+                    self.sv_ad.1
+                )
+            });
+            self.finish(io, Some(format!("watchdog at {} ticks (rust state {:02x}, sv state {:02x}){}", self.t, self.phy.st, self.sv_state, why)));
             return;
         }
         if let Some(ad) = self.ad.as_ref() {

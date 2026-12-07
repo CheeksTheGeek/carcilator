@@ -1074,3 +1074,63 @@ fn a_request_begun_30_ticks_before_the_previous_response_arrived_is_the_limit() 
     }
     assert_eq!(hi, 605, "the first push delay that is not UC-LT3");
 }
+
+// ---- Ack / Nak sequence numbers before any flit was sent (chk.rs 2919) ----------------------------------------------------------------------------
+
+fn fresh_retry_chk() -> Checker {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    let adv = d2d::ADV_STREAM | d2d::ADV_RETRY | d2d::ADV_STACK0 | d2d::FIN_STD_END;
+    for i in 0..2 {
+        c.inject(i, "AdvCap.Adapter", 0, adv);
+        c.assume_state(i, S_ACTIVE);
+    }
+    c
+}
+
+/// 3.8 / UC-AD4: before any flit was sent or acknowledged the sequence numbers stand at 255 (1023 becomes 255); an Ack of 255 acknowledges nothing and is legal, an Ack of any other
+/// number acknowledges a flit that was never sent. After one flit (1) the Ack of 1 is legal, of 2 is not.
+#[test]
+fn the_first_ack_of_a_fresh_link_can_only_be_255() {
+    let bad = |seq: u8, sent: u8| {
+        let mut c = fresh_retry_chk();
+        for k in 1..=sent {
+            c.feed_flit(0, &payload_flit(k));
+        }
+        c.feed_flit(1, &ack_flit(seq));
+        c.rule_ids().contains(&"UC-AD4")
+    };
+    assert!(!bad(255, 0), "255 of nothing");
+    assert!(bad(1, 0), "1 of nothing");
+    assert!(bad(254, 0), "254 of nothing");
+    assert!(bad(2, 0));
+    assert!(!bad(1, 1), "1 after one flit");
+    assert!(bad(2, 1), "2 after one flit");
+    assert!(!bad(255, 1), "255 after one flit (nothing new acknowledged)");
+    assert!(!bad(2, 2));
+    assert!(bad(3, 2));
+}
+
+/// 9.5.4.4.1 / UC-CP1: an Adapter in a Compliance Mode (injection) sends no new protocol flit; the first new flit of a link has sequence number 1, the next 2. The mode 0 sends them.
+#[test]
+fn a_new_protocol_flit_in_adapter_compliance_mode_is_cp1() {
+    let cp1 = |mode: u8, flits: &[u8]| {
+        let mut c = fresh_retry_chk();
+        c.assume_acm(0, mode);
+        for &k in flits {
+            c.feed_flit(0, &payload_flit(k));
+        }
+        c.rule_ids().contains(&"UC-CP1")
+    };
+    assert!(!cp1(0, &[1, 2]), "mode 0");
+    assert!(cp1(2, &[1]), "the first flit (seq 1) in a Compliance Mode");
+    assert!(cp1(1, &[1]), "PHY only mode");
+    assert!(cp1(2, &[1, 2]), "both flits are new");
+    // a flit that repeats the one before (a replay) is not a new flit: after (1) the next new one is 2
+    let mut c = fresh_retry_chk();
+    c.feed_flit(0, &payload_flit(1));
+    c.assume_acm(0, 2);
+    c.feed_flit(0, &payload_flit(1));
+    assert!(!c.rule_ids().contains(&"UC-CP1"), "{:?}", c.rule_ids());
+    c.feed_flit(0, &payload_flit(2));
+    assert!(c.rule_ids().contains(&"UC-CP1"), "{:?}", c.rule_ids());
+}

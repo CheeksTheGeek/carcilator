@@ -26,7 +26,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 RTL="$HERE/rtl/usb3_ref"
 if [ "${TB:-usb3}" = ssic ]; then SRCS=("$OUT/shell.sv" "$RTL/rrap.sv" "$RTL/tb_ssic.sv"); python3 -I "$HERE/tools/usb3/gen_shell.py" --ssic --out "$OUT/shell.sv"
-else SRCS=("$OUT/shell.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/usb3_hub.sv" "$RTL/tb_usb3.sv"); python3 -I "$HERE/tools/usb3/gen_shell.py" --out "$OUT/shell.sv"; fi
+else SRCS=("$OUT/shell.sv" "$RTL/pipe_serdes_codec.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/usb3_hub.sv" "$RTL/tb_usb3.sv"); cp "$RTL/pipe_8b10b_tab.svh" "$OUT/"; python3 -I "$HERE/tools/usb3/gen_shell.py" --out "$OUT/shell.sv"; fi
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} CARCILATOR_CODEGEN=native
 # one target dir per testbench (a dir shared by different designs handed back another design's binary)
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB3_TARGET_ROOT:-/mnt/bulk/carc-target}/${USB3_TARGET_PREFIX:-usb3}-$NAME}

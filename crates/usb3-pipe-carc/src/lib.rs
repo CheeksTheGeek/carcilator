@@ -112,6 +112,8 @@ impl SidePorts {
             rx_termination: !x(self.rx_termination) && io.input_u64(self.rx_termination) & 1 != 0,
             rx_polarity: !x(self.rx_polarity) && io.input_u64(self.rx_polarity) & 1 != 0,
             rx_eidetect_disable: false,
+            serdes_arch: false,
+            tx_data10: 0,
         }
     }
 
@@ -161,6 +163,10 @@ struct Ports {
     tx_sync_header: usize,
     tx_data_valid: usize,
     tx_ones_zeros: usize,
+    /// SerDes architecture (PIPE 7.1 4.2): the MAC encodes and decodes; one 10-bit code group per PCLK on `tx_data10` / `rx_data10`.
+    serdes_arch: usize,
+    tx_data10: usize,
+    rx_data10: usize,
     phy_status: usize,
     rx_valid: usize,
     rx_data: usize,
@@ -1033,6 +1039,9 @@ impl Foreign for Usb3PipeHost {
                 tx_sync_header: idx_in(init, "tx_sync_header"),
                 tx_data_valid: idx_in(init, "tx_data_valid"),
                 tx_ones_zeros: idx_in(init, "tx_ones_zeros"),
+                serdes_arch: idx_in(init, "serdes_arch"),
+                tx_data10: idx_in(init, "tx_data10"),
+                rx_data10: idx_out(init, "rx_data10"),
                 phy_status: idx_out(init, "phy_status"),
                 rx_valid: idx_out(init, "rx_valid"),
                 rx_data: idx_out(init, "rx_data"),
@@ -1245,6 +1254,8 @@ impl Foreign for Usb3PipeHost {
             rx_termination: !io.input_has_x(p.rx_termination) && io.input_u64(p.rx_termination) & 1 != 0,
             rx_polarity: !io.input_has_x(p.rx_polarity) && io.input_u64(p.rx_polarity) & 1 != 0,
             rx_eidetect_disable: false,
+            serdes_arch: !io.input_has_x(p.serdes_arch) && io.input_u64(p.serdes_arch) & 1 != 0,
+            tx_data10: (io.input_u64(p.tx_data10) & 0x3ff) as u16,
         };
         let _ = x;
         let t_now = io.time();
@@ -1640,6 +1651,7 @@ impl Usb3PipeHost {
         io.set_output(self.p.rx_data_k, u64::from(o.rx_data_k));
         io.set_output(self.p.rx_elec_idle, u64::from(o.rx_elec_idle));
         io.set_output(self.p.rx_status, u64::from(o.rx_status));
+        io.set_output(self.p.rx_data10, u64::from(o.rx_data10));
         io.set_output(self.p.rx_start_block, u64::from(o.rx_start_block));
         io.set_output(self.p.rx_sync_header, u64::from(o.rx_sync_header));
         io.set_output(self.p.rx_data_valid, u64::from(o.rx_data_valid));
@@ -1831,7 +1843,7 @@ fn p71_cycle(chk: &mut pipe71::checker::Checker, t: u64, m: &MacSigs, p: &PhySig
     let mp = MacPins {
         reset_n: m.reset_n,
         phy_mode: 1,
-        serdes_arch: false,
+        serdes_arch: m.serdes_arch,
         power_down: m.power_down,
         rate: m.rate,
         width: 0,

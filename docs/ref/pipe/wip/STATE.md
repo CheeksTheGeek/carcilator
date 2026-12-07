@@ -48,4 +48,14 @@ Filled in at the end of each slice.
 
 ## Log
 
-(commit-by-commit notes are appended here)
+* ea463d7f state matrix and findings.
+* 75becc1c crate `pipe71`: tables generated from the spec (Tables 3-1..3-7, Table 6-5 encodings), capacity formula validated on every row, exact time base.
+* b2c6e701 .. 78c9342d rule catalogue (66 `P71-*` rules), checker, message-bus framing; per rule a negative, an at-limit and an exact test (gate in `tests/catalogue.rs`).
+* db754e8c PHY model, scripted MAC model for all five modes, clean runs, 17 PHY + 6 MAC faults each caught by exactly one rule, 20-seed sweep.
+* 5cb731c6 U3-PIPE-10 follows 8.4.2 (finding 1 fixed: USB rate change in P0 or P2); the pipe71 checker is attached to the usb3 and pcie Carcilator foreign modules.
+* next commit: SerDes architecture on the USB 3 lane (PHY `serdes_arch`, SV codec `rtl/usb3_ref/pipe_serdes_codec.sv`, generated 8b/10b tables, tb `+SERDES`), E2E runs.
+
+## Resume (what is left)
+
+See the bottom of this file once the final commit message says "final"; before that: mutation of `crates/pipe71/src/checker.rs` (`tools/mutate/mutate.py --pkg pipe71 --files crates/pipe71/src/checker.rs
+--workers 8 --cap-as 8589934592`, 659 mutants listed), the PCIe E2E run, the USB Gen 2 cadence fix (finding 2), PCIe SerDes in `pcie-pipe`.

@@ -98,6 +98,8 @@ pub struct Phy {
     pub bh_inject: Option<u8>,
     /// Header errors injected so far.
     pub bh_injected: u32,
+    /// SerDes architecture: consecutive code groups received (the recovered clock is stable after eight).
+    serdes_rx_run: u32,
 }
 
 impl Phy {
@@ -135,6 +137,7 @@ impl Phy {
             pair_swapped: false,
             bh_inject: None,
             bh_injected: 0,
+            serdes_rx_run: 0,
         };
         p.reset_queues();
         p
@@ -345,6 +348,10 @@ impl Phy {
                 self.oz_n += 1;
                 LineItem::Code(if self.oz_ones { usb3::comp::GROUP_ONES } else { usb3::comp::GROUP_ZEROS })
             }
+            pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && m.serdes_arch => {
+                // SerDes architecture (PIPE 4.2): the PHY only serialises; the MAC has encoded
+                LineItem::Code(m.tx_data10 & 0x3ff)
+            }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));
                 self.rd_tx = rd;
@@ -377,6 +384,7 @@ impl Phy {
                     self.rd_free = true;
                     self.lfps_rx_n = 0;
                     self.rx_pos = 0;
+                    self.serdes_rx_run = 0;
                 }
                 LineItem::Lfps => {
                     self.rx2.clear();
@@ -400,6 +408,14 @@ impl Phy {
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
                 LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) | LineItem::PatBits22(..) => {}
+                LineItem::Code(g) if m.serdes_arch => {
+                    // the recovered clock is stable once a few groups have arrived; the MAC does symbol lock, polarity and decoding
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    self.serdes_rx_run = (self.serdes_rx_run + 1).min(64);
+                    r.rx_valid = self.serdes_rx_run >= 8;
+                    r.rx_data10 = g & 0x3ff;
+                }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

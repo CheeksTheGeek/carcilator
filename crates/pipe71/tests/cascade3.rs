@@ -33,6 +33,29 @@ fn a_detect_started_with_the_transmitter_active_is_not_judged_by_its_answer() {
 }
 
 #[test]
+fn a_detect_started_with_the_transmitter_active_owes_no_answer_at_all() {
+    let mut tb = Tb::up_cfg(Mode::Pcie, Arch::SerDes, |tb| tb.chk.cfg.phy_wait_max = pipe71::time::us(1));
+    let t0 = tb.t;
+    tb.m.tx_elec_idle = 0;
+    tb.m.tx_detect_rx = true;
+    tb.step();
+    tb.at(t0 + pipe71::time::us(2));
+    tb.step();
+    tb.only("P71-PWR-04");
+    // with TxElecIdle asserted the answer is owed: the same wait is a DET-01 timeout
+    let mut tb = Tb::up_cfg(Mode::Pcie, Arch::SerDes, |tb| tb.chk.cfg.phy_wait_max = pipe71::time::us(1));
+    let t0 = tb.t;
+    tb.m.tx_detect_rx = true;
+    tb.step();
+    tb.at(t0 + pipe71::time::us(1));
+    tb.step();
+    tb.clean();
+    tb.at(t0 + pipe71::time::us(1) + 1);
+    tb.step();
+    tb.only("P71-DET-01");
+}
+
+#[test]
 fn encode_decode_bypass_carries_the_rate_when_the_words_are_line_bits() {
     // PCIe original architecture with EncodeDecodeBypass: 10 / 20 / 40-bit words of line bits (Table 6-5 sheet 11, Table 7-23): 250 MHz x 10 = 2.5 GT/s exactly
     let go = |pclk_rate: u8, hz: u64| {

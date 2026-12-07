@@ -1,61 +1,71 @@
 # PIPE 7.1 lane (pipe71): state, matrix, resume note
 
-Spec: Intel PIPE Rev 7.1 (Sept 2025, ref 643108), `/root/hw-specs/phy-interfaces/Intel-PIPE-Spec-Rev7.1.pdf`, text at
-`/mnt/ssd/carc-models-specs/pipe/pipe71.txt` (verified byte-identical to a fresh `pdftotext -layout`). Only Rev 7.1 is on disk:
-there is no 5.x / 6.x file, so version history comes from the revision table inside 7.1 (`docs/ref/pipe/versions.md`).
-The word "flit" occurs 0 times in 7.1: there are no Flit-mode PIPE pins; PCIe 64 / 128 GT/s exist as SerDes-architecture rows
-(Table 3-2, Rate 5 / 6, 80/160-bit widths, TxElecIdle one bit per four symbols).
+Spec: Intel PIPE Rev 7.1 (Sept 2025, ref 643108), `/root/hw-specs/phy-interfaces/Intel-PIPE-Spec-Rev7.1.pdf`, text at `/mnt/ssd/carc-models-specs/pipe/pipe71.txt`
+(byte-identical to a fresh `pdftotext -layout`). **Only Rev 7.1 is on disk**: there is no 5.x / 6.x file, so the version history is the revision table inside 7.1
+(`docs/ref/pipe/versions.md`). The word "flit" occurs 0 times in 7.1: there are no Flit-mode PIPE pins; PCIe 64 / 128 GT/s are SerDes-architecture rows only.
 
-## Starting point (what existed at af201683)
+## Starting point (af201683)
 
-| piece | revision | covers |
-|---|---|---|
-| `crates/pcie-pipe` (GPL, links pcieVhost) | 7.1 | PCIe mode, original PIPE, 8/16/32 bit, 2.5-32 GT/s (block mode 8/16/32), power P0..P2 + L1-substate PowerDown 4/5, detect, EB, loopback, beacon, message bus (EQ, margining regs), 42 checked rules `PIPE-*` |
-| `crates/usb3-pipe` (proprietary) | 7.1 | USB mode, original PIPE, 8-bit, 5 and 10 GT/s, P0..P3, LFPS, detect, 13 rules `U3-PIPE-*` |
-| `rtl/pipe_ref`, `rtl/usb3_ref/usb3_dev_pipe.sv` | 7.1 | SV MACs run under Carcilator against those PHYs |
-| SerDes architecture, USB4, SATA, DisplayPort, MacCLK, DeepPM/Restore#, DNELB, Rx/Tx pair switching, per-mode tables | none | nothing |
+`crates/pcie-pipe` (GPL) and `crates/usb3-pipe` already cited Rev 7.1 for PCIe and USB, original architecture, 8-bit (and 16 / 32 for PCIe). Nothing modelled the SerDes
+architecture, USB4, SATA, DisplayPort, PCIe at 64 / 128 GT/s, MacCLK, deep power management, near-end loopback, pair switching or the per-mode power tables.
 
-## Matrix: scope topic x mode (today -> after this lane; `.` none, `p` partial, `Y` done)
+## Matrix: scope topic x mode, after this lane
 
-Filled in as slices complete; see the log at the bottom for what each commit did.
+Cell = what exists. `R` rules + checker with negative / at-limit / exact tests (crate `pipe71`, `P71-*`), `M` PHY + MAC model (`pipe71::phy` / `mac`, 20 seeds), `S` SystemVerilog
+reference, `E` Carcilator end to end against an existing link model over the PIPE pins, `x` the earlier crates' own coverage (`PIPE-*` / `U3-PIPE-*`, unchanged unless noted),
+`-` not applicable to that mode, `0` nothing.
 
-| topic | PCIe orig | PCIe SerDes | USB3 orig | USB3 SerDes | USB4 | SATA | DP |
+| topic | PCIe original | PCIe SerDes (incl. 64 / 128 GT/s) | USB3 original | USB3 SerDes | USB4 | SATA | DisplayPort |
 |---|---|---|---|---|---|---|---|
-| architecture + widths (Tables 3-1..3-6, 6-1, 6-16) | p | . | p | . | . | . | . |
-| message bus | p | . | . | . | . | . | . |
-| PCLK / Max PCLK | p | . | p | . | . | . | . |
-| rate / width change | p | . | p (see finding 1) | . | . | . | . |
-| power states | p | . | p | . | . | . | . |
-| receiver detect / LFPS / OOB | p | . | p | . | . | . | . |
-| equalization / margining | p | . | . | . | . | n/a | . |
-| elastic buffer | p | n/a | p | n/a | n/a | . | n/a |
-| block alignment | p | . | p | . | . | n/a | n/a |
-| low pin count / SerDes variants | . | . | . | . | . | . | . |
+| architecture, widths, Tables 3-1..3-7 | RME x | RM | RME x | RMSE (Gen 1, 10-bit) | RM | RM | RM |
+| message bus | RME x | RM | R (framing, NELB / pair / LFPS registers) | R | RM | RM | RM |
+| PCLK, Max PCLK, synchronous timing | RME | RM | RME | RME | RM | RM | RM |
+| rate / width / PCLK change | RME x | RM | RME x (8.4.2 fix) | R (Gen 1 only) | RM | RM | RM |
+| power states, deep power management, Restore# | RME x | RM | RME x | RME | RM | RM | RM |
+| receiver detect, LFPS, OOB | RME x | RM | RME x | RME | RM | RM | RM |
+| equalization, margining | x (earlier crate only) | 0 | 0 | 0 | 0 | - | 0 |
+| elastic buffer | x | - | x | - | - | 0 | - |
+| block alignment, 128b/130b, 128b/132b | x | 0 | R (cadence rule, known model gap) | 0 | 0 | - | 0 |
+| low pin count / SerDes variants | 0 | RM | 0 | RMSE | RM | RM | RM |
+| MacCLK lane, NELB, pair switching | 0 | RM | 0 | 0 | RM | RM | RM |
 
-## Deliverables per family (rules, tests, isolation, SV, E2E, mutation, sweep, history)
+What has **no work** in this lane (and none before): equalization and Rx margining outside PCIe original (registers exist in `pcie-pipe`), the SATA elastic buffer
+(ALIGN add / remove, AlignDetect), block alignment and the Gen 3+ blocks on the SerDes architecture, the L1-substate sideband (RxEIDetectDisable / TxCommonModeDisable as a PHY
+function), SV or Carcilator coverage for USB4, SATA and DisplayPort (there is no link model for them in this repository), a PCIe SerDes lane against the pcieVhost (the
+pcieVhost speaks 8b/10b code groups to `pcie-pipe`'s PHY; a SerDes PHY and an SV 8b/10b MAC for PCIe were not written), the USB 10 GT/s PCLK / `TxDataValid` cadence of
+section 8.28 in the model (finding 2).
 
-Filled in at the end of each slice.
+## Findings against the existing code and the specification
 
-## Findings against the existing code (spec check, 2026-12-06)
+1. FIXED. `U3-PIPE-10` (usb3-pipe) allowed Rate changes in P0 or P1 citing section 8.4.1 (PCIe mode, "defined here"); 7.1 section 8.4.2 (USB mode) says P0 or P2 with
+   TxElecIdle and RxStandby asserted. Checker, tests, catalogue and the cite are corrected (the SV MAC and the model never changed rate in P1: both USB E2E builds pass).
+2. OPEN (model gap, the checker is right). USB 10 GT/s original PIPE: section 8.28 and Table 3-3 give 8-bit at 1250 MHz with `TxDataValid` / `RxDataValid` low for one clock every
+   N = 2 blocks; `usb3-pipe`, `usb3-pipe-carc` and `tb_usb3.sv` run PCLK = byte time (825 ps) with every byte valid, and `U3-PIPE-11` demands `RxDataValid` on every byte. The
+   Gen 2 E2E builds show `P71-DV-01` / `P71-DV-02` on every run (counted apart as KNOWN-GAP by `tools/pipe/run_p71.sh`, never as a pass).
+3. `tools/pipe/run_faults.sh` accepts a fault when the wanted rule is among those reported (`grep -Eqw`; one row accepts two rules). Run without the early stop, the existing
+   PCIe matrix reports several rules for one MAC fault (for example `+PIPE_MAC_FAULT=2`: PIPE-RATE-01 and PIPE-RATE-03; `=4`: PIPE-DV-01, PIPE-DV-02, PIPE-PWR-02, PIPE-STA-02).
+   The `P71-*` runs of `run_p71.sh` compare exact sets; faults that cascade in the MAC itself list the cascade (`=14`: P71-PWR-03 and P71-PWR-04).
+4. Table 2-1: PCLK as PHY output and the legacy pin interface are not allowed for PCIe 5.0+ (and USB4 / DP); `P71-CFG-07` checks it. The existing Gen 5 builds of `pcie-pipe` run
+   `PCLK as input` (checked: the PCIe E2E runs with `pcie_gen` 2).
+5. Specification inconsistencies found (`docs/design/pipe71.md`): PclkChangeOk release timing (Table 6-7 vs 8.4.1), `TxDetectRx` in SATA mode (Table 6-5 vs Table 8-7),
+   cross-references to Table 8-1 / Section 8.3.4.
+6. Limits of the E2E mapping: the usb3 model has no Width, PCLK Rate or RxStandby pin, so `RATE-02` and the RxStandby half of `RATE-01` cannot fail on USB 3 (the mapping
+   synthesises those pins); there is no RxCLK pin, so `P71-SDS-03` cannot fire end to end; the PCIe testbench has no seed knob (deterministic), the 20-seed sweeps are the Rust
+   bench and the USB 3 `+USB3_SEED` runs.
+7. Licence: `crates/pcie-pipe-carc` is GPL-3.0-or-later and now links the proprietary `pipe71`: a combined work for internal use only until the owner decides (PLAN.md section 7).
 
-1. `U3-PIPE-10` (usb3-pipe) cites section 8.4.1 (PCIe) as "defined here" and allows Rate changes in P0 or P1. Section 8.4.2
-   (USB mode) says P0 or P2, TxElecIdle and RxStandby asserted, and never one of {Rate, Width, PCLK Rate} alone.
-2. USB 10 GT/s: section 8.28 and Table 3-3 give 8-bit at 1250 MHz with a TxDataValid / RxDataValid gap every N = 2 blocks; the existing
-   model runs PCLK = byte time (825 ps) with every byte valid (rule `U3-PIPE-11` demands RxDataValid on every byte).
-3. `tools/pipe/run_faults.sh` accepts a fault when the wanted rule is among those reported (one row accepts two rules); the lane
-   bar is exactly one rule.
-4. Table 2-1 / section 2 note: PCLK as PHY output is not allowed for PCIe 5.0+ (and USB4, DP); legacy pin interface not allowed for 5.0+.
+## Where things are
 
-## Log
+* `crates/pipe71`, `tools/pipe/gen_tables.py`, `tools/pipe/run_p71.sh`, `docs/ref/pipe/{versions,rules-modes,mutation-report71}.md`, `docs/design/pipe71.md`.
+* usb3: `crates/usb3-pipe` (SerDes arm, `U3-PIPE-10`), `crates/usb3-pipe-carc`, `rtl/usb3_ref/pipe_serdes_codec.sv`, `rtl/usb3_ref/pipe_8b10b_tab.svh` (generated by
+  `crates/usb3-pipe/tests/gen_8b10b.rs`), `rtl/usb3_ref/tb_usb3.sv` (`+SERDES`), `tools/usb3/{build.sh,gen_shell.py}`.
+* pcie: `crates/pcie-pipe-carc` (the `P71 RULES` line).
 
-* ea463d7f state matrix and findings.
-* 75becc1c crate `pipe71`: tables generated from the spec (Tables 3-1..3-7, Table 6-5 encodings), capacity formula validated on every row, exact time base.
-* b2c6e701 .. 78c9342d rule catalogue (66 `P71-*` rules), checker, message-bus framing; per rule a negative, an at-limit and an exact test (gate in `tests/catalogue.rs`).
-* db754e8c PHY model, scripted MAC model for all five modes, clean runs, 17 PHY + 6 MAC faults each caught by exactly one rule, 20-seed sweep.
-* 5cb731c6 U3-PIPE-10 follows 8.4.2 (finding 1 fixed: USB rate change in P0 or P2); the pipe71 checker is attached to the usb3 and pcie Carcilator foreign modules.
-* next commit: SerDes architecture on the USB 3 lane (PHY `serdes_arch`, SV codec `rtl/usb3_ref/pipe_serdes_codec.sv`, generated 8b/10b tables, tb `+SERDES`), E2E runs.
+## Resume (what is left, in order)
 
-## Resume (what is left)
-
-See the bottom of this file once the final commit message says "final"; before that: mutation of `crates/pipe71/src/checker.rs` (`tools/mutate/mutate.py --pkg pipe71 --files crates/pipe71/src/checker.rs
---workers 8 --cap-as 8589934592`, 659 mutants listed), the PCIe E2E run, the USB Gen 2 cadence fix (finding 2), PCIe SerDes in `pcie-pipe`.
+1. The Gen 2 `TxDataValid` / `RxDataValid` cadence (finding 2): PCLK 800 ps, a gap cycle every 33 PCLK in `usb3-pipe/src/phy.rs` (`rate == 1`), `usb3-pipe-carc`
+   (`G2_TICK_PS` vs the 800 ps PCLK), `tb_usb3.sv` (400 / 400 ps), `usb3_dev_pipe.sv` (TxStartBlock / TxDataValid generation and the receive side); then the `g2` run of
+   `run_p71.sh` moves from KNOWN-GAP to pass.
+2. PCIe SerDes lane against the pcieVhost: `SerdesPhy` in `pcie-pipe` (10 / 20 / 40-bit groups to the partner), an SV 8b/10b MAC adapter (the usb3 codec module is the template),
+   gen_shell ports, an E2E build.
+3. USB 3 SerDes at 10 GT/s (10-bit slices carrying 128b/132b), PCIe SerDes 64 / 128 GT/s data path.

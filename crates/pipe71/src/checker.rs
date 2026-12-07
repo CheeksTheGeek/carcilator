@@ -905,7 +905,10 @@ impl Checker {
         }
         // ---- bounds
         if let Some(r) = self.req {
-            if !r.status_seen && t.saturating_sub(r.t0) > self.cfg.phy_wait_max {
+            if !r.status_seen && r.kind == Kind::Detect && r.bad_start && t.saturating_sub(r.t0) > self.cfg.phy_wait_max {
+                // a detect started with TxElecIdle deasserted has undefined behaviour (Table 8-5): the PHY owes no answer
+                self.req = None;
+            } else if !r.status_seen && t.saturating_sub(r.t0) > self.cfg.phy_wait_max {
                 let rule = match r.kind {
                     Kind::Rate => Rule::RateComplete,
                     Kind::Power => Rule::PwrStatusPulse,

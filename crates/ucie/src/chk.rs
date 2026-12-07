@@ -13,6 +13,7 @@ use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
 use crate::phy::state_final;
+use crate::rlt;
 use crate::pins::{Dir, Geometry, Level, Lv, TICK_PS};
 use crate::regs::{self, RegFile};
 use crate::rules::Rule;
@@ -160,6 +161,18 @@ struct Side {
     flr_t: Option<u64>,
     /// Tick of a sideband packet with a wrong parity that this module received and has not yet answered with TRAINERROR (UC-SB16).
     uie_t: Option<u64>,
+    /// Runtime Link Testing (3.9): the strap of the Error and Link Testing Control register, this module's {ParityFeature.Req} that has no response yet, the Link
+    /// negotiated for its transmit direction (Ack seen) for the next Active period, the model of its transmitter in this one, the declared injection of one bad parity byte, and
+    /// what its receiver has to show in the registers (the Parity Log, Correctable Error Status bit 4, bit 9 of the Control register).
+    rlt_ctl: Option<u32>,
+    pf_req: bool,
+    pf_ok: bool,
+    rlt_tx: Option<rlt::Tx>,
+    rlt_decl: bool,
+    rlt_log: u64,
+    rlt_log_pending: u64,
+    rlt_ce: bool,
+    rlt_nak: bool,
     /// Tick at which this module's Adapter must have taken the Link to TRAINERROR: a flit CRC error without Retry (UC-AD18, declared by `declare_flit_error`) or a parameter exchange
     /// without a common format (UC-AD19).
     crc_uie_t: Option<u64>,
@@ -314,6 +327,15 @@ impl Side {
             te_req_t: None,
             flr_t: None,
             uie_t: None,
+            rlt_ctl: None,
+            pf_req: false,
+            pf_ok: false,
+            rlt_tx: None,
+            rlt_decl: false,
+            rlt_log: 0,
+            rlt_log_pending: 0,
+            rlt_ce: false,
+            rlt_nak: false,
             crc_uie_t: None,
             line_flit: false,
             nf_t: None,
@@ -617,6 +639,12 @@ impl Checker {
             }
             if st == S_ACTIVE {
                 s.rdi_up = true;
+                // 3.9: "When entering Active state with Parity insertion enabled, the number of data bytes elapsed begins counting from 0"; the negotiation is gone with the Active period
+                s.rlt_tx = if s.pf_ok { s.rlt_ctl.and_then(rlt::n_of).map(rlt::Tx::new) } else { None };
+                s.pf_ok = false;
+                s.pf_req = false;
+            } else if old == S_ACTIVE {
+                s.rlt_tx = None;
             }
             if st == S_ACTIVE || old == S_ACTIVE {
                 s.rc = false;
@@ -861,6 +889,35 @@ impl Checker {
                         self.s[x].ld_down_t = Some(t);
                     }
                 }
+            }
+            _ => {}
+        }
+    }
+
+    /// {ParityFeature.*} (3.9): Req only outside Active, the requester does not ask for the RDI to leave Retrain / L1 before the response; Ack arms the transmit direction of the
+    /// requester for the next Active period, Nak is what its Control register shows in bit 9.
+    fn rlt_msg(&mut self, i: usize, m: &'static Msg) {
+        let j = 1 - i;
+        match m.name {
+            "ParityFeature.Req" => {
+                if self.s[i].st == S_ACTIVE {
+                    self.report(Rule::RlOrder, format!("module {i}: {{ParityFeature.Req}} while the RDI is Active"));
+                }
+                self.s[i].pf_req = true;
+            }
+            "ParityFeature.Ack" | "ParityFeature.Nak" => {
+                if self.s[j].pf_req {
+                    self.s[j].pf_req = false;
+                    if m.name.ends_with("Ack") {
+                        self.s[j].pf_ok = true;
+                    } else {
+                        self.s[j].rlt_nak = true;
+                    }
+                }
+            }
+            "LinkMgmt.RDI.Req.Active" if self.s[i].pf_req => {
+                self.report(Rule::RlOrder, format!("module {i}: {{LinkMgmt.RDI.Req.Active}} before the response to its {{ParityFeature.Req}}"));
+                self.s[i].pf_req = false;
             }
             _ => {}
         }
@@ -1201,6 +1258,17 @@ impl Checker {
         self.s[i].pm_adapter = Some(k);
     }
 
+    /// The Runtime Link Testing registers of module `i` as software wrote them before the Link trained (the harness stands for software, 9.5.3.9): the checker needs N.
+    pub fn set_rlt_control(&mut self, i: usize, ctl: u32) {
+        self.s[i].rlt_ctl = Some(ctl);
+        self.s[i].shadow.write(1, 0x30, ctl, 0xf);
+    }
+
+    /// Module `tx` corrupts one parity byte on purpose (a bit error of the Link seen by its partner's Receiver): the transmitter is not at fault (no UC-RL1), the partner has to log it.
+    pub fn declare_parity_error_at_tx(&mut self, tx: usize) {
+        self.s[tx].rlt_decl = true;
+    }
+
     /// Test hook / harness: a flit with a CRC error (a line error) arrives at module `rx`, which has no Retry: its Adapter has to take the Link to TRAINERROR (UC-AD18).
     pub fn declare_flit_error(&mut self, rx: usize) {
         if !matches!(self.s[rx].st, S_RESET | S_TRAINERROR) && self.s[rx].crc_uie_t.is_none() {
@@ -1352,7 +1420,13 @@ impl Checker {
                 if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0) } else { (0, 0, 1 << 13 | 0xf << 14) }
             }
             // CRC Error Detected / Adapter LSM transition to Retrain depend on bit errors the checker does not see: not judged
-            (1, 0x1c) => (0, 0, 0x3),
+            (1, 0x1c) => {
+                if s.st == S_ACTIVE { (1 << 4, u32::from(s.rlt_ce) << 4, 0x3) } else { (0, 0, 0x13) }
+            }
+            // Runtime Link Testing Parity Log (9.5.3.10) and the Nak received bit of the Error and Link Testing Control register (9.5.3.9)
+            (1, 0x34) => if s.st == S_ACTIVE { (u32::MAX, s.rlt_log as u32, 0) } else { (0, 0, u32::MAX) },
+            (1, 0x38) => if s.st == S_ACTIVE { (u32::MAX, (s.rlt_log >> 32) as u32, 0) } else { (0, 0, u32::MAX) },
+            (1, 0x30) => if s.st == S_ACTIVE { (1 << 9, u32::from(s.rlt_nak) << 9, 0) } else { (0, 0, 1 << 9) },
             _ => (0, 0, 0),
         }
     }
@@ -1429,7 +1503,9 @@ impl Checker {
                 diff &= !(1 << 2);
             }
             if diff & hw_mask != 0 {
-                self.report(Rule::RgHw, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
+                // the Runtime Link Testing registers are UC-RL3, the others UC-RG5
+                let rule = if blk == 1 && matches!(off, 0x34 | 0x38 | 0x1c | 0x30) { Rule::RlLog } else { Rule::RgHw };
+                self.report(rule, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
                 diff &= !hw_mask;
             }
             if diff != 0 {
@@ -1493,6 +1569,7 @@ impl Checker {
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        self.rlt_msg(i, m);
         self.ld_msg(i, m, t);
         self.comp_msg(i, m);
         match m.name {
@@ -1527,7 +1604,7 @@ impl Checker {
             }
         }
         if m.is_resp() {
-            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")) || (m.name == "LinkMgmt.Adapter0.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.Adapter0.Req.L")));
+            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")) || (m.name == "LinkMgmt.Adapter0.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.Adapter0.Req.L")) || (o.m.name == "ParityFeature.Req" && matches!(m.name, "ParityFeature.Ack" | "ParityFeature.Nak")));
             match pos {
                 Some(p) => {
                     let o = self.s[j].out.remove(p);
@@ -1537,7 +1614,7 @@ impl Checker {
                 None => {
                     // a request abandoned at a state change may still be answered (4.5.3.4.12)
                     let limit = limu("timeout_ms", 8) * self.ms * 3 / 2;
-                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| msg_resp(n) == Some(m.name) && t - ta <= limit);
+                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| (msg_resp(n) == Some(m.name) || (*n == "ParityFeature.Req" && m.name == "ParityFeature.Nak")) && t - ta <= limit);
                     match ab {
                         Some(p) => {
                             self.s[j].abandoned.remove(p);
@@ -1856,6 +1933,12 @@ impl Checker {
         for (r, m) in vs {
             self.report(r, m);
         }
+        let add = std::mem::take(&mut self.s[i].rlt_log_pending);
+        if add != 0 {
+            // module `i` sent a parity byte that is not the parity of its data: its partner's Receiver logs it (UC-RL3)
+            self.s[1 - i].rlt_log |= add;
+            self.s[1 - i].rlt_ce = true;
+        }
         self.s[i].ckp_prev = d.ckp;
     }
 
@@ -2042,7 +2125,36 @@ impl Checker {
                 }
             }
             if kpos == 7 {
-                let chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
+                let mut chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
+                // Runtime Link Testing (3.9): when the Transmitter inserts parity the checker takes the parity chunks out of the stream and judges them (UC-RL1)
+                let mut parity_chunk = false;
+                if let Some(tx) = s.rlt_tx.as_mut() {
+                    if tx.due() {
+                        parity_chunk = true;
+                        let x0 = tx.next_x();
+                        let want = tx.parity(chunk.len()).unwrap_or_default();
+                        let mut bad_bytes: Vec<usize> = Vec::new();
+                        for (k, b) in chunk.iter().enumerate() {
+                            if *b != want[k] {
+                                bad_bytes.push(x0 + k);
+                            }
+                        }
+                        if !bad_bytes.is_empty() {
+                            // the receiver sees a parity error whatever the cause and logs it (UC-RL3); only an undeclared one is the transmitter's fault
+                            for x in &bad_bytes {
+                                s.rlt_log_pending |= 1 << (x % chunk.len());
+                            }
+                            if !std::mem::take(&mut s.rlt_decl) {
+                                vs.push((Rule::RlParity, format!("module {i}: parity bytes {bad_bytes:?} of the insert differ from the data of the interval")));
+                            }
+                        }
+                    } else {
+                        tx.data(&chunk);
+                    }
+                }
+                if parity_chunk {
+                    chunk.clear();
+                }
                 let fmt = d2d::fmt_of(s.fin.unwrap_or(d2d::FIN_STD_END));
                 match fmt {
                     1 => {

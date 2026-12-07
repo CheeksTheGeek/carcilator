@@ -708,6 +708,8 @@ pub enum RltFlt {
     EarlyExit,
     /// A receiver that finds a parity error logs nothing (UC-RL3).
     NoLog,
+    /// A requester that was told Nak does not show it in bit 9 of the Error and Link Testing Control register (UC-RL3).
+    NoNakBit,
 }
 
 /// The Adapter of one die with its protocol layer stub: sends `total` payload flits and checks what it receives.
@@ -875,11 +877,12 @@ pub struct Adapter {
     rlt_neg: bool,
     rlt_req_t: Option<u64>,
     rlt_peer_req: bool,
+    rlt_peer_t: Option<u64>,
     rlt_rsp: Option<bool>,
     rlt_hold: bool,
     rlt_seen: (u64, u64),
     /// `+UCIE_RLT=n`: after the batch this die requests a Retrain (the Link Control retrain trigger) and `n` more flits run over the Link that comes back.
-    pub rlt_plan: Option<u64>,
+    pub rlt_plan: Option<(u64, bool)>,
     rlt_ph: u8,
     rlt_t0: u64,
     /// Test feature: this die corrupts one parity byte on purpose (a Link bit error for the partner's Runtime Link Testing checker): the harness tells its checker (`declare_parity_error_at_tx`).
@@ -1068,6 +1071,7 @@ impl Adapter {
             rlt_neg: false,
             rlt_req_t: None,
             rlt_peer_req: false,
+            rlt_peer_t: None,
             rlt_rsp: None,
             rlt_hold: false,
             rlt_seen: (0, 0),
@@ -1171,6 +1175,25 @@ impl Adapter {
         self.regs.write(0, 0x10, lc, 0xf);
         let enabled = u64::from(lc >> 13 & 0x1f) << 23;
         self.adv = (self.adv & !(0x1f << 23)) | (self.adv & enabled);
+        self
+    }
+
+    /// The Error and Link Testing Control register (9.5.3.9) as software wrote it before the Link trained: Runtime Link Testing Tx Enable (bit 4), Rx Enable (bit 5), Number of 64 Byte
+    /// Inserts (bits 8:6). The feature takes effect after the Link goes through Retrain or L1 (`with_rlt_plan`).
+    pub fn with_rlt(mut self, ctl: u32) -> Adapter {
+        self.regs.write(1, 0x30, ctl | 0x4, 0xf);
+        self
+    }
+
+    /// After the batch this die takes the Link through a Retrain and `more` flits run over the Link that comes back (the Runtime Link Testing negotiation happens in that Retrain).
+    pub fn with_rlt_plan(mut self, more: u64) -> Adapter {
+        self.rlt_plan = Some((more, true));
+        self
+    }
+
+    /// The partner takes the Link through the Retrain of `with_rlt_plan`: `more` flits run over the Link that comes back.
+    pub fn with_rlt_follow(mut self, more: u64) -> Adapter {
+        self.rlt_plan = Some((more, false));
         self
     }
 
@@ -1377,6 +1400,10 @@ impl Adapter {
     /// Runtime Link Testing (3.9): the {ParityFeature.*} negotiation while the RDI is in Retrain or L1, the Transmitter / Receiver of the Active period that follows, the Retrain the
     /// plan of `+UCIE_RLT` asks for. "The Adapter that initiates the {ParityFeature.Req} must not request Retrain exit (L1 exit) to local RDI until a response ... has been received";
     /// "If an Adapter is only responding ... the Adapter must not delay the L1 exit or Retrain exit transitions on the RDI."
+    pub fn rlt_phase(&self) -> u8 {
+        if self.rlt_plan.is_some() { self.rlt_ph } else { 4 }
+    }
+
     fn rlt_step(&mut self, phy: &mut Phy) {
         let ctl = self.regs.read(1, 0x30);
         let (tx_en, rx_en, n) = (ctl >> 4 & 1 != 0, ctl >> 5 & 1 != 0, rlt::n_of(ctl));
@@ -1425,7 +1452,9 @@ impl Adapter {
                     self.cnt.rlt_ack_rx += 1;
                 } else {
                     // "The requesting Adapter must log the Nak in a status register": Parity Feature Nak received (9.5.3.9 bit 9)
-                    self.regs.hw_write(1, 0x30, 1 << 9, 1 << 9);
+                    if self.flt_rlt != Some(RltFlt::NoNakBit) {
+                        self.regs.hw_write(1, 0x30, 1 << 9, 1 << 9);
+                    }
                     self.cnt.rlt_nak_rx += 1;
                 }
             }
@@ -1442,7 +1471,19 @@ impl Adapter {
             self.rlt_neg = false;
             self.rlt_hold = false;
             self.rlt_req_t = None;
-            self.rlt_peer_req = false;
+            // a request that arrives while this Adapter is not in Retrain / L1 (for good): not ready, a Nak after a short wait for the RDI of this die to catch up with the partner's
+            if self.rlt_peer_req {
+                let t0 = *self.rlt_peer_t.get_or_insert(self.tk);
+                if self.tk - t0 > 2_000 {
+                    self.rlt_peer_req = false;
+                    self.rlt_peer_t = None;
+                    Self::send_msg(phy, "ParityFeature.Nak", 0, None);
+                    self.cnt.rlt_nak_tx += 1;
+                }
+            }
+        }
+        if neg {
+            self.rlt_peer_t = None;
         }
         if self.rlt_hold {
             phy.rdi_req = if sts == RDI_L1 { RDI_L1 } else { crate::phy::RDI_RETRAIN };
@@ -1458,9 +1499,10 @@ impl Adapter {
             self.rlt_rx = None;
         }
         // the plan: once the batch is through and the Link is quiet the die asks for the Retrain, and `n` more flits run over the Link that comes back
-        if let Some(more) = self.rlt_plan {
+        if let Some((more, lead)) = self.rlt_plan {
             match self.rlt_ph {
-                0 if self.done() && self.reg_done() && self.txq.is_empty() && sts == RDI_ACTIVE && self.tk > 2_000 => {
+                0 if !lead && sts == crate::phy::RDI_RETRAIN => self.rlt_ph = 3,
+                0 if lead && self.done() && self.reg_done() && self.txq.is_empty() && sts == RDI_ACTIVE && self.tk > 2_000 => {
                     self.rlt_ph = 1;
                     self.rlt_t0 = self.tk;
                 }

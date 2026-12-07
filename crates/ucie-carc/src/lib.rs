@@ -538,6 +538,10 @@ impl Foreign for UcieEnv {
                 if let Some(v) = init.plusarg("UCIE_LC_RUST=").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
                     a = a.with_link_control(v);
                 }
+                // `+UCIE_NOFMT=2`: the Rust die never gives up a parameter exchange without a common format either (the module's defect, fault 207, is then not pulled down by the Rust die's TRAINERROR)
+                if init.plusarg("UCIE_NOFMT=").is_some_and(|v| v == "2") {
+                    a.flt_nofmt = true;
+                }
                 // `+UCIE_LD=1|2`: the Rust die asks for LinkReset / Disabled after its batch (3 / 4: the module does, `ucie_die.sv`); the Link goes down and comes back with a second batch
                 match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
                     Some(1) => a = a.with_link_down(ucie::phy::RDI_LINKRESET),

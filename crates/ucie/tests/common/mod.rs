@@ -345,3 +345,57 @@ pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [
     let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
     (chk.rule_ids(), [a.cnt.inv_pe, a.cnt.inv_pe_down], [b.cnt.inv_pe, b.cnt.inv_pe_down], a.cnt.flits_tx + b.cnt.flits_tx, param_at, down_at, ue)
 }
+
+// ---- Runtime Link Testing (UC-RL1 .. UC-RL3) ------------------------------------------------------------------------------------------
+
+pub struct Out {
+    pub ids: Vec<&'static str>,
+    pub text: String,
+    pub l: Link,
+}
+
+pub fn run_with(a: Adapter, b: Adapter, ctl: (u32, u32), reads: bool) -> Out {
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    l.ada = Some(a);
+    l.adb = Some(b);
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    chk.set_rlt_control(0, ctl.0 | 4);
+    chk.set_rlt_control(1, ctl.1 | 4);
+    let mut asked = false;
+    for _ in 0..30_000_000u64 {
+        l.step();
+        if l.ada.as_mut().is_some_and(|a| std::mem::take(&mut a.rlt_err_pending)) {
+            chk.declare_parity_error_at_tx(0);
+        }
+        if l.adb.as_mut().is_some_and(|a| std::mem::take(&mut a.rlt_err_pending)) {
+            chk.declare_parity_error_at_tx(1);
+        }
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        let idle = a.done() && b.done() && a.reg_done() && b.reg_done() && a.rlt_phase() >= 4;
+        if idle && reads && !asked {
+            // read the partner's registers after the inserts: the Parity Log (both dwords), the Correctable Error Status and the Error and Link Testing Control register
+            asked = true;
+            for addr in [0x34u32, 0x38, 0x1c, 0x30] {
+                l.ada.as_mut().unwrap().reg_access(ucie::d2d::RegOp { write: false, cfg: false, addr, data: 0 });
+                l.adb.as_mut().unwrap().reg_access(ucie::d2d::RegOp { write: false, cfg: false, addr, data: 0 });
+            }
+        } else if idle && (asked || !reads) {
+            for _ in 0..2000 {
+                l.step();
+                chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+            }
+            break;
+        }
+    }
+    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    Out { ids: chk.rule_ids(), text, l }
+}
+
+pub fn pair(ctl_a: u32, ctl_b: u32, more: u64) -> (Adapter, Adapter) {
+    (Adapter::new(100).with_rlt(ctl_a).with_rlt_plan(more), Adapter::new(100).with_rlt(ctl_b).with_rlt_follow(more))
+}
+

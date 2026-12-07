@@ -59,6 +59,11 @@ impl Tx {
         }
     }
 
+    /// Index X of the parity byte that comes next (0 at the start of an insert).
+    pub fn next_x(&self) -> usize {
+        self.out
+    }
+
     /// The next `cb` parity bytes (bit 0 only), when an insert is due; the counters restart after the last one.
     pub fn parity(&mut self, cb: usize) -> Option<Vec<u8>> {
         if !self.due() {

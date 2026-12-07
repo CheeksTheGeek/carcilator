@@ -513,6 +513,22 @@ fn case(r: Rule) -> Vec<&'static str> {
             |_| {},
         ),
         Rule::NrCrc => nr_crc_run(3, true, 2_000_000).0,
+        Rule::RlParity => {
+            let (mut a, b) = pair(0x30, 0x30, 700);
+            a.flt_rlt = Some(d2d::RltFlt::BadByte);
+            run_with(a, b, (0x30, 0x30), false).ids
+        }
+        Rule::RlOrder => {
+            let (mut a, b) = pair(0x30, 0x30, 300);
+            a.flt_rlt = Some(d2d::RltFlt::EarlyExit);
+            run_with(a, b, (0x30, 0x30), false).ids
+        }
+        Rule::RlLog => {
+            let (mut a, mut b) = pair(0x30, 0x30, 700);
+            a.rlt_inject_bad = true;
+            b.flt_rlt = Some(d2d::RltFlt::NoLog);
+            run_with(a, b, (0x30, 0x30), true).ids
+        }
         Rule::NoFormat => nofmt_run(2, 3, true, 6 * 8 * MS).0,
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
@@ -674,11 +690,11 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RgRead => reg_read_case(false, 0x30, 0x0000_0001),
         Rule::RgRo => reg_read_case(false, 0x00, 0),
         Rule::RgW1c => {
-            // write 1 to the write-1-to-clear bit 9 of the Error and Link Testing Control register, then a read that still shows it set
-            let (w, wd) = reg_req(sb::OP_MEM_WR32, 1, 0x30, Some(0x200));
+            // write 1 to the write-1-to-clear bit 2 (Correctable Internal Error) of the Correctable Error Status register, then a read that still shows it set
+            let (w, wd) = reg_req(sb::OP_MEM_WR32, 1, 0x1c, Some(0x4));
             let (c, cd) = (sb::cpl_hdr(sb::OP_CPL, 1, 0xf, sb::ST_SC, None), None);
-            let (r, rd) = reg_req(sb::OP_MEM_RD32, 2, 0x30, None);
-            let (rc, rcd) = (sb::cpl_hdr(sb::OP_CPL32, 2, 0xf, sb::ST_SC, Some(0x0000_0200)), Some(0x0000_0200));
+            let (r, rd) = reg_req(sb::OP_MEM_RD32, 2, 0x1c, None);
+            let (rc, rcd) = (sb::cpl_hdr(sb::OP_CPL32, 2, 0xf, sb::ST_SC, Some(0x0000_0004)), Some(0x0000_0004));
             let mut s = reg_syn();
             s.pkt(100, 0, w, wd).pkt(2200, 1, c, cd).pkt(3200, 0, r, rd).pkt(4400, 1, rc, rcd);
             s.run(7000)

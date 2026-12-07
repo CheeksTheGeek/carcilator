@@ -113,6 +113,8 @@ pub struct GtsCore {
     cold_hold: u32,
     warm_hold: u32,
     flr_prev: u8,
+    /// Cycles after an FLR during which the application may still act on the configuration it had before the reset (Max Payload / Read Request Size are not checked).
+    flr_hold: u32,
     shadow_last: Option<u64>,
     tx_tlps: u64,
     rx_tlps: u64,
@@ -156,6 +158,7 @@ impl GtsCore {
             cold_hold: 0,
             warm_hold: 0,
             flr_prev: 0,
+            flr_hold: 0,
             shadow_last: None,
             tx_tlps: 0,
             rx_tlps: 0,
@@ -235,6 +238,7 @@ impl GtsCore {
         self.cyc += 1;
         let mut log: Vec<String> = Vec::new();
         let mut fatal: Option<String> = None;
+        self.flr_hold = self.flr_hold.saturating_sub(1);
         let abytes = self.cfg.abytes;
         let l = self.last.clone();
         // ---- the checker on what is on the wires now
@@ -273,8 +277,8 @@ impl GtsCore {
                 flr_cmpl_data: i.flr_cmpl_data,
                 flr_cmpl_ready: l.flr_cmpl_ready,
                 csr,
-                mps: Some(mps),
-                mrrs: Some(mrrs),
+                mps: (self.flr_hold == 0).then_some(mps),
+                mrrs: (self.flr_hold == 0).then_some(mrrs),
                 shadow_valid: l.shadow_valid,
                 shadow_data: l.shadow_data,
             };
@@ -359,6 +363,7 @@ impl GtsCore {
         self.flr_prev = st.flr_pf;
         if rising != 0 {
             flr_rcvd_valid = true;
+            self.flr_hold = 24;
             flr_rcvd_data = u32::from(rising.trailing_zeros() as u8);
         } else if let Some((pf, vf)) = st.flr_vf {
             flr_rcvd_valid = true;

@@ -532,3 +532,46 @@ fn tkeep_zero_and_prefix_bits() {
         assert!(fired(&run(&s, cfg), "GT-AX-06"), "byte 19 = {byte:#x}");
     }
 }
+
+/// GT-CS-03: a response while the request channel shows a valid without its ready (or a ready without its valid) is a response without an accepted request.
+#[test]
+fn response_with_an_unaccepted_request() {
+    for write in [false, true] {
+        for (valid, ready) in [(true, false), (false, true)] {
+            let (mut s, cfg) = baseline();
+            if write {
+                s[210].csr.awvalid = valid;
+                s[210].csr.awready = ready;
+                s[210].csr.awaddr = 0x8_0040;
+                s[210].csr.bvalid = true;
+                s[210].csr.bready = true;
+            } else {
+                s[210].csr.arvalid = valid;
+                s[210].csr.arready = ready;
+                s[210].csr.araddr = 0x8_0040;
+                s[210].csr.rvalid = true;
+                s[210].csr.rready = true;
+            }
+            assert!(fired(&run(&s, cfg), "GT-CS-03"), "write {write} valid {valid} ready {ready}");
+        }
+    }
+}
+
+/// GT-ID-03: only an FLR of the function that sends the TLP (a PF FLR, not a VF's, not another PF's) lifts the Max Payload / Read Request check.
+#[test]
+fn flr_lifts_the_size_check_only_for_its_function() {
+    // (flr data, the TLP's PF, check lifted)
+    for (flr, pf, lifted) in [(0u32, 0u8, true), (1, 0, false), (1 << 14, 0, false), (1, 1, true), (0, 1, false)] {
+        let (mut s, mut cfg) = baseline();
+        cfg.funcs = 2;
+        cfg.sriov = true;
+        cfg.vfs = [4, 4, 0, 0, 0, 0, 0, 0];
+        for x in s[150..].iter_mut() {
+            x.mps = Some(128);
+        }
+        s[190].flr_rcvd_valid = true;
+        s[190].flr_rcvd_data = flr;
+        place(&mut s, 200, false, &mwr(0x4000, 64), &Side { pf, ..Default::default() });
+        assert_eq!(fired(&run(&s, cfg), "GT-ID-03"), !lifted, "FLR {flr:#x}, TLP of PF {pf}");
+    }
+}

@@ -172,6 +172,8 @@ pub struct Checker {
     app: AppCredits,
     crdt_seen: [bool; 6],
     crdt_last: [Option<u32>; 6],
+    /// Categories whose first limit was the "infinite" encoding (all ones of the counter width: Completion credits the IP advertises as infinite): not credit-checked.
+    crdt_inf: [bool; 6],
     flr_pending: Vec<((u8, u16, bool), u64, bool)>,
     flr_prev: bool,
     cmpl_prev: bool,
@@ -203,6 +205,7 @@ impl Checker {
             app: AppCredits::default(),
             crdt_seen: [false; 6],
             crdt_last: [None; 6],
+            crdt_inf: [false; 6],
             flr_pending: Vec::new(),
             flr_prev: false,
             cmpl_prev: false,
@@ -356,6 +359,7 @@ impl Checker {
             self.app.consume(dw0, t.data.len());
             for k in [c, credit::PD + c] {
                 if let Some(av) = self.app.avail(k)
+                    && !self.crdt_inf[k]
                     && av >= credit::modulus(k) / 2
                     && credit::modulus(k) - av > self.cfg.credit_slack[usize::from(k >= credit::PD)]
                 {
@@ -413,6 +417,9 @@ impl Checker {
                         if v == last || (v.wrapping_sub(last) % m) > m / 2 {
                             self.v("GT-CR-01", format!("txcrdt type {ty:#05b}: limit {v:#x} reported although the last one was {last:#x} (only an increase is reported)"));
                         }
+                    }
+                    if self.crdt_last[k].is_none() {
+                        self.crdt_inf[k] = v == m - 1;
                     }
                     self.crdt_last[k] = Some(v);
                     self.crdt_seen[k] = true;

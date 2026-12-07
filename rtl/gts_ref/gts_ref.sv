@@ -78,10 +78,12 @@ module gts_ref #(
   // ------------------------------------------------------------------ RX: beats -> one TLP buffer -> segments
   reg [7:0]  rxb [0:2175];
   integer    rxn, rpos, rpay, rem, nd, ones, k, rx_state;     // rx_state 0: collect, 1: replay
+  integer    sweeps, need;    // complete reads of the configuration registers (below); a posted write is replayed to the device only after two more sweeps, so that the Command /
+                              // Device Control / MSI values it may depend on are current (the guide's CSR interface is a read port, the device wants a level)
 
   always @(posedge clk) begin
     if (rst) begin
-      rxn = 0; rpos = 0; rpay = 0; rx_state = 0; rx_tready <= 1'b0;
+      rxn = 0; rpos = 0; rpay = 0; rx_state = 0; need = 0; rx_tready <= 1'b0;
       d_rx_valid <= 1'b0; d_rx_sop <= 1'b0; d_rx_eop <= 1'b0; d_rx_data <= 256'h0; d_rx_hdr <= 128'h0; d_rx_empty <= 3'd0; d_rx_bar <= 3'd0;
     end else begin
       d_rx_valid <= 1'b0; d_rx_sop <= 1'b0; d_rx_eop <= 1'b0;
@@ -91,11 +93,11 @@ module gts_ref #(
           ones = 0;
           for (k = 0; k < ABYTES; k = k + 1) if (rx_tkeep[k]) begin rxb[rxn + k] = rx_tdata[8*k +: 8]; ones = ones + 1; end
           rxn = rxn + ones;
-          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; end
+          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; need = (rxb[3][6] && !rxb[3][7] && rxb[3][4:0] == 5'd0) ? sweeps + 2 : 0; end
         end
       end else begin
         rx_tready <= 1'b0;
-        if (d_rx_ready) begin
+        if (d_rx_ready && sweeps >= need) begin
           d_rx_valid <= 1'b1;
           rem = rpay - rpos;
           if (rpos == 0) begin
@@ -187,6 +189,7 @@ module gts_ref #(
   reg [1:0]  cstate;
   reg [2:0]  cidx;
   reg [31:0] cmdreg;
+  initial sweeps = 0;
   function [19:0] caddr(input [2:0] i);
     case (i)
       3'd0: caddr = 20'h80004;   // Command / Status
@@ -224,6 +227,7 @@ module gts_ref #(
             default: begin c12[5] <= csr_rdata[31]; c12[6] <= csr_rdata[30]; end
           endcase
           cidx <= cidx + 3'd1;
+          if (cidx == 3'd7) sweeps = sweeps + 1;
           cstate <= 2'd0;
         end
         default: cstate <= 2'd0;

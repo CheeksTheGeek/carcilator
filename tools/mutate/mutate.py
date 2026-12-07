@@ -25,7 +25,7 @@ import argparse, os, re, shutil, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 EMIT_FN = r"(?:viol|flag|flag_ps|v|report|check|event)"
-RULE_TOK = re.compile(r'\b(?:[A-Za-z0-9]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
+RULE_TOK = re.compile(r'\b(?:[A-Za-z0-9]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z][A-Z0-9]{1,6}-[A-Z0-9-]+)"')   # ids such as HDMI2-R4 / HDMI21-F1 carry numerals in the prefix
 # `out.push(f(Class::X, ..))` (the pure-function rules of pcie4-axis/src/tlprules.rs) is an emission statement too
 STMT_START = re.compile(r"\b(?:self\.)?" + EMIT_FN + r"\(|\bout\.push\(f\(")
 INT = re.compile(r"(?<!\w)(0x[0-9a-fA-F_]+|\d[\d_]*)((?:u|i)(?:8|16|32|64|128|size))?(?!\w|\.\d)")

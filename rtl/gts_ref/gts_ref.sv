@@ -96,7 +96,7 @@ module gts_ref #(
           ones = 0;
           for (k = 0; k < ABYTES; k = k + 1) if (rx_tkeep[k]) begin rxb[rxn + k] = rx_tdata[8*k +: 8]; ones = ones + 1; end
           rxn = rxn + ones;
-          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; need = (rxb[3][6] && !rxb[3][7] && rxb[3][4:0] == 5'd0) ? sweeps + 2 : 0; end
+          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; need = 0; end
         end
       end else begin
         rx_tready <= 1'b0;

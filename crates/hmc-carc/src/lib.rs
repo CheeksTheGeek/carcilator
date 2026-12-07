@@ -74,6 +74,8 @@ pub struct HmcHostMon {
     derail: bool,
     stop_at: Option<u64>,
     early_stop: bool,
+    /// after a retraining pulse or sleep the cube's NULL / TS1 are stale until its LxTXPS has fallen and risen again (HMC 2.1 Table 113: LxTXPS follows LxRXPS)
+    txps_wait: Option<bool>,
     hits: u64,
     seen_cube_null: bool,
     seen_cube_ts1: bool,
@@ -178,6 +180,7 @@ impl Foreign for HmcHostMon {
             derail: plus(init, "HQ=") == Some(4),
             stop_at: None,
             early_stop: false,
+            txps_wait: None,
             hits: 0,
             seen_cube_null: false,
             seen_cube_ts1: false,
@@ -241,6 +244,11 @@ impl Foreign for HmcHostMon {
                 self.link_failed_seen = true;
             }
             let txps = io.input_u64(self.i[4]) & 1 == 1;
+            match self.txps_wait {
+                Some(false) if !txps => self.txps_wait = Some(true),
+                Some(true) if txps => self.txps_wait = None,
+                _ => {}
+            }
             if txps != self.txps_prev {
                 self.txps_prev = txps;
                 self.chk.pin(tc, Pin::Txps, txps);
@@ -249,10 +257,10 @@ impl Foreign for HmcHostMon {
                 self.chk.obs(tc, io.input_u64(self.i[6]) as u8, io.input_u64(self.i[7]) as u8);
             }
         }
-        if ck == 3 && cf == 0 && matches!(self.ph, Ph::Null1(_)) {
+        if ck == 3 && cf == 0 && matches!(self.ph, Ph::Null1(_)) && self.txps_wait.is_none() {
             self.seen_cube_null = true;
         }
-        if ck == 2 {
+        if ck == 2 && self.txps_wait.is_none() {
             self.seen_cube_ts1 = true;
         }
         if self.trace > 0 && ck == 3 && cf != 0 {
@@ -326,6 +334,9 @@ impl Foreign for HmcHostMon {
             }
             Ph::Low(n) => {
                 rxps = false;
+                if self.txps_wait.is_none() {
+                    self.txps_wait = Some(false);
+                }
                 if n > 0 {
                     self.ph = Ph::Low(n - 1);
                 } else {
@@ -335,6 +346,9 @@ impl Foreign for HmcHostMon {
             }
             Ph::Sleep(n) => {
                 rxps = false;
+                if self.txps_wait.is_none() {
+                    self.txps_wait = Some(false);
+                }
                 if n > 0 {
                     self.ph = Ph::Sleep(n - 1);
                 } else {

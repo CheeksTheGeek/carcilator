@@ -417,7 +417,7 @@ impl Foreign for FtileCore {
         cfg.parity = cfg_par;
         cfg.small_credits = pa("FTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
         // TLP Bypass: the Strip ECRC option, the fault of the receive filter (of port k with `+FTILE_BP_FAULT_PORT=<k>`), the probes switch
-        cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
+        cfg.strip_ecrc = false; // the F-tile guide has no Strip ECRC option (gen_shell.py refuses it)
         cfg.bp_fault = pa("FTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("FTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
         cfg.bp_probes = pa("FTILE_BP_PROBES=").is_none_or(|v| v != "0");
         cfg.wb_limit = pa("FTILE_WB_LIMIT=").and_then(|v| v.parse::<u64>().ok());

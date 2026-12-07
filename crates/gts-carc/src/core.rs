@@ -186,9 +186,37 @@ impl GtsCore {
             return (0, 3);
         }
         if (0x8_0000..0x8_1000).contains(&addr) {
-            return (self.br.core().cfg_word(addr & 0xffc), 0);
+            return (self.gts_cfg_word(addr & 0xffc), 0);
         }
         (0, 0)
+    }
+
+    /// The PF 0 configuration space in the guide's layout (Tbl 90): the header at 0x00, Power Management 0x40, MSI 0x50, PCI Express capability 0x70, MSI-X 0xB0; the inner core keeps them at
+    /// 0x40 / 0x48 / 0x60 / 0xA0, so the words are moved and the capability pointers (the header's 0x34 and the next-pointer byte of each capability) follow. The extended space (AER 0x100,
+    /// virtual channel, DSN) is not modelled and reads 0.
+    fn gts_cfg_word(&self, off: u32) -> u32 {
+        let w = |b: u32| self.br.core().cfg_word(b);
+        let xl = |p: u32| match p {
+            0x40 => 0x40,
+            0x48 => 0x50,
+            0x60 => 0x70,
+            0xa0 => 0xb0,
+            x => x,
+        };
+        let cap = |inner: u32| (w(inner) & !0xff00) | xl(w(inner) >> 8 & 0xff) << 8;
+        match off {
+            0x34 => xl(w(0x34) & 0xff),
+            0x00..=0x3c => w(off),
+            0x40 => cap(0x40),
+            0x44 => w(0x44),
+            0x50 => cap(0x48),
+            0x54..=0x64 => w(off - 8),
+            0x70 => cap(0x60),
+            0x74..=0xa0 => w(off - 0x10),
+            0xb0 => cap(0xa0),
+            0xb4..=0xb8 => w(off - 0x10),
+            _ => 0,
+        }
     }
 
     fn violation(&mut self, v: &gts_axis::check::Violation, log: &mut Vec<String>) -> Option<String> {

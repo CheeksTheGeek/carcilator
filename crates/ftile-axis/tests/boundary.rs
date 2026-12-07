@@ -162,3 +162,37 @@ fn tl_cfg_sweep_order() {
         assert_eq!(bad, f >= nf, "function {f} of {nf}");
     }
 }
+
+/// FT-FL-09 (Tbl 5-24): consecutive `flr_completed_vf_i` pulses 3 clocks apart are one clock too close, 4 clocks apart are the guide's minimum.
+#[test]
+fn vf_flr_completion_pulses_need_four_clocks() {
+    for (gap, bad) in [(3usize, true), (4, false), (5, false)] {
+        let (mut s, mut cfg) = baseline(M);
+        cfg.sriov = true;
+        cfg.vfs[0] = 4;
+        for x in s.iter_mut() {
+            x.vf_enabled[0] = 2;
+        }
+        for (at, vf) in [(98usize, 0u16), (100, 1)] {
+            s[at].flr_rcvd_vf = true;
+            s[at].flr_rcvd_vf_num = vf;
+        }
+        for (at, vf) in [(110usize, 0u16), (110 + gap, 1)] {
+            s[at].flr_completed_vf = true;
+            s[at].flr_completed_vf_num = vf;
+        }
+        assert_eq!(fired(&run(&s, cfg), "FT-FL-09"), bad, "pulses {gap} clocks apart");
+    }
+}
+
+/// FT-FR-11: only bit 127 of the header bus (DW0 bit 31) is looked at, and only on the TX side.
+#[test]
+fn tx_header_bit_127() {
+    for (bit, bad) in [(31u32, true), (30, false)] {
+        let (mut s, cfg) = baseline(M);
+        let mut t = mwr(0x4000, 1);
+        t.hdr[0] ^= 1 << bit; // bit 30 is Fmt[1]: 3-DW header with data -> a write with 4 DW header would change the length; the baseline check below only looks at FT-FR-11
+        place(&mut s, 100, false, &[t], M);
+        assert_eq!(fired(&run(&s, cfg), "FT-FR-11"), bad, "DW0 bit {bit}");
+    }
+}

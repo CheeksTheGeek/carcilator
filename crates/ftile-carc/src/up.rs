@@ -59,7 +59,6 @@ impl FtileUpCore {
         ck.rp = true;
         ck.bp = true;
         ck.bp_role = Some(Role::Up);
-        ck.bp_strip = cfg.strip_ecrc;
         if let Some(l) = cfg.wb_limit {
             ck.wb_limit = l;
         }

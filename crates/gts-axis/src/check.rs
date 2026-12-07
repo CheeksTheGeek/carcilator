@@ -377,8 +377,18 @@ impl Checker {
         let mut found = tlprules::check_request_at(&t.hdr, self.cfg.spec_rev);
         if matches!(tlp::typ(dw0), 0b01010 | 0b01011) {
             found.extend(if rx { self.trk_tx.on_completion(&t.hdr) } else { self.trk_rx.on_completion(&t.hdr) });
-            if rx {
-                self.tags.remove(&tlprules::tag10(&t.hdr));
+            if rx && t.hdr.len() >= 3 {
+                // a Completion's tag is in DW2 [15:8] (T9 / T8 in DW0 as in a request); the request's tag is free again once its last Completion has arrived
+                let tag = u16::from(t.hdr[0] >> 23 & 1 != 0) << 9 | u16::from(t.hdr[0] >> 19 & 1 != 0) << 8 | (t.hdr[2] >> 8 & 0xff) as u16;
+                // the Byte Count counts the bytes still to come including this Completion's: this one is the last when it carries them all (or no data)
+                let bc = match t.hdr[1] & 0xfff {
+                    0 => 4096,
+                    n => n as usize,
+                };
+                let carried = (data_dws(t.hdr[0]) * 4).saturating_sub((t.hdr[2] & 3) as usize);
+                if !has_data(t.hdr[0]) || bc <= carried {
+                    self.tags.remove(&tag);
+                }
             }
         } else if rx {
             self.trk_rx.on_request(&t.hdr);

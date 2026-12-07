@@ -30,6 +30,10 @@ build() {  # tag cfg [TB_ARGS]
 run() {  # label tag host plusargs... ; prints result lines, sets rc
   local label=$1 tag=$2 host=$3; shift 3
   local d=${DIR[$tag]:-}
+  # a binary an earlier invocation (another mode set) built into the same scratch dir is used as it is
+  if [ -z "$d" ] && [ -x "$S/$tag/obj/Vtb" ]; then d=$S/$tag; DIR[$tag]=$d; fi
+  # ONLY_FAULTS=1: the runs of an earlier invocation stand (their logs are re-judged by the expect_* checks), only the fault runs are made
+  if [ "${ONLY_FAULTS:-0}" = 1 ] && [[ "$label" != fault-* ]] && [ -f "$S/$label.run.log" ]; then rc=0; return 0; fi
   [ -n "$d" ] || { echo "[$label] no binary"; fail=1; return 1; }
   local log=$S/$label.run.log
   (cd "$d" && timeout 1800 taskset -c "$CPUS" ./obj/Vtb +PCIE4_HOST=$host +FTILE_CHECK "$@" > "$log" 2>&1)

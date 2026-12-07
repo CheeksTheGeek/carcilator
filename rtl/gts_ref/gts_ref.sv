@@ -119,7 +119,7 @@ module gts_ref #(
   localparam QN = 8;
   reg [7:0]  tq [0:QN*1056-1];
   integer    tql [0:QN-1];
-  integer    qw, qr, qcnt, tn, tdw, sbeat, j, sb_n, sb_i, tdone;
+  integer    qw, qr, qcnt, tn, tdw, sbeat, j, sb_n, sb_i, tdone, gi;
 
   always @(posedge clk) begin
     if (rst) begin
@@ -172,10 +172,10 @@ module gts_ref #(
           end
           if (gfdone == 0) begin
             if (GFAULT == 101 && sb_n < ABYTES && sb_n > 1 && tql[qr] - sbeat <= ABYTES) begin tx_tkeep[sb_n-1] <= 1'b0; tx_tkeep[sb_n] <= 1'b1; gfdone = 1; end
-            if (GFAULT == 102 && tql[qr] == 32 && sbeat == 0) begin tx_tkeep <= {{(ABYTES-16){1'b0}}, 16'hFFFF}; gfdone = 1; end
-            if (GFAULT == 103 && tql[qr] == 32 && sbeat == 0 && ABYTES >= 64) begin tx_tkeep[35:32] <= 4'hF; gfdone = 1; end
-            if (GFAULT == 104 && sbeat == 0) begin tx_tdata[8*28 +: 8] <= 8'h01; gfdone = 1; end
-            if (GFAULT == 105 && sbeat == 0) begin tx_tdata[8*16 +: 8] <= 8'h11; gfdone = 1; end
+            if (GFAULT == 102 && tql[qr] == 32 && sbeat == 0) begin tx_tkeep <= ({ABYTES{1'b1}} >> (ABYTES - 16)); gfdone = 1; end
+            if (GFAULT == 103 && tql[qr] == 32 && sbeat == 0 && ABYTES >= 64) begin for (gi = 32; gi < 36; gi = gi + 1) if (gi < ABYTES) tx_tkeep[gi] <= 1'b1; gfdone = 1; end
+            if (GFAULT == 104 && sbeat == 0) begin gi = 28; if (gi < ABYTES) tx_tdata[8*gi +: 8] <= 8'h01; gfdone = 1; end
+            if (GFAULT == 105 && sbeat == 0) begin gi = 16; if (gi < ABYTES) tx_tdata[8*gi +: 8] <= 8'h11; gfdone = 1; end
           end
         end else tx_tvalid <= 1'b0;
       end

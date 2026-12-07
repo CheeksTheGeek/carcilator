@@ -859,7 +859,6 @@ impl RpCore {
         ck.bp = cfg.bp == 2;
         if cfg.bp == 2 {
             ck.bp_role = Some(pcie4_axis::bypass::Role::Dn);
-            ck.bp_strip = cfg.strip_ecrc;
         }
         ck.cpl_hdr_depth = match cfg.mode {
             ftile_axis::Mode::X16 => 1144,

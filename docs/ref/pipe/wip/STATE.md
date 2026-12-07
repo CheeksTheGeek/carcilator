@@ -79,3 +79,22 @@ section 8.28 in the model (finding 2).
 * Mutation: `docs/ref/pipe/mutation-report71.md` (849 mutants, 842 killed, 7 equivalent, 0 unexplained).
 * The PCIe binary was built at b9de0380; the usb3 binaries at a3576f6f (the later commit changes only the timeout of a detect started with TxElecIdle deasserted, which no usb3 run exercises);
   d75c3d9e changes the pcie-pipe-carc source only by two clippy fixes (one logging statement).
+
+
+## Round 2 (pipe2 lane): state at hand-back
+
+DONE (committed): item 1 partly. The P71 checker no longer lives in the GPL `pcie-pipe-carc`: new proprietary `crates/pipe71-carc` (foreign module `Pipe71Mon`, pin observer,
+`Cargo.toml.in`), `rtl/pipe_ref/pipe71_mon.sv` (`pipe71_mon_bus`, instantiated in `rtl/pipe_ref/tb.sv`), `tools/pipe/build.sh` builds both crates. `pipe71` dependency removed from
+`pcie-pipe-carc`. `tools/pipe/run_p71.sh pcie`: 23 of 23 exact (rebuilt, OUT_ROOT=/mnt/bulk/carc-scratch-models/pipe2/out). `tools/pipe/license_gate.py [--selftest]` added
+(selftest proves a deliberate GPL->proprietary edge is caught). LICENSE.md list corrected to the manifests (usb3-pipe is proprietary in its manifest and depends on proprietary
+crates, so it was listed wrongly; pcie-pipe-carc and pcievhost-carc are GPL and were missing). usb3-pipe(-carc) are proprietary: no violation there.
+
+STILL FAILING the gate (pre-existing, not from round 1; each needs an owner decision or a split):
+* `pcie-pipe-carc` -> `pcie-rev` (normal dep, `pcie_rev::applies_index` for +PIPE_SPEC_REV): move the revision filter to a proprietary observer or inject it via a generic closure/plusarg.
+* `pcie-flit-phy` -> `pcie-flit` (proprietary, normal dep).
+* `pcievhost` dev-dep -> `pcie-rev` (tests only): move those tests to a proprietary test crate.
+Then: add `python3 -I tools/pipe/license_gate.py` to tools/usb3/test.sh or a pipe test script, and also make tools/pipe/build_blk.sh / test_shells.sh generate pipe71-carc/Cargo.toml if they need the monitor (they do not use it now).
+
+NOT STARTED: items 2 (Gen 2 cadence), 3 (exact fault sets), 4-9. See the Resume list above (still valid) and the task list: exact-set run_faults.sh, PCIe SerDes E2E, USB4/SATA/DP (no link models in crates: usb4*, dp exist; no sata*),
+PHY behaviours, PCIe seed knob, audit of the nine `extracted` rows, gates (mutation <= 8 workers, run_p71.sh, run_faults.sh, usb3 test.sh/run_all, cargo test, clippy).
+Note: finding 7 above (GPL links proprietary pipe71) is now resolved for pipe71.

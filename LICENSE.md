@@ -10,8 +10,9 @@ These crates are a Rust port of [pcieVhost](https://github.com/wyvernSemi/pcievh
 - `crates/pcievhost-cref`
 - `crates/pcievhost-scenarios`
 - `crates/pcie-pipe`
+- `crates/pcie-pipe-carc`
+- `crates/pcievhost-carc`
 - `crates/pcie-flit-phy`
-- `crates/usb3-pipe`
 - any other file carrying an `SPDX-License-Identifier: GPL-3.0-or-later` header
 
 Those crates' manifests declare `license = "GPL-3.0-or-later"`. The full licence text is at <https://www.gnu.org/licenses/gpl-3.0.html>.

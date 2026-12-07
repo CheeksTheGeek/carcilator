@@ -67,6 +67,19 @@ module tb;
     .pclk_change_ok(pclk_change_ok),
     .chk_violations(viol), .chk_edges(edges));
 
+  // the PIPE 7.1 mode checker (proprietary crate pipe71-carc) observes the PHY's pins from outside the GPL PHY crate
+`ifdef PCLK_OUT
+  localparam PCLK_IN = 0;
+`else
+  localparam PCLK_IN = 1;
+`endif
+  pipe71_mon_bus #(.NL(NL), .MAX_RATE(`MAXR), .PCLK_IN(PCLK_IN)) p71 (
+    .pclk(pclk), .reset_n(reset_n), .tx_elec_idle(p_tx_elec_idle), .tx_detect_rx(tx_detect_rx), .rx_standby(rx_standby), .rx_termination(rx_termination),
+    .tx_data_valid(p_tx_data_valid), .pclk_change_ack(pclk_change_ack), .async_power_change_ack({NL{1'b0}}), .rx_valid(p_rx_valid),
+    .rx_data_valid(p_rx_data_valid), .rx_elec_idle(rx_elec_idle), .phy_status(phy_status), .rx_standby_status(rx_standby_status),
+    .pclk_change_ok(pclk_change_ok), .power_down(power_down), .rate(rate), .width(width), .rx_status(rx_status), .pclk_rate(pclk_rate),
+    .m2p_message_bus(m2p), .p2m_message_bus(p2m));
+
   // the MAC's PIPE data path <-> the PHY's, lane by lane: direct at 8 bits, through a width adapter otherwise
   wire [NL-1:0]   m_rx_valid, m_rx_data_valid, m_rx_data_k;
   wire [8*NL-1:0] m_rx_data;

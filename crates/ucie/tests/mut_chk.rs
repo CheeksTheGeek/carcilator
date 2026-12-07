@@ -1224,3 +1224,82 @@ fn the_sideband_mirror_is_judged_again_after_a_reset() {
     r.ticks(100);
     assert!(r.chk.rule_ids().contains(&"UC-SR1"), "{:?}", r.chk.rule_ids());
 }
+
+// ---- which response answers which request (chk.rs 1826 .. 1848) -----------------------------------------------------------------------------------
+
+/// UC-SB13: module 0 sends `req`, module 1 answers with `resp`; is that response an orphan?
+fn orphan(req: &str, resp: &str) -> bool {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, S_ACTIVE);
+    c.assume_state(1, S_ACTIVE);
+    c.inject(0, req, 0, 0);
+    c.inject(1, resp, 0, 0);
+    c.rule_ids().contains(&"UC-SB13")
+}
+
+/// 10.1.7 / 3.5 / 3.9: a PMNAK answers a Request L1 or L2 of ITS OWN kind (RDI or Adapter LSM), {ParityFeature.Ack / Nak} answer {ParityFeature.Req} and nothing else; a response with
+/// no request is an orphan (UC-SB13).
+#[test]
+fn a_response_answers_only_the_request_it_belongs_to() {
+    for (req, resp) in [
+        ("LinkMgmt.RDI.Req.L1", "LinkMgmt.RDI.Rsp.PMNAK"),
+        ("LinkMgmt.RDI.Req.L2", "LinkMgmt.RDI.Rsp.PMNAK"),
+        ("LinkMgmt.Adapter0.Req.L1", "LinkMgmt.Adapter0.Rsp.PMNAK"),
+        ("LinkMgmt.Adapter0.Req.L2", "LinkMgmt.Adapter0.Rsp.PMNAK"),
+        ("ParityFeature.Req", "ParityFeature.Ack"),
+        ("ParityFeature.Req", "ParityFeature.Nak"),
+    ] {
+        assert!(!orphan(req, resp), "{resp} answers {req}");
+    }
+    for (req, resp) in [
+        ("LinkMgmt.RDI.Req.L1", "LinkMgmt.Adapter0.Rsp.PMNAK"),
+        ("LinkMgmt.Adapter0.Req.L1", "LinkMgmt.RDI.Rsp.PMNAK"),
+        ("LinkMgmt.RDI.Req.Active", "LinkMgmt.RDI.Rsp.PMNAK"),
+        ("LinkMgmt.Adapter0.Req.Active", "LinkMgmt.Adapter0.Rsp.PMNAK"),
+        ("ParityFeature.Req", "LinkMgmt.RDI.Rsp.PMNAK"),
+        ("LinkMgmt.RDI.Req.L1", "ParityFeature.Ack"),
+        ("LinkMgmt.RDI.Req.L1", "ParityFeature.Nak"),
+        ("LinkMgmt.Adapter0.Req.L2", "ParityFeature.Nak"),
+    ] {
+        assert!(orphan(req, resp), "{resp} does not answer {req}");
+    }
+    // no request at all
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(1, S_ACTIVE);
+    c.inject(1, "LinkMgmt.RDI.Rsp.PMNAK", 0, 0);
+    assert!(c.rule_ids().contains(&"UC-SB13"));
+}
+
+/// 4.5.3.4.12: a request left unanswered by a state change may still be answered, for 1.5 times the 8 ms timeout; a response after that is an orphan. The same for the {ParityFeature.Nak}
+/// answering an abandoned {ParityFeature.Req} (not an Ack). The boundary is found by bisection of the delay after the state change (`chk.rs:1843`).
+#[test]
+fn an_abandoned_request_is_answered_for_one_and_a_half_timeouts() {
+    let late = |req: &str, resp: &str, delay: u64| {
+        let mut c = Checker::new(Geometry::STD16, MS);
+        c.assume_state(0, ucie::seq_table::S_PHYRETRAIN);
+        c.assume_state(1, ucie::seq_table::S_PHYRETRAIN);
+        c.inject(0, req, 0, 0);
+        // the state change that abandons it
+        let t0 = c.now() + 1;
+        idle_in(&mut c, t0, S_ACTIVE);
+        idle_in(&mut c, t0 + delay, S_ACTIVE);
+        c.inject(1, resp, 0, 0);
+        c.rule_ids().contains(&"UC-SB13")
+    };
+    let first = |req: &str, resp: &str| {
+        assert!(!late(req, resp, 1), "{req}: answered at once");
+        assert!(late(req, resp, 400_000), "{req}: answered far too late");
+        let (mut lo, mut hi) = (1u64, 400_000u64);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if late(req, resp, mid) { hi = mid } else { lo = mid }
+        }
+        hi
+    };
+    let limit = 8 * MS * 3 / 2;
+    let a = first("ParityFeature.Req", "ParityFeature.Nak");
+    // answered exactly 1.5 x 8 ms after the state change is still an answer (the limit is inclusive), one tick later it is an orphan
+    assert_eq!(a, limit + 1, "the first orphan delay, the limit 1.5 x 8 ms = {limit} ticks");
+    // the Ack answers an abandoned {ParityFeature.Req} as well (its response in the message table)
+    assert!(!late("ParityFeature.Req", "ParityFeature.Ack", 1));
+}

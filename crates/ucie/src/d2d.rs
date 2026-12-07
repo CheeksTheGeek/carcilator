@@ -1401,6 +1401,10 @@ impl Adapter {
         let ls_mask = 1 | 0xf << 7 | 0xf << 11 | 1 << 15 | 1 << 16 | 0xf << 22;
         let ls_val = if up { u32::from(fmt == 1) | width << 7 | speed << 11 | 1 << 15 | u32::from(training) << 16 | fmt << 22 } else { u32::from(training) << 16 };
         self.regs.hw_ro(0, 0x14, ls_mask, ls_val);
+        if phy.adv_geometry() {
+            // 9.5.3.39 Clock, Track, Valid and Sideband Repair: the result of the Advanced Package repair flow (the sideband repair fields 19:16 / 23:20 stay 0, see spec-review.md)
+            self.regs.hw_ro(1, 0x1134, 0xfff, phy.adv.reg());
+        }
         let param = matches!(self.lsm, Lsm::Bringup | Lsm::Active) && !self.flt_hw_regs;
         self.regs.hw_ro(1, 0x2c, 1 << 13 | 0xf << 14, if param { 1 << 13 | fmt << 14 } else { 0 });
         // events: a LinkError of the RDI is an Internal Error; sticky across the Link going down (see `reinit`)

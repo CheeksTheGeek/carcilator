@@ -4,6 +4,7 @@
 //! clock edge, 2 ticks at 4 GT/s and 1 tick at 8 GT/s (the data rate does not have to be told to the Receiver).
 
 use crate::lane::{Lfsr, LaneMap, id_pattern};
+use crate::ckrepair::{Pin, Remap};
 use crate::pins::{Dir, Geometry, Level, Lv};
 
 /// Clock postamble after Valid falls: 16 UI = 8 clock cycles (4.1.3, half-rate clocking).
@@ -30,13 +31,17 @@ pub enum Job {
     Id,
     /// `LFSR_UI` UI of the LFSR pattern on every functional lane, Valid framed.
     Lfsr,
+    /// Advanced Package MBINIT.REPAIRCLK round (4.5.3.3.3): 128 iterations of the clock repair pattern on one logical pin, the other three tri-stated.
+    ClkPin(Pin),
+    /// Advanced Package MBINIT.REPAIRVAL round (4.5.3.3.4): 128 iterations of VALTRAIN on TVLD_L (`false`) or TRDVLD_L (`true`) with the forwarded clock, the other Valid lane tri-stated.
+    ValPin(bool),
 }
 
 impl Job {
     pub fn ui(self) -> u32 {
         match self {
-            Job::Clk => ITER * CLK_ITER_UI,
-            Job::Val => ITER * 8,
+            Job::Clk | Job::ClkPin(_) => ITER * CLK_ITER_UI,
+            Job::Val | Job::ValPin(_) => ITER * 8,
             Job::Id => ITER * 16,
             Job::Lfsr => LFSR_UI,
         }
@@ -85,11 +90,15 @@ pub struct MbFlt {
     pub stray_active: Vec<usize>,
     /// UI of one iteration of the clock repair pattern (16 cycles on, 8 cycles off: 48).
     pub clk_iter: u32,
+    /// Advanced Package repair rounds: when the round tests the first pin the second also drives the pattern (UC-CR1), iterations of the round (128), VALTRAIN also on the other Valid lane (UC-CR6).
+    pub ck_extra: Option<(Pin, Pin)>,
+    pub ck_iters: u32,
+    pub val_extra: bool,
 }
 
 impl Default for MbFlt {
     fn default() -> MbFlt {
-        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false, stray_lfsr: Vec::new(), stray_active: Vec::new(), clk_iter: CLK_ITER_UI }
+        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false, stray_lfsr: Vec::new(), stray_active: Vec::new(), clk_iter: CLK_ITER_UI, ck_extra: None, ck_iters: ITER, val_extra: false }
     }
 }
 
@@ -133,6 +142,9 @@ pub struct MbTx {
     pub grid: Option<u64>,
     /// Lanes forced stuck (defect injection: physical lane -> level).
     pub stuck: Vec<(usize, Level)>,
+    /// Clock / track remap (4.3.4, 4.3.5) and Valid repair (4.3.7) of the Advanced Package Transmitter: logical lane -> physical pin.
+    pub ck_remap: Remap,
+    pub val_repaired: bool,
 }
 
 impl MbTx {
@@ -164,6 +176,25 @@ impl MbTx {
             jobs_done: 0,
             grid: None,
             stuck: Vec::new(),
+            ck_remap: Remap::NORMAL,
+            val_repaired: false,
+        }
+    }
+
+    /// Logical -> physical pins of the repaired Advanced Package Transmitter: the failed clock / track pin is tri-stated.
+    fn permute(&self, o: &mut Dir) {
+        let r = self.ck_remap;
+        if r != Remap::NORMAL {
+            let mut ph = [Level::Z; 4];
+            ph[Pin::Rdck.idx()] = o.rdck;
+            ph[r.ckp.idx()] = o.ckp;
+            ph[r.ckn.idx()] = o.ckn;
+            ph[r.trk.idx()] = o.trk;
+            (o.ckp, o.ckn, o.rdck, o.trk) = (ph[0], ph[1], ph[2], ph[3]);
+        }
+        if self.val_repaired {
+            o.rdvld = o.vld;
+            o.vld = Level::Z;
         }
     }
 
@@ -173,8 +204,9 @@ impl MbTx {
 
     pub fn play(&mut self, j: Job) {
         let ui = match j {
-            Job::Val => self.flt.val_iters * 8,
+            Job::Val | Job::ValPin(_) => self.flt.val_iters * 8,
             Job::Clk => ITER * self.flt.clk_iter,
+            Job::ClkPin(_) => self.flt.ck_iters * self.flt.clk_iter,
             _ => j.ui(),
         };
         self.job = Some((j, ui, 0));
@@ -282,6 +314,7 @@ impl MbTx {
                 o.data.set(p, l);
             }
         }
+        self.permute(&mut o);
         o
     }
 
@@ -328,6 +361,34 @@ impl MbTx {
             self.out = o;
             return;
         }
+        if let Some((Job::ClkPin(p), ref mut left, ref mut pos)) = self.job {
+            let on = *pos % self.flt.clk_iter < self.flt.clk_edges;
+            let lvl = Level::from_bool(on && ((*pos % self.flt.clk_iter) % 2 == 0));
+            (o.ckp, o.ckn, o.trk, o.rdck) = (Level::Z, Level::Z, Level::Z, Level::Z);
+            for q in std::iter::once(p).chain(self.flt.ck_extra.filter(|e| e.0 == p).map(|e| e.1)) {
+                match q {
+                    Pin::Ckp => o.ckp = lvl,
+                    Pin::Ckn => o.ckn = lvl,
+                    Pin::Rdck => o.rdck = lvl,
+                    Pin::Trk => o.trk = lvl,
+                }
+            }
+            *pos += 1;
+            *left -= 1;
+            if *left == 0 {
+                self.job = None;
+                self.jobs_done += 1;
+            }
+            self.out = o;
+            return;
+        }
+        // Advanced Package MBINIT.REPAIRCLK between the rounds: clock, track and the redundant lane are single pins held low (the pattern of a round starts from low on every pin)
+        if g.adv() && self.idle == Idle::ClkOnly && self.job.is_none() {
+            (o.ckp, o.ckn, o.trk, o.rdck) = (Level::Lo, Level::Lo, Level::Lo, Level::Lo);
+            self.clk = Clk::Parked(false);
+            self.out = o;
+            return;
+        }
         // forwarded clock
         match self.clk {
             Clk::Parked(l) => {
@@ -355,12 +416,16 @@ impl MbTx {
             let mut data = Lv::bits(0);
             let mut vld = false;
             let mut produced = false;
+            let mut valpin = None;
             if let Some((j, left0, pos0)) = self.job {
                 produced = true;
+                if let Job::ValPin(r) = j {
+                    valpin = Some(r);
+                }
                 let (mut left, mut pos) = (left0, pos0);
                 let blockpos = pos % 8;
                 match j {
-                    Job::Val => vld = blockpos < self.flt.valid_hi,
+                    Job::Val | Job::ValPin(_) => vld = blockpos < self.flt.valid_hi,
                     Job::Id => {
                         vld = blockpos < self.flt.valid_hi;
                         let bit = pos % 16;
@@ -402,7 +467,7 @@ impl MbTx {
                             data.set(0, if b == Level::Hi { Level::Lo } else { Level::Hi });
                         }
                     }
-                    Job::Clk => {}
+                    Job::Clk | Job::ClkPin(_) => {}
                 }
                 pos += 1;
                 left -= 1;
@@ -455,6 +520,13 @@ impl MbTx {
                 }
                 o.vld = Level::from_bool(vld);
                 o.rdvld = if g.adv() { Level::Lo } else { Level::Z };
+                if let Some(red) = valpin {
+                    let pat = Level::from_bool(vld);
+                    (o.vld, o.rdvld) = if red { (Level::Z, pat) } else { (pat, Level::Z) };
+                    if self.flt.val_extra {
+                        (o.vld, o.rdvld) = (pat, pat);
+                    }
+                }
                 self.last_bits = Lv { v: data.v & !data.u, u: 0 };
             } else if self.cont || self.trk_pat {
                 // free-running (also while the Track pattern of a Runtime Recalibration runs: the clock is enabled for it, 4.6): keep toggling, valid low
@@ -512,14 +584,15 @@ pub struct MbRx {
     last_edge_tick: u64,
     t: u64,
     // clock repair pattern: per pin (ckp, ckn, trk) edges in the current burst, iterations in a row
-    clk_edges: [u32; 3],
-    clk_quiet: [u32; 3],
-    clk_prev: [Level; 3],
-    clk_streak: [Streak; 3],
-    // valid pattern
-    val_hist: u8,
-    val_n: u32,
-    val_streak: Streak,
+    // (pins CKP, CKN, RDCK, TRK: `Pin::idx`)
+    clk_edges: [u32; 4],
+    clk_quiet: [u32; 4],
+    clk_prev: [Level; 4],
+    clk_streak: [Streak; 4],
+    // valid pattern on Valid and on the redundant Valid (Advanced Package)
+    val_hist: [u8; 2],
+    val_n: [u32; 2],
+    val_streak: [Streak; 2],
     // id pattern per physical lane
     id_hist: Vec<u16>,
     id_since: Vec<u32>,
@@ -544,6 +617,9 @@ pub struct MbRx {
     pub unknown_on_lane: u64,
     /// Per Lane ID each physical Receiver lane expects in the Per Lane ID pattern (`None`: the lane is disabled and counts as passing).
     pub expect_id: Vec<Option<u8>>,
+    /// Advanced Package Receiver repair (4.3.4, 4.3.7): logical clock / track lane -> physical pin that carries it, Valid taken from the redundant Valid pin.
+    pub rx_remap: Remap,
+    pub val_repaired: bool,
 }
 
 impl MbRx {
@@ -554,13 +630,13 @@ impl MbRx {
             prev_ckp: Level::Z,
             last_edge_tick: 0,
             t: 0,
-            clk_edges: [0; 3],
-            clk_quiet: [0; 3],
-            clk_prev: [Level::Z; 3],
+            clk_edges: [0; 4],
+            clk_quiet: [0; 4],
+            clk_prev: [Level::Z; 4],
             clk_streak: Default::default(),
-            val_hist: 0,
-            val_n: 0,
-            val_streak: Streak::default(),
+            val_hist: [0; 2],
+            val_n: [0; 2],
+            val_streak: Default::default(),
             id_hist: vec![0; g.lanes()],
             id_since: vec![0; g.lanes()],
             id_streak: vec![Streak::default(); g.lanes()],
@@ -578,12 +654,14 @@ impl MbRx {
             compare_lfsr: false,
             unknown_on_lane: 0,
             expect_id: (0..g.lanes()).map(|p| Some(if p < g.n { p as u8 } else { 64 + (p - g.n) as u8 })).collect(),
+            rx_remap: Remap::NORMAL,
+            val_repaired: false,
         }
     }
 
     pub fn clear(&mut self) {
         self.clk_streak = Default::default();
-        self.val_streak = Streak::default();
+        self.val_streak = Default::default();
         self.id_streak = vec![Streak::default(); self.g.lanes()];
         self.id_since = vec![0; self.g.lanes()];
         self.lane_err = vec![0; self.g.lanes()];
@@ -609,11 +687,40 @@ impl MbRx {
 
     /// Clock repair pattern detected (at least 16 consecutive iterations) on the clock pins `[ckp, ckn, trk]`.
     pub fn clk_ok(&self) -> [bool; 3] {
-        [self.clk_streak[0].best >= DETECT_ITER, self.clk_streak[1].best >= DETECT_ITER, self.clk_streak[2].best >= DETECT_ITER]
+        [self.clk_streak[0].best >= DETECT_ITER, self.clk_streak[1].best >= DETECT_ITER, self.clk_streak[3].best >= DETECT_ITER]
+    }
+
+    /// Advanced Package: longest runs of consecutive iterations on the (logical, after the Receiver repair) pins RCKP_L, RCKN_L, RRDCK_L, RTRK_L.
+    pub fn clk_runs(&self) -> [u32; 4] {
+        std::array::from_fn(|i| self.clk_streak[i].best)
     }
 
     pub fn val_ok(&self) -> bool {
-        self.val_streak.best >= DETECT_ITER
+        self.val_streak[0].best >= DETECT_ITER
+    }
+
+    /// Advanced Package: longest runs of VALTRAIN iterations on RVLD_L and RRDVLD_L.
+    pub fn val_runs(&self) -> (u32, u32) {
+        (self.val_streak[0].best, self.val_streak[1].best)
+    }
+
+    /// The pins as the logical lanes of the repaired Receiver (4.3.4, 4.3.7).
+    fn unmap(&self, d: &Dir) -> Dir {
+        let mut o = *d;
+        let r = self.rx_remap;
+        if r != Remap::NORMAL {
+            let pick = |p: Pin| match p {
+                Pin::Ckp => d.ckp,
+                Pin::Ckn => d.ckn,
+                Pin::Rdck => d.rdck,
+                Pin::Trk => d.trk,
+            };
+            (o.ckp, o.ckn, o.trk, o.rdck) = (pick(r.ckp), pick(r.ckn), pick(r.trk), Level::Z);
+        }
+        if self.val_repaired {
+            (o.vld, o.rdvld) = (d.rdvld, Level::Z);
+        }
+        o
     }
 
     /// Per physical lane: Per Lane ID pattern of the lane's own ID detected.
@@ -632,9 +739,10 @@ impl MbRx {
 
     /// One tick of the partner's pins.
     pub fn tick(&mut self, d: &Dir) {
+        let d = &self.unmap(d);
         self.t += 1;
         // clock repair pattern on the three clock-like pins: bursts of 32 edges (16 cycles) followed by quiet, counted per pin
-        let pins = [d.ckp, d.ckn, d.trk];
+        let pins = [d.ckp, d.ckn, d.rdck, d.trk];
         for (i, &l) in pins.iter().enumerate() {
             if l.known() && self.clk_prev[i].known() && l != self.clk_prev[i] {
                 self.clk_edges[i] += 1;
@@ -663,21 +771,23 @@ impl MbRx {
         self.last_edge_tick = self.t;
         self.ui_n += 1;
         let v = d.vld;
-        // valid pattern detector (VALTRAIN: 1111 0000)
-        if v.known() {
-            self.val_hist = (self.val_hist << 1) | u8::from(v.is_hi());
-            self.val_n += 1;
-            if self.val_n >= 8 && self.val_n % 8 == 0 {
-                if self.val_hist == 0b1111_0000 {
-                    self.val_streak.hit();
-                } else {
-                    self.val_streak.miss();
+        // valid pattern detectors (VALTRAIN: 1111 0000) on Valid and the redundant Valid
+        for (k, vl) in [d.vld, d.rdvld].into_iter().enumerate() {
+            if vl.known() {
+                self.val_hist[k] = (self.val_hist[k] << 1) | u8::from(vl.is_hi());
+                self.val_n[k] += 1;
+                if self.val_n[k] >= 8 && self.val_n[k] % 8 == 0 {
+                    if self.val_hist[k] == 0b1111_0000 {
+                        self.val_streak[k].hit();
+                    } else {
+                        self.val_streak[k].miss();
+                    }
                 }
-            }
-            if self.val_hist == 0b1111_0000 && self.val_n % 8 != 0 {
-                // re-align on the pattern
-                self.val_n = 0;
-                self.val_streak.run = 0;
+                if self.val_hist[k] == 0b1111_0000 && self.val_n[k] % 8 != 0 {
+                    // re-align on the pattern
+                    self.val_n[k] = 0;
+                    self.val_streak[k].run = 0;
+                }
             }
         }
         // per-lane ID pattern, per lane aligned on its own first match

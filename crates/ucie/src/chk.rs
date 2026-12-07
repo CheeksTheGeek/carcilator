@@ -199,6 +199,8 @@ struct Side {
     rc_t: u64,
     rc_stop: Option<u64>,
     rc_served: u32,
+    /// Advanced Package clock / track / Valid repair flow of this module as the Transmitter of the rounds (UC-CR1 .. UC-CR7).
+    ck: crate::ckchk::CkTrack,
     ld_rsp_sent: bool,
     ld_rsp_got: bool,
     ld_down_t: Option<u64>,
@@ -355,6 +357,7 @@ impl Side {
             rc_t: 0,
             rc_stop: None,
             rc_served: 0,
+            ck: crate::ckchk::CkTrack::new(),
             ld_rsp_sent: false,
             ld_rsp_got: false,
             ld_down_t: None,
@@ -445,6 +448,8 @@ pub struct Checker {
     /// Heartbeat messages seen (credit returns without credits).
     pub mg_hb: u64,
     s: [Side; 2],
+    /// Declared defects of the clock, track and Valid pins of the channel module `i` -> its partner.
+    pin_def: [crate::pindef::PinDefects; 2],
     pub v: Vec<V>,
     neg_rate: u8,
     cont: bool,
@@ -568,7 +573,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, line_err: [false; 2], mgt: [MgTime::default(); 2], mg_hb: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], mgt: [MgTime::default(); 2], mg_hb: 0, s: [Side::new(g), Side::new(g)], pin_def: Default::default(), v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -607,6 +612,13 @@ impl Checker {
         }
         for i in 0..2 {
             self.state_track(i, sts[i]);
+            if self.g.adv() {
+                let mut rx = *dirs[i];
+                self.pin_def[i].apply(&mut rx);
+                let u = self.ui_ticks(i);
+                let t = self.t;
+                self.s[i].ck.tick(t, u, dirs[i], &rx);
+            }
             self.mainband(i, dirs[i]);
         }
         self.timeouts();
@@ -656,6 +668,12 @@ impl Checker {
             }
             if old == S_MBINIT_PARAM {
                 self.param_check(i);
+            }
+            if st == S_MBINIT_REPAIRCLK && self.g.adv() {
+                self.s[i].ck.begin();
+            }
+            if st == S_RESET {
+                self.s[i].ck = crate::ckchk::CkTrack::new();
             }
             if st == S_MBTRAIN_SPEEDIDLE {
                 // the rate switches at the end of SPEEDIDLE; see `resp_seen`
@@ -1291,6 +1309,12 @@ impl Checker {
     }
 
     /// Test hook: the Finalized Configuration of module `i` (as after its parameter exchange).
+    /// Declare the defects of the clock, track and Valid pins of the channel from module `i` to its partner (what the harness injected): the checker applies them to the pins the
+    /// module drives to see what the partner's Receivers saw (UC-CR2).
+    pub fn declare_pin_defects(&mut self, i: usize, d: crate::pindef::PinDefects) {
+        self.pin_def[i] = d;
+    }
+
     pub fn assume_fin(&mut self, i: usize, fin: u64) {
         self.s[i].fin = Some(fin);
     }
@@ -1652,12 +1676,31 @@ impl Checker {
         self.s[i].id = Win::default();
     }
 
+    /// The Advanced Package repair flow (UC-CR1 .. UC-CR7): module `i` sent `m`.
+    fn ck_msg(&mut self, i: usize, m: &'static Msg, info: u16) {
+        let j = 1 - i;
+        if m.is_resp() {
+            self.s[j].ck.resp(m.name, info);
+        } else {
+            self.s[j].ck.partner_applied(m.name, info);
+        }
+        if m.is_req() || m.name == "TRAINERROR Entry req" {
+            let found = self.s[i].ck.send(m.name, info);
+            for (r, text) in found {
+                self.report(r, format!("module {i}: {text}"));
+            }
+        }
+    }
+
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
         self.rlt_msg(i, m);
         self.ld_msg(i, m, t);
         self.comp_msg(i, m);
+        if self.g.adv() {
+            self.ck_msg(i, m, info);
+        }
         match m.name {
             "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,
             "MBINIT.PARAM configuration resp" => {
@@ -1826,13 +1869,13 @@ impl Checker {
                 self.s[i].clk_edges = 0;
             }
             "MBINIT.REPAIRVAL init req" => self.s[i].val_frames = 0,
-            "MBINIT.REPAIRCLK result req" => {
+            "MBINIT.REPAIRCLK result req" if !self.g.adv() => {
                 let n = self.s[i].clk_bursts;
                 if n != lim_ui("iter", 128) {
                     self.report(Rule::TrClock, format!("module {i}: {n} clock repair iterations"));
                 }
             }
-            "MBINIT.REPAIRVAL result req" => {
+            "MBINIT.REPAIRVAL result req" if !self.g.adv() => {
                 let n = self.s[i].val_frames;
                 if n != lim_ui("iter", 128) {
                     self.report(Rule::TrValid, format!("module {i}: {n} VALTRAIN iterations"));
@@ -1900,7 +1943,10 @@ impl Checker {
 
     // ---- mainband -------------------------------------------------------------------------------------------------------------------
 
-    fn mainband(&mut self, i: usize, d: &Dir) {
+    fn mainband(&mut self, i: usize, d_phys: &Dir) {
+        // the pins as the logical lanes of the repaired Transmitter (4.3.4, 4.3.7)
+        let dl = self.s[i].ck.unmap_dir(d_phys);
+        let d = &dl;
         let t = self.t;
         let g = self.g;
         let u = self.ui_ticks(i);
@@ -1940,10 +1986,12 @@ impl Checker {
                 }
             }
         }
-        let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
+        // an Advanced Package module sends the clock repair pattern on one pin at a time (UC-CR1 judges it): no forwarded clock edges to follow
+        let adv_rounds = g.adv() && st == S_MBINIT_REPAIRCLK;
+        let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev && !adv_rounds;
         // the falling edge of a restart from a clock parked high is the start of the differential-low preamble, not a sampling edge
         let edge = raw_edge && !(self.s[i].gated && self.s[i].ckp_prev == Level::Hi && d.ckp == Level::Lo && !clock_pattern_state_of(st));
-        let clock_pattern_state = st == S_MBINIT_REPAIRCLK;
+        let clock_pattern_state = st == S_MBINIT_REPAIRCLK && !adv_rounds;
         let diff_low = d.ckp == Level::Lo && d.ckn == Level::Hi;
         {
             let s = &mut self.s[i];
@@ -1976,7 +2024,7 @@ impl Checker {
         }
         // gating event: the clock stopped
         let quiet_now = t - self.s[i].last_edge;
-        if !self.s[i].gated && quiet_now == 4 * u && self.s[i].last_edge > 0 {
+        if !adv_rounds && !self.s[i].gated && quiet_now == 4 * u && self.s[i].last_edge > 0 {
             self.s[i].gated = true;
             let parked = d.ckp.is_hi();
             if clock_pattern_state {

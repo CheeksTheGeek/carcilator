@@ -261,11 +261,15 @@ pub fn check_clock(t: &ClockTrace) -> Vec<Rule> {
         add(Rule::CrRemap);
     }
     if bad.is_some() {
-        if t.checks.len() != 3 {
+        // the three check rounds run in the order TCKP_L, TCKN_L, TTRK_L; the first failed one is the exit to TRAINERROR (so it is the last), a die that stopped earlier or went on
+        // after a failure breaks the rule
+        let n = t.checks.len();
+        let order = [Pin::Ckp, Pin::Ckn, Pin::Trk];
+        if n == 0 || n > 3 || (n < 3 && t.checks[n - 1].2) {
             add(Rule::CrCheck);
         }
-        for (p, seen, called_ok) in &t.checks {
-            if *called_ok != check_ok(*p, seen[0], seen[1], seen[2]) {
+        for (k, (p, seen, called_ok)) in t.checks.iter().enumerate() {
+            if *called_ok != check_ok(*p, seen[0], seen[1], seen[2]) || *p != order[k.min(2)] || (!*called_ok && k + 1 != n) {
                 add(Rule::CrCheck);
             }
         }

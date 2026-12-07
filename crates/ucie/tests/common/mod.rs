@@ -30,6 +30,8 @@ pub fn run_checked_t(l: &mut Link, max: u64, extra: u64, traffic: bool) -> Run {
     l.a.rdi_req = RDI_ACTIVE;
     l.b.rdi_req = RDI_ACTIVE;
     let mut chk = Checker::new(l.g, l.a.cfg.ms);
+    chk.declare_pin_defects(0, l.a_to_b.pins.clone());
+    chk.declare_pin_defects(1, l.b_to_a.pins.clone());
     let mut reached = false;
     let mut left = extra;
     let mut pend: std::collections::VecDeque<Vec<u8>> = Default::default();
@@ -72,6 +74,8 @@ pub fn run_checked_ad(l: &mut Link, max: u64, total: u64) -> Run {
         l.adb = Some(ucie::d2d::Adapter::new(total));
     }
     let mut chk = Checker::new(l.g, l.a.cfg.ms);
+    chk.declare_pin_defects(0, l.a_to_b.pins.clone());
+    chk.declare_pin_defects(1, l.b_to_a.pins.clone());
     let mut reached = false;
     for _ in 0..max {
         l.step();

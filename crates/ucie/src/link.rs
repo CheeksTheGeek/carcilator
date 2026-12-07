@@ -4,6 +4,7 @@
 
 use crate::d2d::Adapter;
 use crate::phy::{Phy, PhyCfg};
+use crate::pindef::PinDefects;
 use crate::pins::{Dir, Geometry, Level, Lv};
 
 /// What the channel does to the pins of one direction.
@@ -18,6 +19,8 @@ pub struct Channel {
     pub late_on: bool,
     /// Bit errors of the channel: (tick, physical transmitter lane) whose data bit is inverted once.
     pub flips: Vec<(u64, usize)>,
+    /// Defects of the clock, track and Valid pins (Advanced Package repair, 4.5.3.3.3 / 4.5.3.3.4).
+    pub pins: PinDefects,
 }
 
 /// Move the pins of `tx` over the channel to the receiver's pins.
@@ -36,6 +39,7 @@ pub fn wire(g: Geometry, tx: &Dir, ch: &Channel) -> Dir {
         let q = if ch.reversed && p < g.n { g.n - 1 - p } else { p };
         o.data.set(q, l);
     }
+    ch.pins.apply(&mut o);
     o
 }
 

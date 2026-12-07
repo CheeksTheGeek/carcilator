@@ -232,21 +232,17 @@ impl Foreign for OcHost {
             let _ = f;
         }
         let rx_clean = rxb;
-        if rx_hit {
-            if let Beat::Flit(f) = &mut rxb {
-                f.b[3] ^= 0x20;
-            }
+        if rx_hit && let Beat::Flit(f) = &mut rxb {
+            f.b[3] ^= 0x20;
         }
         if self.n > 1 {
             self.dl.beat(1, t - SLOT_PS, &rx_clean, rx_hit);
             self.ep.rx(t - SLOT_PS, &rxb);
         }
         // the transaction layer reacts every second slot
-        if self.n % 2 == 0 {
-            if self.ep.queued() < 4 {
-                for f in self.host.tick(t) {
-                    self.ep.submit(f);
-                }
+        if self.n.is_multiple_of(2) && self.ep.queued() < 4 {
+            for f in self.host.tick(t) {
+                self.ep.submit(f);
             }
         }
         while let Some(f) = self.ep.poll() {

@@ -18,3 +18,12 @@ Specification version 2.0 (9 July 2020, "DL 2.0" below); OpenCAPI 3.0 TL v1.0 an
 ## Transaction layer
 
 See the TL section of `rules.md` / `history.md` and `crates/opencapi/src/tl*.rs`.
+
+## End-to-end reference (lane ocapi2)
+
+`rtl/opencapi_ref` is an independent SystemVerilog device (DLX `oc_dlx.sv`: training, 64-byte flit framing, the Figure 4-1 CRC shift register, ACK counts, replay buffer, NACK / replay sequences, forward progress retrain, version
+check; TLX `oc_afu.sv`: template slot parsing, credits, a 64 KiB memory and a configuration space executing rd_mem / write_mem / pr_rd_mem / pr_wr_mem / config_read / config_write, split read responses) written from the DL and TL specifications
+and the rule catalogue, not from the Rust. `crates/opencapi-carc` runs the Rust host DL + TL (`Ep`, `Host`) and both checkers (`OC-DL-*` on both directions at the pins, `OC-TL-*` on the first transmission of every host frame and
+the first reception of every device frame) as a Carcilator foreign module, one clock per 2560 ps flit slot, and corrupts flits on the wire on request. `tools/opencapi/run_all.sh` (63 runs: 12 PASS, 51 fault runs judged by the
+exact rule set of `tools/opencapi/faults.tsv`; the testbench watchdog never counts), `tools/opencapi/sweep.sh` (20 seeds x 3 revisions with random wire errors). Limits of the reference: no short idle flits, no 64/66 encoding, no
+lane or width handling, no power management messages; SV field layouts of the TL packets were taken from the same figures the Rust codecs use (the E2E data checks cross-validate them, they are not a second reading of the PDFs).

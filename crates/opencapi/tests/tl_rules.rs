@@ -202,6 +202,24 @@ fn slots_ps_exact() {
     assert_eq!(t.t_of(TlRule::Slots), 77_777);
 }
 
+/// The smallest locations: the 1-slot locations of the TL 3.1 / 4.0 template x'05' take a 1-slot nop and reject a 2-slot xlate_done (one slot more than the location has).
+#[test]
+fn slots_one_slot_location_limit() {
+    for rev in [Rev::Tl31, Rev::Tl40] {
+        let mut t = T::new(rev);
+        t.grant(8, 8);
+        let mut ctl = [0u8; 56];
+        place(&mut ctl, 4, &Pkt::new(nop(HOST)));
+        t.raw(HOST, T0, 5, &ctl);
+        assert!(!t.rules().contains(&TlRule::Slots), "{rev:?} nop in a 1-slot location: {}", t.dump());
+        let mut ctl = [0u8; 56];
+        place(&mut ctl, 4, &Pkt::new(by_name(rev, "xlate_done").unwrap()));
+        t.raw(HOST, T0 + 4 * SLOT_PS, 5, &ctl);
+        assert!(t.rules().contains(&TlRule::Slots), "{rev:?} xlate_done (2 slots) in a 1-slot location: {}", t.dump());
+        assert_eq!(t.t_of(TlRule::Slots), T0 + 4 * SLOT_PS);
+    }
+}
+
 // ---- OC-TL-3 Template ----
 
 #[test]

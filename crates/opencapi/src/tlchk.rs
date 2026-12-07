@@ -145,7 +145,9 @@ impl TlChecker {
                     for (a, name) in [(&mut self.avail[s][k], "VC"), (&mut self.avail_dcp[s][k], "DCP")] {
                         if *a > max {
                             *a = max;
-                            self.v.push(Violation { rule: TlRule::CreditMax, t: at - SLOT_PS, msg: format!("{name} {k} credits of stream {s} exceed {max}") });
+                            if !off(TlRule::CreditMax.id()) {
+                                self.v.push(Violation { rule: TlRule::CreditMax, t: at - SLOT_PS, msg: format!("{name} {k} credits of stream {s} exceed {max}") });
+                            }
                         }
                     }
                 }

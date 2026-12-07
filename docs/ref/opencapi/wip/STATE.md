@@ -23,9 +23,23 @@ Template families for reference: crates/cxl, crates/hmc (branch worktree-agent-a
 - The model retrains on a TS1 block from the remote while running (not on stale TS2 / TS3 / deskew blocks); retraining from a training state is not produced.
 - TL: a credit return is usable from the end of its control flit; the rate gap is measured from the last non-null control flit; only reserved slots are checked for zero.
 
+## Done (lane ocapi2, 2026-12-07)
+- Item 1, independent SV reference + Carcilator E2E (commit 1436c674 and the final commit): rtl/opencapi_ref/{oc_dlx,oc_afu,tb_oc}.sv, crates/opencapi-carc (foreign module, Cargo.toml generated from Cargo.toml.in, gitignored), tools/opencapi/{build,run_all,sweep}.sh,
+  gen_shell.py, faults.tsv. `tools/opencapi/run_all.sh` (builds r0 / r1 / r2 = TL 3.0 / 3.1 / 4.0 under /mnt/bulk/carc-scratch-models/ocapi2/out, ~5 min): 63 runs, 12 PASS (clean seed 1, wire errors by chosen indexes, random errors, 11 consecutive bad flits that need a
+  forward-progress retrain) and 51 fault runs (17 SV knobs x 3 revisions) each caught by EXACTLY its own rule; `tools/opencapi/sweep.sh` 60 / 60 (20 seeds x 3 revisions, 1..5 random wire errors per direction, 1421 NACK flits). Run on this tree: `SKIP_BUILD=1` needs the SAME OUT_ROOT.
+  SV knobs: DL 1 Crc, 2 RunLen, 3 ReplayMin, 4 ReplayLast, 5 ReplayStartSeq, 6 AckSeq, 7 AckOver, 8 PatB, 9 TsFormat, 10 Deskew, 11 GoodLane; TL 12 Opcode, 13 Template, 14 Reserved, 15 TagMatch, 16 CreditPool, 17 Dlength.
+  Knobs 4 / 5 (replay sequence fields) are run with a wire error at device flit 1300 (the buffer is empty then: otherwise the wrong start sequence number also breaks OC-DL-14, a real consequence, not a knob defect).
+  Not covered by SV knobs (Rust knob + unit tests only): OC-DL-3..6, 10, 12, 14..20, 22, 23, 26..29, 31..34, OC-TL-2, 5..8, 10, 12, 14.
+  Model change for the E2E: `Ep::got` (frames delivered by `poll` with the start time of their control flit) so a checker outside the link sees the first reception of every device frame.
+  Findings: (a) a corrupted flit inside a replay sequence while the receiver is in replay pending is not re-NACKed by the Rust `Ep` (it only resets the run count): the link recovers by the forward progress retrain (50 us); the SV device does the same (FP_SLOTS = 16000 slots = 41 us). Runs with such
+  luck need RUN_US >= 150 (run_all / sweep use +OC_RUN_US=150). (b) Retrain keeps the replay buffer and sequence numbers; the initial replay sequence after a retrain starts at the acknowledge pointer with its previous command run length (SV does this).
+- Item 2, mutation: tools/opencapi/mutate.sh (78 mutants: 15 limits x 2 + 48 rules off, 78 killed after one new test `slots_one_slot_location_limit` and the CreditMax `off` fix), `MUT_EMIT_EXTRA=rep tools/mutate/mutate.py` over chk.rs + tlchk.rs (282 source mutants: 281 killed, 1 CFAIL, 0 survived). docs/ref/opencapi/mutation-report.md; 0 unexplained.
+- Counts: `cargo test --release -p opencapi` 174 passed (14 unit + 160 integration), clippy `-D warnings` clean for opencapi and (via --manifest-path) opencapi-carc.
+
 ## NOT done / next lane
-1. Mutation: tools/opencapi/mutate.sh + report (hooks `lim("...")` / `off(id)` exist in chk.rs / tlchk.rs: b_repeat_min/max, t_a, t_b, deskew_period, n_blocks, n_replay, buf_depth, nack_window, replay_window, ack_window, fp_timeout, loc_size, credit_max, rate_gap); no run yet. Template: tools/hmc/mutate.sh on branch worktree-agent-a8a9ab666587a400c.
-2. crates/opencapi-carc (foreign module with two endpoints + both checkers), rtl/opencapi_ref/ (SV reference of the DL link + TL exchange), tools/opencapi/{build,run_all,sweep}.sh, 20-seed Carcilator sweeps. Compliance map: no official OpenCAPI compliance spec on disk (say so).
+1. Mutation of the models (ep.rs, tlmodel.rs, link.rs, train.rs, flit.rs, tlpkt.rs) is not done (the checkers and every hooked limit are).
+2. SV reference gaps: short idle flits (DL 3.1 4.7.1), power management / recalibration messages, data stalled run lengths (the SV never stalls but handles a host that does), TL templates x'04'..x'0B', TL commands beyond the six memory / config ones, TL 3.1 `mad`, split write responses.
+   More SV knobs would cover more rules (see the list above); a lane-level `OC_HIT_*` plan for NACK-related rules (OC-DL-15..17) needs an SV delay knob.
 3. Not modelled: lane multiplexing tables 2-9 .. 2-20, lane reversal, 64/66 encoding + PRBS23 scrambler, per-lane parity headers, degraded modes, speed discovery, alternative training step; PM / recalibration procedures beyond the message code sequences;
    invalid-run-length link down; retrain from TS2 / TS3.
 4. TL: field codecs of TL 4.0 cache commands, atomics, translation, interrupts, write_mem.be; Table 7-1 errors; Table 8 profiles; operation ordering; config T=1 failure and Resp_code values; data-carrying templates x04..x0B beyond locations; credit initial values from the host platform.

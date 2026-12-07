@@ -160,3 +160,67 @@ pub async fn xdma_bridge(h: &mut Host) -> Result<(), String> {
     h.print(&format!("PCIE4: xdma_bridge: translation, static window, read-only, SLVERR, interrupt decode and MSI ok ({total} bytes moved)"));
     Ok(())
 }
+
+/// PG194 Table 56 (`a3_master_errors`, Rust-level model only: the SystemVerilog memory never answers an error): the master port's memory has a DECERR window
+/// (BAR 0 offsets 0x1F000..) and a SLVERR window (0x1E000..). A non-posted request into them is completed with Unsupported Request / Completer Abort, a posted write
+/// raises Master DECERR / SLVERR (Interrupt Decode bits 26 / 27, read back by the user design after the next command), and the same request outside the windows is
+/// answered normally (the rule's at-limit neighbours: the last good DW, the first bad DW).
+pub async fn a3_master_errors(h: &mut Host) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let (m, c) = (en.bars[0], en.bars[1]);
+    let b = Bridge { mem: m.0, ctl: c.0 };
+    // neighbours: the last DW below the SLVERR window and the first DW of each window
+    let good = h.mem_read(m.0 + 0x1dffc, 4).await;
+    h.check(good.is_ok(), &format!("read just below the error windows: {good:?}"));
+    for (off, want, name) in [(0x1e000u64, "0x4", "SLVERR -> Completer Abort"), (0x1efff - 3, "0x4", "SLVERR window, last DW"), (0x1f000, "0x1", "DECERR -> Unsupported Request"), (0x1fffc, "0x1", "DECERR window, last DW")] {
+        let r = h.mem_read(m.0 + off, 4).await;
+        h.check(matches!(&r, Err(e) if e.contains(&format!("completion status {want}"))), &format!("A3-MST-5/6 {name} at BAR0+{off:#x}: {r:?}"));
+    }
+    // a longer read that starts below and runs into the SLVERR window is a Completer Abort too
+    let r = h.mem_read(m.0 + 0x1df00, 0x200).await;
+    h.check(matches!(&r, Err(e) if e.contains("completion status 0x4")), &format!("read across the window edge: {r:?}"));
+    // posted writes: no completion, but the interrupt decode bits
+    h.mem_write(m.0 + 0x1e040, &[0x11; 16]).await?;
+    h.mem_write(m.0 + 0x1f040, &[0x22; 16]).await?;
+    h.idle(200).await;
+    let s = b.run(h, CMD_RD | CMD_INT, 0x4000_0ff0, 64, 0x55, 0x5000_0000).await?;
+    h.check(s.decode & 1 << 26 != 0 && s.decode & 1 << 27 != 0, &format!("Interrupt Decode {:#x}: Master DECERR (26) and Master SLVERR (27) both expected", s.decode));
+    h.print("PCIE4: a3_master_errors: DECERR -> UR, SLVERR -> CA, MDE / MSE raised, neighbours unaffected");
+    Ok(())
+}
+
+/// PG194 Table 55 (`a3_slave_errors`, Rust-level model only: the root-complex engine answers the bridge's reads with an error): a read through AXI BAR 0 whose
+/// completion is Unsupported Request is answered DECERR and raises Slave Unsupported Request (bit 20); Completer Abort: SLVERR and bit 24; a poisoned completion: SLVERR and bit 23;
+/// a completion that matches no outstanding request is discarded and raises Slave Unexpected Completion (bit 21). A read of an error-free range right after each is ordinary.
+pub async fn a3_slave_errors(h: &mut Host) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let (m, c) = (en.bars[0], en.bars[1]);
+    let b = Bridge { mem: m.0, ctl: c.0 };
+    let base = 0x2_3000_0000u64;
+    let data: Vec<u8> = (0..4096u32).map(|i| pat(0x77, i)).collect();
+    h.host_mem_write(base, &data);
+    // (host range kind, expected rresp, expected decode bit, name); Interrupt Decode is write-1-to-clear and the user design leaves it, so the bits accumulate
+    let mut acc = 0u32;
+    for (k, (kind, rresp, bit, name)) in [(0u8, 3u32, 20u32, "UR -> DECERR + SUR"), (1, 2, 24, "CA -> SLVERR + SCA"), (2, 2, 23, "poisoned completion -> SLVERR + SEP")].into_iter().enumerate() {
+        let at = base + 0x400 * k as u64;
+        h.err_ranges.clear();
+        h.err_ranges.push((at, at + 0x3ff, kind));
+        let s = b.run(h, CMD_PROG | CMD_RD | CMD_INT, at, 64, 0x77, 0x4000_0000 + (at & 0xffff) as u32).await?;
+        h.check(s.resp >> 2 == rresp, &format!("A3-SLV {name}: rresp {} want {rresp}", s.resp >> 2));
+        h.check(s.decode & 1 << bit != 0, &format!("A3-SLV {name}: Interrupt Decode {:#x} lacks bit {bit}", s.decode));
+        acc |= 1 << bit;
+        h.check(s.decode == acc, &format!("A3-SLV {name}: Interrupt Decode {:#x}, want {acc:#x} (this cause and the earlier ones only)", s.decode));
+    }
+    h.err_ranges.clear();
+    // an ordinary read afterwards is clean (the decode was cleared by the user design after each command)
+    let s = b.run(h, CMD_PROG | CMD_RD | CMD_INT, base + 0x1000 - 0x100, 64, 0x77, 0x4000_0000 + ((base + 0xf00) & 0xffff) as u32).await?;
+    h.check(s.resp >> 2 == 0 && s.decode == acc, &format!("ordinary read after the errors: resp {:#x} decode {:#x}, want {acc:#x}", s.resp, s.decode));
+    // a completion with no request behind it (tag 0x7e)
+    let rid = u32::from(0x0100u16) << 16;
+    h.send_raw_tlp(&[0x0a00_0000, 0x0000_0004, rid | 0x7e << 8], &[]).await;
+    h.idle(400).await;
+    let s = b.run(h, CMD_PROG | CMD_RD | CMD_INT, base + 0x1000 - 0x100, 64, 0x77, 0x4000_0000 + ((base + 0xf00) & 0xffff) as u32).await?;
+    h.check(s.decode == acc | 1 << 21, &format!("A3-SLV unexpected completion: Interrupt Decode {:#x}, want {:#x}", s.decode, acc | 1 << 21));
+    h.print("PCIE4: a3_slave_errors: UR -> DECERR + SUR, CA -> SLVERR + SCA, EP -> SLVERR + SEP, unexpected completion -> SUC");
+    Ok(())
+}

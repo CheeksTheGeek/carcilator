@@ -92,6 +92,26 @@ fn bridge_128_jitter() {
 }
 
 #[test]
+fn bridge_slave_errors_128() {
+    check_cfg(mk_bridge_cfg(128), "a3_slave_errors", false, 60_000_000);
+}
+
+#[test]
+fn bridge_slave_errors_64_jitter() {
+    check_cfg(mk_bridge_cfg(64), "a3_slave_errors", true, 60_000_000);
+}
+
+#[test]
+fn bridge_master_errors_128() {
+    check_cfg(mk_bridge_cfg(128), "a3_master_errors", false, 60_000_000);
+}
+
+#[test]
+fn bridge_master_errors_512_jitter() {
+    check_cfg(mk_bridge_cfg(512), "a3_master_errors", true, 60_000_000);
+}
+
+#[test]
 fn bridge_64() {
     check_cfg(mk_bridge_cfg(64), "xdma_bridge", false, 60_000_000);
 }

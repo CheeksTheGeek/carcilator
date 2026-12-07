@@ -265,6 +265,9 @@ pub struct Host {
     pub served: (u64, u64, u64),
     /// Fault: the next this many endpoint memory reads are swallowed (no Completion is sent: a completer that never completes).
     pub drop_reads: u32,
+    /// Address ranges `(first, last, kind)` the host answers endpoint reads of with an error instead of data: 0 = Unsupported Request, 1 = Completer Abort,
+    /// 2 = a completion with data and the EP (poisoned) bit set (PG194 Table 55 tests).
+    pub err_ranges: Vec<(u64, u64, u8)>,
     /// TLPs received from the endpoint plus TLPs sent in answer to them (a liveness counter for the vfio-user bridge).
     pub activity: u64,
     /// When set, endpoint DMA and MSIs go here instead of the sparse host memory.
@@ -706,6 +709,19 @@ impl Host {
     fn serve_read(&mut self, f: &pcievhost::tl::TlpFields, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
         if self.drop_reads > 0 {
             self.drop_reads -= 1;
+            return;
+        }
+        if let Some(&(_, _, kind)) = self.err_ranges.iter().find(|r| f.address >= r.0 && f.address <= r.1) {
+            let rid = u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8;
+            if kind == 2 {
+                let ndw = f.length_dw as usize;
+                let bc = (4 * ndw) as u32 & 0xfff;
+                let h = vec![dw0(2, 0b01010, ndw) | 1 << 14, u32::from(HOST_ID) << 16 | bc, rid | (f.address & 0x7f) as u32];
+                replies.push((h, vec![0; ndw]));
+            } else {
+                let status = if kind == 0 { 1u32 } else { 4 };
+                replies.push((vec![dw0(0, 0b01010, 0), u32::from(HOST_ID) << 16 | status << 13, rid], vec![]));
+            }
             return;
         }
         let len_dw = f.length_dw as usize;
@@ -1415,6 +1431,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         step,
         served: (0, 0, 0),
         drop_reads: 0,
+        err_ranges: Vec::new(),
         activity: 0,
         backend: None,
         msix_table: false,

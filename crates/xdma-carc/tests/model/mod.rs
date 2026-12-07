@@ -14,6 +14,15 @@ use pcie4_axis::Width;
 
 pub mod bridge;
 
+/// AXI Bridge reference memory: the last 4 KB of BAR 0's 128 KB answer DECERR, the 4 KB below them SLVERR (the PCIe -> AXI abnormal-condition tests, PG194 Table 56).
+pub fn err_window(bridge: bool, addr: u64) -> u8 {
+    match addr {
+        0x1f000..=0x1ffff if bridge => 3,
+        0x1e000..=0x1efff if bridge => 2,
+        _ => 0,
+    }
+}
+
 pub struct Rng(u64);
 
 impl Rng {
@@ -191,7 +200,7 @@ impl UserModel {
             *k += 1;
             assert!(w.last == (*k == usize::from(a.len) + 1), "wlast wrong at beat {k} of {a:?}");
             if w.last {
-                let resp = if self.bresp_err.is_some_and(|x| a.addr == x) { 2 } else { 0 };
+                let resp = if self.bresp_err.is_some_and(|x| a.addr == x) { 2 } else { err_window(self.bridge, a.addr) };
                 self.b.push_back((a.id, resp));
                 self.cur_aw = None;
             }
@@ -219,7 +228,7 @@ impl UserModel {
                 for k in 0..=usize::from(a.len) {
                     let at = base as usize + if a.burst == 0 { 0 } else { k * self.beat };
                     let data: Vec<u8> = (0..self.beat).map(|j| self.mem[(at + j) % MEM]).collect();
-                    self.r.push_back((data, 0, k == usize::from(a.len), a.id));
+                    self.r.push_back((data, err_window(self.bridge, a.addr), k == usize::from(a.len), a.id));
                 }
             }
         let rv = !self.r.is_empty() && self.ok();

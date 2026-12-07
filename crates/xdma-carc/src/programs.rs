@@ -50,6 +50,12 @@ fn mgmt_entry(h: &mut Host) -> Fut<'_> {
 fn noninc_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(crate::misc_programs::xdma_noninc(h))
 }
+fn a3_slave_errors_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::bridge_programs::a3_slave_errors(h))
+}
+fn a3_master_errors_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::bridge_programs::a3_master_errors(h))
+}
 fn bridge_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(crate::bridge_programs::xdma_bridge(h))
 }
@@ -66,6 +72,8 @@ pub fn register_all() {
         ("xdma_dsc_mm", dsc_mm_entry),
         ("xdma_dsc_st", dsc_st_entry),
         ("xdma_bridge", bridge_entry),
+        ("a3_master_errors", a3_master_errors_entry),
+        ("a3_slave_errors", a3_slave_errors_entry),
         ("xdma_multi", multi_entry),
         ("xdma_perf", perf_entry),
         ("xdma_noninc", noninc_entry),
@@ -76,7 +84,7 @@ pub fn register_all() {
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_msix", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc", "xdma_uart"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_msix", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "a3_master_errors", "a3_slave_errors", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc", "xdma_uart"];
 
 pub(crate) const H2C: u32 = 0x0000;
 pub(crate) const C2H: u32 = 0x1000;

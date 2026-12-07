@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Hybrid Memory Cube (HMC) models, simulator independent. Specification: Hybrid Memory Cube Specification 2.1 (Pub. 10/15); `docs/ref/hmc/README.md` is the cited extraction.
+//!
+//! * `crc`, `cmd`, `pkt`: the Koopman CRC, the command tables and the packet codec (revision 2.1 and, for interoperability with openHMC, revision 1.1).
+//! * `addr`, `atomic`, `mem`: the vault / bank address map, the atomic operations and the cube memory.
+//! * `link`: one end of a link: link master and link slave with sequence numbers, retry pointers, the retry buffer, IRTRY sequences and token flow control.
+//! * `phy`: lane serialization, scramblers, TS1 training, run length limit and the initialization / power state machine with the specification's timing (`timing_gen`).
+//! * `cube`, `host`: a cube (link slave + vault execution + link master) and a host (tags, tokens, traffic).
+//! * `chk`: the rule checker; `rules`: the cited rule catalogue; `rules_since`: the revision history of each rule.
+
+#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::too_many_arguments)]
+
+pub mod addr;
+pub mod atomic;
+pub mod cmd;
+pub mod crc;
+pub mod link;
+pub mod mem;
+pub mod pkt;
+pub mod timing_gen;

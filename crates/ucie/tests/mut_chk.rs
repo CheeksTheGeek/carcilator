@@ -1183,3 +1183,25 @@ fn the_clock_track_valid_repair_register_is_judged_in_active_after_the_flow_only
     r.state(1, S_ACTIVE);
     assert!(!r.read(0, false, 0x1134, 0xfff).contains(&"UC-RG5"));
 }
+
+/// UC-SR1: the sideband repair state of a training does not carry into the next one: after a module went through RESET the mirror of the redundant sideband pair is judged afresh (a
+/// pair that differs from the main pair is reported once for the new pass), whatever was reported before (`chk.rs:863`).
+#[test]
+fn the_sideband_mirror_is_judged_again_after_a_reset() {
+    let mut r = Rig::new(Geometry::ADV64);
+    r.ticks(5);
+    r.state(0, S_ACTIVE);
+    r.state(1, S_ACTIVE);
+    r.go(0, S_RESET);
+    r.go(1, S_RESET);
+    let t0 = r.t;
+    r.tweak = Some(Box::new(move |t, i, d| {
+        d.sb_drd = d.sb_d;
+        d.sb_ckrd = d.sb_ck;
+        if i == 0 && t >= t0 + 20 {
+            d.sb_drd = Level::Hi;
+        }
+    }));
+    r.ticks(100);
+    assert!(r.chk.rule_ids().contains(&"UC-SR1"), "{:?}", r.chk.rule_ids());
+}

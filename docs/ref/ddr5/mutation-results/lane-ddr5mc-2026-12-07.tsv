@@ -1,0 +1,83 @@
+# mutate.py --pkg ddr5, regions of the bench write interamble and the device write-history / preamble-overlap lines (lane ddr5mc); columns as docs/ref/ddr5mc/mutation-results.tsv
+crates/ddr5/src/bench.rs:306:cmp:>=->>@306:21	crates/ddr5/src/bench.rs	306	cmp	interamble	&& start >= e	>=->>@306:21	KILLED	data
+crates/ddr5/src/bench.rs:306:logic:&&->||@306:12	crates/ddr5/src/bench.rs	306	logic	interamble	&& start >= e	&&->||@306:12	CFAIL	
+crates/ddr5/src/bench.rs:307:cmp:<=-><@307:23	crates/ddr5/src/bench.rs	307	cmp	interamble	&& t0 - ui <= e + 2 * ui	<=-><@307:23	SURVIVED	
+crates/ddr5/src/bench.rs:307:lit:2->1@307:30	crates/ddr5/src/bench.rs	307	lit	interamble	&& t0 - ui <= e + 2 * ui	2->1@307:30	SURVIVED	
+crates/ddr5/src/bench.rs:307:lit:2->3@307:30	crates/ddr5/src/bench.rs	307	lit	interamble	&& t0 - ui <= e + 2 * ui	2->3@307:30	SURVIVED	
+crates/ddr5/src/bench.rs:307:logic:&&->||@307:12	crates/ddr5/src/bench.rs	307	logic	interamble	&& t0 - ui <= e + 2 * ui	&&->||@307:12	CFAIL	
+crates/ddr5/src/bench.rs:310:cmp:>=->>@310:117	crates/ddr5/src/bench.rs	310	cmp	interamble	let first_dqs = std::iter::once(t0 - ui).chain((0..pat.len() as i64).map(|j| t0 	>=->>@310:117	SURVIVED	
+crates/ddr5/src/bench.rs:310:lit:0->1@310:60	crates/ddr5/src/bench.rs	310	lit	interamble	let first_dqs = std::iter::once(t0 - ui).chain((0..pat.len() as i64).map(|j| t0 	0->1@310:60	SURVIVED	
+crates/ddr5/src/bench.rs:311:lit:2->1@311:40	crates/ddr5/src/bench.rs	311	lit	interamble	let first_dq = start - ui / 2;	2->1@311:40	SURVIVED	
+crates/ddr5/src/bench.rs:311:lit:2->3@311:40	crates/ddr5/src/bench.rs	311	lit	interamble	let first_dq = start - ui / 2;	2->3@311:40	SURVIVED	
+crates/ddr5/src/bench.rs:312:cmp:<-><=@312:78	crates/ddr5/src/bench.rs	312	cmp	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	<-><=@312:78	SURVIVED	
+crates/ddr5/src/bench.rs:312:cmp:>=->>@312:107	crates/ddr5/src/bench.rs	312	cmp	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	>=->>@312:107	SURVIVED	
+crates/ddr5/src/bench.rs:312:cmp:>=->>@312:131	crates/ddr5/src/bench.rs	312	cmp	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	>=->>@312:131	SURVIVED	
+crates/ddr5/src/bench.rs:312:lit:2->1@312:81	crates/ddr5/src/bench.rs	312	lit	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	2->1@312:81	SURVIVED	
+crates/ddr5/src/bench.rs:312:lit:2->1@312:89	crates/ddr5/src/bench.rs	312	lit	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	2->1@312:89	SURVIVED	
+crates/ddr5/src/bench.rs:312:lit:2->3@312:81	crates/ddr5/src/bench.rs	312	lit	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	2->3@312:81	SURVIVED	
+crates/ddr5/src/bench.rs:312:lit:2->3@312:89	crates/ddr5/src/bench.rs	312	lit	interamble	let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 *	2->3@312:89	SURVIVED	
+crates/ddr5/src/bench.rs:315:cmp:>=->>@315:19	crates/ddr5/src/bench.rs	315	cmp	interamble	if t0 - ui >= keep_from {	>=->>@315:19	SURVIVED	
+crates/ddr5/src/bench.rs:315:invert:invert guard@315	crates/ddr5/src/bench.rs	315	invert	interamble	t0 - ui >= keep_from	invert guard@315	SURVIVED	
+crates/ddr5/src/bench.rs:319:cmp:>=->>@319:34	crates/ddr5/src/bench.rs	319	cmp	interamble	if t0 + j as i64 * ui >= keep_from {	>=->>@319:34	KILLED	back_to_back_writes_of_different_bank_groups_are_clean_at_every_spacing_and_preamble
+crates/ddr5/src/bench.rs:319:invert:invert guard@319	crates/ddr5/src/bench.rs	319	invert	interamble	t0 + j as i64 * ui >= keep_from	invert guard@319	KILLED	dfe data power protocol
+crates/ddr5/src/bench.rs:323:lit:0->1@323:17	crates/ddr5/src/bench.rs	323	lit	interamble	for k in 0..n {	0->1@323:17	KILLED	dfe data power protocol
+crates/ddr5/src/bench.rs:324:cmp:==->!=@324:58	crates/ddr5/src/bench.rs	324	cmp	interamble	self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));	==->!=@324:58	KILLED	dfe data protocol ppr
+crates/ddr5/src/bench.rs:324:lit:0->1@324:61	crates/ddr5/src/bench.rs	324	lit	interamble	self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));	0->1@324:61	KILLED	dfe data protocol power
+crates/ddr5/src/bench.rs:324:lit:2->1@324:56	crates/ddr5/src/bench.rs	324	lit	interamble	self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));	2->1@324:56	KILLED	protocol ppr
+crates/ddr5/src/bench.rs:324:lit:2->3@324:56	crates/ddr5/src/bench.rs	324	lit	interamble	self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));	2->3@324:56	KILLED	data protocol ppr
+crates/ddr5/src/bench.rs:325:cmp:==->!=@325:34	crates/ddr5/src/bench.rs	325	cmp	interamble	let dq = if self.x_ui == Some(k as usize) { Bits::x(16) } else { Bits::known(uis	==->!=@325:34	KILLED	data dfe protocol power
+crates/ddr5/src/bench.rs:325:lit:16->15@325:64	crates/ddr5/src/bench.rs	325	lit	interamble	let dq = if self.x_ui == Some(k as usize) { Bits::x(16) } else { Bits::known(uis	16->15@325:64	SURVIVED	
+crates/ddr5/src/bench.rs:325:lit:16->17@325:64	crates/ddr5/src/bench.rs	325	lit	interamble	let dq = if self.x_ui == Some(k as usize) { Bits::x(16) } else { Bits::known(uis	16->17@325:64	SURVIVED	
+crates/ddr5/src/bench.rs:326:lit:2->1@326:45	crates/ddr5/src/bench.rs	326	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dq(dq));	2->1@326:45	KILLED	protocol
+crates/ddr5/src/bench.rs:326:lit:2->3@326:45	crates/ddr5/src/bench.rs	326	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dq(dq));	2->3@326:45	SURVIVED	
+crates/ddr5/src/bench.rs:327:lit:0xf_->14@327:30	crates/ddr5/src/bench.rs	327	lit	interamble	let d = dm.map_or(0xf_u8, |d| d[k as usize]);	0xf_->14@327:30	KILLED	dm_masks_a_write_ui
+crates/ddr5/src/bench.rs:327:lit:0xf_->16@327:30	crates/ddr5/src/bench.rs	327	lit	interamble	let d = dm.map_or(0xf_u8, |d| d[k as usize]);	0xf_->16@327:30	KILLED	dm_masks_a_write_ui
+crates/ddr5/src/bench.rs:328:lit:2->1@328:45	crates/ddr5/src/bench.rs	328	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));	2->1@328:45	KILLED	dm_masks_a_write_ui
+crates/ddr5/src/bench.rs:328:lit:2->3@328:45	crates/ddr5/src/bench.rs	328	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));	2->3@328:45	SURVIVED	
+crates/ddr5/src/bench.rs:328:lit:3->2@328:72	crates/ddr5/src/bench.rs	328	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));	3->2@328:72	KILLED	dm_masks_a_write_ui
+crates/ddr5/src/bench.rs:328:lit:3->4@328:72	crates/ddr5/src/bench.rs	328	lit	interamble	self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));	3->4@328:72	KILLED	dm_masks_a_write_ui
+crates/ddr5/src/bench.rs:330:lit:0->1@330:24	crates/ddr5/src/bench.rs	330	lit	interamble	let mut seqs = [0u64; 4];	0->1@330:24	SURVIVED	
+crates/ddr5/src/bench.rs:330:lit:4->3@330:30	crates/ddr5/src/bench.rs	330	lit	interamble	let mut seqs = [0u64; 4];	4->3@330:30	CFAIL	
+crates/ddr5/src/bench.rs:330:lit:4->5@330:30	crates/ddr5/src/bench.rs	330	lit	interamble	let mut seqs = [0u64; 4];	4->5@330:30	CFAIL	
+crates/ddr5/src/bench.rs:333:lit:2->1@333:36	crates/ddr5/src/bench.rs	333	lit	interamble	self.sched(start + n * ui + 2 * ui, Ev::Dqs(None));	2->1@333:36	SURVIVED	
+crates/ddr5/src/bench.rs:333:lit:2->3@333:36	crates/ddr5/src/bench.rs	333	lit	interamble	self.sched(start + n * ui + 2 * ui, Ev::Dqs(None));	2->3@333:36	SURVIVED	
+crates/ddr5/src/bench.rs:335:lit:16->15@335:50	crates/ddr5/src/bench.rs	335	lit	interamble	self.sched(start + n * ui, Ev::Dq(Bits::x(16)));	16->15@335:50	SURVIVED	
+crates/ddr5/src/bench.rs:335:lit:16->17@335:50	crates/ddr5/src/bench.rs	335	lit	interamble	self.sched(start + n * ui, Ev::Dq(Bits::x(16)));	16->17@335:50	SURVIVED	
+crates/ddr5/src/bench.rs:337:lit:2->1@337:50	crates/ddr5/src/bench.rs	337	lit	interamble	self.sched(start + n * ui, Ev::Dm(Bits::x(2)));	2->1@337:50	SURVIVED	
+crates/ddr5/src/bench.rs:337:lit:2->3@337:50	crates/ddr5/src/bench.rs	337	lit	interamble	self.sched(start + n * ui, Ev::Dm(Bits::x(2)));	2->3@337:50	SURVIVED	
+crates/ddr5/src/device.rs:1264:cmp:!=->==@1264:49	crates/ddr5/src/device.rs	1264	cmp	wtr_bg	&& self.last_wr.is_some_and(|p| p.bg != bg)	!=->==@1264:49	KILLED	data
+crates/ddr5/src/device.rs:1264:logic:&&->||@1264:12	crates/ddr5/src/device.rs	1264	logic	wtr_bg	&& self.last_wr.is_some_and(|p| p.bg != bg)	&&->||@1264:12	CFAIL	
+crates/ddr5/src/device.rs:1269:cmp:!=->==@1269:26	crates/ddr5/src/device.rs	1269	cmp	wtr_bg	if self.dll_reset != NONE {	!=->==@1269:26	KILLED	power
+crates/ddr5/src/device.rs:1269:invert:invert guard@1269	crates/ddr5/src/device.rs	1269	invert	wtr_bg	self.dll_reset != NONE	invert guard@1269	KILLED	power
+crates/ddr5/src/device.rs:1376:lit:16->15@1376:56	crates/ddr5/src/device.rs	1376	lit	wrwr_bg	bad |= !self.need(Rule::tCCD_BL32, p.t, 16, "write after BL32");	16->15@1376:56	SURVIVED	
+crates/ddr5/src/device.rs:1376:lit:16->17@1376:56	crates/ddr5/src/device.rs	1376	lit	wrwr_bg	bad |= !self.need(Rule::tCCD_BL32, p.t, 16, "write after BL32");	16->17@1376:56	SURVIVED	
+crates/ddr5/src/device.rs:1380:cmp:!=->==@1380:49	crates/ddr5/src/device.rs	1380	cmp	wrwr_bg	&& self.last_wr.is_some_and(|p| p.bg != bg)	!=->==@1380:49	KILLED	data
+crates/ddr5/src/device.rs:1380:logic:&&->||@1380:12	crates/ddr5/src/device.rs	1380	logic	wrwr_bg	&& self.last_wr.is_some_and(|p| p.bg != bg)	&&->||@1380:12	CFAIL	
+crates/ddr5/src/device.rs:1382:cmp:==->!=@1382:43	crates/ddr5/src/device.rs	1382	cmp	wrwr_bg	let (r, n) = if self.cfg.width == Width::X4 || rmw { (Rule::tCCD_L_WR, nl_wr) } 	==->!=@1382:43	KILLED	data
+crates/ddr5/src/device.rs:1382:logic:||->&&@1382:56	crates/ddr5/src/device.rs	1382	logic	wrwr_bg	let (r, n) = if self.cfg.width == Width::X4 || rmw { (Rule::tCCD_L_WR, nl_wr) } 	||->&&@1382:56	SURVIVED	
+crates/ddr5/src/device.rs:1400:cmp:==->!=@1400:55	crates/ddr5/src/device.rs	1400	cmp	bgrec	self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, data_end: t + (wl + wbl2(n	==->!=@1400:55	KILLED	data power
+crates/ddr5/src/device.rs:1400:lit:32->31@1400:58	crates/ddr5/src/device.rs	1400	lit	bgrec	self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, data_end: t + (wl + wbl2(n	32->31@1400:58	SURVIVED	
+crates/ddr5/src/device.rs:1400:lit:32->33@1400:58	crates/ddr5/src/device.rs	1400	lit	bgrec	self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, data_end: t + (wl + wbl2(n	32->33@1400:58	SURVIVED	
+crates/ddr5/src/device.rs:1402:cmp:==->!=@1402:16	crates/ddr5/src/device.rs	1402	cmp	bgrec	if n_ui == 32 {	==->!=@1402:16	SURVIVED	
+crates/ddr5/src/device.rs:1402:invert:invert guard@1402	crates/ddr5/src/device.rs	1402	invert	bgrec	n_ui == 32	invert guard@1402	SURVIVED	
+crates/ddr5/src/device.rs:1402:lit:32->31@1402:19	crates/ddr5/src/device.rs	1402	lit	bgrec	if n_ui == 32 {	32->31@1402:19	SURVIVED	
+crates/ddr5/src/device.rs:1402:lit:32->33@1402:19	crates/ddr5/src/device.rs	1402	lit	bgrec	if n_ui == 32 {	32->33@1402:19	SURVIVED	
+crates/ddr5/src/device.rs:2733:lit:3->2@2733:16	crates/ddr5/src/device.rs	2733	lit	wpre_overlap	3 => &[false, false, false, false, true, false],	3->2@2733:16	KILLED	back_to_back_writes_of_one_bank_group_are_clean_at_every_spacing_from_the_limit back_to_back_writes_of_different_bank_groups_are_clean_at_every_spacing_and_preamble
+crates/ddr5/src/device.rs:2733:lit:3->4@2733:16	crates/ddr5/src/device.rs	2733	lit	wpre_overlap	3 => &[false, false, false, false, true, false],	3->4@2733:16	KILLED	back_to_back_writes_of_one_bank_group_are_clean_at_every_spacing_from_the_limit back_to_back_writes_of_different_bank_groups_are_clean_at_every_spacing_and_preamble
+crates/ddr5/src/device.rs:2738:lit:2->1@2738:64	crates/ddr5/src/device.rs	2738	lit	wpre_overlap	let tj = t - (pat.len() - j) as i64 * ui + ui / 2;	2->1@2738:64	KILLED	dfe data power protocol
+crates/ddr5/src/device.rs:2738:lit:2->3@2738:64	crates/ddr5/src/device.rs	2738	lit	wpre_overlap	let tj = t - (pat.len() - j) as i64 * ui + ui / 2;	2->3@2738:64	SURVIVED	
+crates/ddr5/src/device.rs:2740:cmp:!=->==@2740:36	crates/ddr5/src/device.rs	2740	cmp	wpre_overlap	if self.wr_end_edge != NONE && tj < self.wr_end_edge + ui {	!=->==@2740:36	KILLED	back_to_back_writes_of_different_bank_groups_are_clean_at_every_spacing_and_preamble
+crates/ddr5/src/device.rs:2740:cmp:<-><=@2740:49	crates/ddr5/src/device.rs	2740	cmp	wpre_overlap	if self.wr_end_edge != NONE && tj < self.wr_end_edge + ui {	<-><=@2740:49	SURVIVED	
+crates/ddr5/src/device.rs:2740:invert:invert guard@2740	crates/ddr5/src/device.rs	2740	invert	wpre_overlap	self.wr_end_edge != NONE && tj < self.wr_end_edge 	invert guard@2740	KILLED	protocol
+crates/ddr5/src/device.rs:2740:logic:&&->||@2740:44	crates/ddr5/src/device.rs	2740	logic	wpre_overlap	if self.wr_end_edge != NONE && tj < self.wr_end_edge + ui {	&&->||@2740:44	SURVIVED	
+crates/ddr5/src/device.rs:2743:cmp:!=->==@2743:44	crates/ddr5/src/device.rs	2743	cmp	wpre_overlap	if self.dqs_level_at(0, tj) != Some(bit) {	!=->==@2743:44	KILLED	dfe power protocol data
+crates/ddr5/src/device.rs:2743:invert:invert guard@2743	crates/ddr5/src/device.rs	2743	invert	wpre_overlap	self.dqs_level_at(0, tj) != Some(bit)	invert guard@2743	KILLED	dfe data power protocol
+crates/ddr5/src/device.rs:2743:lit:0->1@2743:37	crates/ddr5/src/device.rs	2743	lit	wpre_overlap	if self.dqs_level_at(0, tj) != Some(bit) {	0->1@2743:37	KILLED	dfe data protocol power
+crates/ddr5/src/device.rs:2745:cmp:==->!=@2745:27	crates/ddr5/src/device.rs	2745	cmp	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	==->!=@2745:27	SURVIVED	
+crates/ddr5/src/device.rs:2745:invert:invert guard@2745	crates/ddr5/src/device.rs	2745	invert	wpre_overlap	!(j == 0 && self.dqs_level_at(0, tj).is_none()) &&	invert guard@2745	KILLED	protocol
+crates/ddr5/src/device.rs:2745:lit:0->1@2745:102	crates/ddr5/src/device.rs	2745	lit	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	0->1@2745:102	KILLED	protocol
+crates/ddr5/src/device.rs:2745:lit:0->1@2745:30	crates/ddr5/src/device.rs	2745	lit	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	0->1@2745:30	SURVIVED	
+crates/ddr5/src/device.rs:2745:lit:0->1@2745:53	crates/ddr5/src/device.rs	2745	lit	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	0->1@2745:53	KILLED	protocol
+crates/ddr5/src/device.rs:2745:logic:&&->||@2745:32	crates/ddr5/src/device.rs	2745	logic	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	&&->||@2745:32	KILLED	protocol
+crates/ddr5/src/device.rs:2745:logic:&&->||@2745:71	crates/ddr5/src/device.rs	2745	logic	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	&&->||@2745:71	SURVIVED	
+crates/ddr5/src/device.rs:2745:logic:&&->||@2745:81	crates/ddr5/src/device.rs	2745	logic	wpre_overlap	if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_a	&&->||@2745:81	KILLED	protocol

@@ -201,6 +201,13 @@ name = "onfi"
 version = "0.1.0"
 
 [[package]]
+name = "opencapi"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "pcie-flit"
 version = "0.1.0"
 dependencies = [

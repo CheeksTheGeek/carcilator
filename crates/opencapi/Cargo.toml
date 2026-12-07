@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "opencapi"
+description = "Simulator-independent OpenCAPI models: data link layer (flits, CRC-36, training, replay, DL / DLX endpoints), transaction layer (opcode tables, templates, credits, host to AFU exchange), rule checkers and a per-rule revision history"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only mutation hook (src/mutation.rs): flips one named rule check or offsets one of its thresholds when OPENCAPI_MUTATE names it.
+mutation = []
+
+[dependencies]
+periph = { path = "../periph" }

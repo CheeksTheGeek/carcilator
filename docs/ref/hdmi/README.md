@@ -267,3 +267,29 @@ and reports exactly `CEC-T3`. (Placed before a 0 bit the initiator cannot notice
 equivalent mutants (explained): `E6.max` + 1 (the VSDB length field has 5 bits: 32 cannot be written) and `E6.min` - 1 (N = 4 is also flagged by the cross-check against the
 fields the VSDB announces, so the lower edge of the range is redundant; kept because the specification states it). Re-run 2026-12-02 (after the HDMI-I3 polarity fix, under `prlimit --as=8589934592 -- timeout`): 161 targets, 159 killed, 2 survivors (the same two), 0 not reached, no kill by a crash / time-out. Limits that are not hooked (enumeration values such as the defined
 CD / PP codes, InfoFrame types, VIC ranges) are covered by the rule negatives, not by the mutation run.
+
+## 12. HDMI 2.0 / 2.1: version history and compliance map
+
+The rule catalogue [rules2.md](rules2.md) has 183 rules (54 `HDMI2-*`, 129 `HDMI21-*`); every row has `Since` (the specification revision that introduced it: `HDMI2-*` 2.0, `HDMI21-*` 2.1) and `History` (`all`, or the 2.0 / 2.1
+difference of the rule text: `HDMI2-S4 S6 S7 S11 S13 E4 L2` differ between the revisions, the scrambling, ratio, Read Request and 4:2:0 rules are word for word the same in both). `rev.rs` gates every checker by `Rev`, so an older link is not judged by a newer rule.
+
+| Family | Rules | Clauses | Slice README | Test binaries (`crates/hdmi/tests`) |
+|--------|-------|---------|--------------|-------------------------------------|
+| `HDMI2-R` scrambling, scrambler status, TMDS bit clock ratio | 17 | 6.1.2, 6.1.3 | [README-hdmi2.md](README-hdmi2.md) | `link20_neg`, `link20_limits`, `link20_mut`, `loopback`, `hdmi20_mut2` |
+| `HDMI2-S` SCDC, `HDMI2-Q` Read Request | 16 + 8 | 10.4, 10.4.4 | README-hdmi2.md | `scdc_model`, `scdc_mut`, `link20_*` |
+| `HDMI2-Y` YCbCr 4:2:0 | 6 | 7.1 | README-hdmi2.md | `ycc420`, `link20_*`, `hdmi20_mut2` |
+| `HDMI2-E` HF-VSDB, `HDMI2-L` HF-VSIF | 5 + 2 | 10.3.2, 10.2 | README-hdmi2.md, [README-ext.md](README-ext.md) | `edid_ddc`, `link20_limits`, `ext_neg` |
+| `HDMI21-F N R T` Fixed Rate Link | 44 | 6.4 .. 6.6 | [README-frl.md](README-frl.md) | `frl_neg`, `frl_scdc`, `frl_e2e_pattern` |
+| `HDMI21-L M V` ALLM, EMP, VRR / FVA | 36 | 7.6, 8.x, 10.10, 10.11 | README-ext.md | `ext_neg` |
+| `HDMI21-A` eARC CMDC and DMAC | 49 | 9.4, 9.5 | README-ext.md | `earc_neg`, `dmac_neg` |
+
+The end-to-end runs and which rules have a fault run are in the "End to end" section of each slice README (`tools/hdmi2/run_all.sh`, seeds with `tools/hdmi2/sweep.sh`).
+
+**Compliance specification.** The HDMI Compliance Test Specification is not among the licensed documents (the 2.0 and 2.1 specifications and the HDCP mapping document are). The only compliance text in them is 6.1.2.4.1 "TMDS CTS Testing
+Considerations" (a Sink must accept SSCPs more often than once per field), which is modelled and tested; there is no CTS test-ID map and none is written from memory.
+
+**UNVERIFIED (nothing invented).** The 16b/18b 9b10b and 7b8b tables (6.5.8, Table 4-1) and the Reed-Solomon test vectors (6.5.4.4, Table 4-1) exist only in the companion spreadsheets `HDMI_16b18b_Coding_v1.xlsx` and
+`HDMI_ReedSolomon_TestVectors_v1.xlsx`, which are not available. The model's versions are documented constructions (README-frl.md section 3, `c16b18b.rs`, `rs.rs`), and the rules that depend on them (`HDMI21-F4 .. F12`, `R1`, `R2`,
+`T12`) are listed in the last section of rules2.md as excluded from any compliance claim.
+
+**Mutation**: [mutation2.md](mutation2.md) (351 limit / rule-off mutants and 1641 source mutants; every survivor is closed by a test or a written equivalence argument).

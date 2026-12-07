@@ -9,7 +9,7 @@
 //! * `link`: two endpoints, a wire with fault injection and the checker, driven in time order.
 //! * `tl*`: the transaction layer: opcode tables of TL 3.0 / 3.1 / 4.0, templates, credits, packet codecs, the `OC-TL-*` checker and the host / AFU models.
 
-#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::too_many_arguments, clippy::should_implement_trait)]
+#![allow(clippy::field_reassign_with_default, clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::too_many_arguments, clippy::should_implement_trait)]
 
 pub mod chk;
 pub mod crc;
@@ -19,4 +19,10 @@ pub mod link;
 pub mod mutation;
 pub mod rules;
 mod rules_since;
+pub mod tl_ops;
+pub mod tlchk;
+pub mod tlmodel;
+pub mod tlpkt;
+pub mod tlrules;
+pub mod tlspec;
 pub mod train;

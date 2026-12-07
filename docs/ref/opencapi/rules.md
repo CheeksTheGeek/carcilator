@@ -42,3 +42,35 @@ Generated from the `opencapi::rules::Rule` enum by `crates/opencapi/tests/catalo
 | OC-DL-32 | PmCode | DL 3.1 | DL 2.0 5.1.10, Table 5-3 | the power management message of an idle / replay flit is one of the codes 0000 .. 1001 (1010 .. 1111 reserved) and is 0000 unless power management is enabled |
 | OC-DL-33 | PmSeq | DL 3.1 | DL 2.0 7, 7.1, 7.2, Figure 7-1 | the power management message changes only along the legal width transitions (full to half to quarter and back, each through its switch / wake / ready messages) |
 | OC-DL-34 | Recal | DL 3.1 | DL 2.0 4.3, 7.3, Table 4-3 | Recal Info is sent only by DL 3.1; a device sends 00 unless it echoes the 10 / 11 the host is sending |
+
+## Transaction layer (OC-TL)
+
+`Since` is the first TL revision with the rule (all three revisions of the specification on disk have every rule; what changed is in `history.md`). Tests: `tests/tl_rules.rs` (negative, at-limit, picosecond-exact), `tests/tl_faults.rs` (fault knobs of the host / AFU models), `tests/tl_exchange.rs` (clean exchange, 3 revisions x 20 seeds).
+
+| ID | Name | Since | Source | Rule |
+|----|------|-------|--------|------|
+| OC-TL-1 | Opcode | TL 3.0 | TL 2.2 .. 2.5, Table 2-1 | the opcode of every packet of a control flit is an operation of the sending stream (host: TL commands and responses, device: TLX commands and responses) that the revision defines, x'00' being the nop |
+| OC-TL-2 | Slots | TL 3.0 | TL 5.1.2, 6 | a packet occupies the slots of one location of the control flit's template and its slot count does not exceed the size of that location (a smaller packet may sit in a larger location) |
+| OC-TL-3 | Template | TL 3.0 | TL 6, 6.1, 6.2 | the TL template field names a template the revision defines (x'00' .. x'03' in TL 3.0, x'00' .. x'0B' in TL 3.1 and 4.0) that the receiver supports; every receiver supports x'00' |
+| OC-TL-4 | Reserved | TL 3.0 | TL 6 | the reserved slots of a template (unused control flit slots) are zero |
+| OC-TL-5 | CreditSlot | TL 3.0 | TL 2.4 return_tlx_credits, 2.5 return_tl_credits, 6.1 | a credit return packet sits only in slots 1:0 of a template that has a location of two or more slots there, and the two-slot location of template x'00' holds only a nop or a credit return |
+| OC-TL-6 | VcCredit | TL 3.0 | TL 3, 3.1 | a packet is sent only when a credit of its virtual channel is available; every packet except nop and the credit returns uses one, credits come from the return packets of the other side |
+| OC-TL-7 | DcpCredit | TL 3.0 | TL 3, 3.2, 5.1.3 | a packet with immediate data needs one data credit of its pool per 64-byte data flit, obtained atomically with the virtual channel credit |
+| OC-TL-8 | CreditMax | TL 3.0 | TL 3.1.3, 3.2.3, Tables 3-1, 3-2 | no virtual channel or data credit pool holds more than 64K - 1 credits (16-bit counter) |
+| OC-TL-9 | CreditPool | TL 3.0 | TL 3.1.1, 3.1.2, 3.2.1, 3.2.2, return_tlx_credits, return_tl_credits | a credit return returns credits only for the virtual channels and data credit pools its direction has in the revision (TLX VC {0, 3} / {0, 2, 3}, TL VC {0, 1} / {0, 1, 2}, TLX DCP {0, 3} / {0, 2, 3}, TL DCP {0, 1}); the other fields are reserved |
+| OC-TL-10 | DataRun | TL 3.0 | TL 5.1.1, 5.1.3 | the data run length of a control flit equals the number of 64-byte data flits its packets bring, in packet order (at most 8) |
+| OC-TL-11 | TagMatch | TL 3.0 | TL 2.1, 2.4, 2.5, Table 2-1 (CAPPTag) | a device response carries the CAPPTag of an outstanding host command of the matching kind (read responses for rd_mem / pr_rd_mem / config_read, write responses for write_mem / pr_wr_mem / config_write); none answers a command twice |
+| OC-TL-12 | TagReuse | TL 3.0 | TL Table 2-1 (CAPPTag retirement recommendation), defined here | a host does not reuse a CAPPTag while a command with that tag is outstanding (the specification says should) |
+| OC-TL-13 | Dlength | TL 3.0 | TL 2.1, Table 2-1 (dLength, dPart) | a response has dLength 01 / 10 / 11 and a dPart that is a multiple of its length inside the command's block; the responses to one command cover it exactly once; partial and configuration commands are answered with dLength 01 and dPart 00 |
+| OC-TL-14 | Rate | TL 3.0 | TL 6.3, defined here (measured from the last non-null control flit) | after a control flit the receiver's control-flit rate capability n forbids another non-null control flit for n flit times; the gap holds data flits or null control flits (template x'00' with a nop) |
+
+### Operation table (generated from the specifications by `tools/opencapi/gen_tl_ops.py` into `src/tl_ops.rs`)
+
+| Group | TL 3.0 | TL 3.1 | TL 4.0 |
+|-------|--------|--------|--------|
+| host commands (TL) | 10 | 13 | 22 |
+| host responses (TL) | 9 | 11 | 17 |
+| device commands (TLX) | 23 | 23 | 55 |
+| device responses (TLX) | 6 | 9 | 14 |
+
+Templates: TL 3.0 x'00' .. x'03'; TL 3.1 and 4.0 x'00' .. x'0B'. Credits: VC / DCP counters are 16 bit (max 64K - 1); return packets carry 4-bit VC and 6-bit DCP fields.

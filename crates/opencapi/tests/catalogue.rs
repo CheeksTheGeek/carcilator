@@ -4,6 +4,8 @@
 #![allow(clippy::needless_range_loop, clippy::collapsible_if)]
 
 use opencapi::rules::Rule;
+use opencapi::tlrules::TlRule;
+use opencapi::tlspec::*;
 
 fn render() -> String {
     let mut s = String::from(
@@ -17,7 +19,16 @@ fn render() -> String {
 }
 
 fn tl_section() -> String {
-    String::new()
+    let mut s = String::from("\n## Transaction layer (OC-TL)\n\n`Since` is the first TL revision with the rule (all three revisions of the specification on disk have every rule; what changed is in `history.md`). Tests: `tests/tl_rules.rs` (negative, at-limit, picosecond-exact), `tests/tl_faults.rs` (fault knobs of the host / AFU models), `tests/tl_exchange.rs` (clean exchange, 3 revisions x 20 seeds).\n\n| ID | Name | Since | Source | Rule |\n|----|------|-------|--------|------|\n");
+    for r in TlRule::ALL {
+        s.push_str(&format!("| {} | {:?} | {} | {} | {} |\n", r.id(), r, r.since().name(), r.cite(), r.text()));
+    }
+    s.push_str("\n### Operation table (generated from the specifications by `tools/opencapi/gen_tl_ops.py` into `src/tl_ops.rs`)\n\n| Group | TL 3.0 | TL 3.1 | TL 4.0 |\n|-------|--------|--------|--------|\n");
+    for (g, n) in [(Group::TlCmd, "host commands (TL)"), (Group::TlResp, "host responses (TL)"), (Group::TlxCmd, "device commands (TLX)"), (Group::TlxResp, "device responses (TLX)")] {
+        s.push_str(&format!("| {} | {} | {} | {} |\n", n, count(Rev::Tl30, g), count(Rev::Tl31, g), count(Rev::Tl40, g)));
+    }
+    s.push_str("\nTemplates: TL 3.0 x'00' .. x'03'; TL 3.1 and 4.0 x'00' .. x'0B'. Credits: VC / DCP counters are 16 bit (max 64K - 1); return packets carry 4-bit VC and 6-bit DCP fields.\n");
+    s
 }
 
 fn history() -> String {
@@ -33,7 +44,14 @@ fn history() -> String {
 }
 
 fn tl_history() -> String {
-    String::new()
+    let mut s = String::from("\n## Transaction layer\n\n| ID | Since | Change |\n|----|-------|--------|\n");
+    for r in TlRule::ALL {
+        if !r.changed().is_empty() {
+            s.push_str(&format!("| {} | {} | {} |\n", r.id(), r.since().name(), r.changed()));
+        }
+    }
+    s.push_str("\n### Specification points resolved here (TL)\n\n- The operation boxes of TL 3.0 / 3.1 / 4.0 give mnemonic, opcode, VC / DCP and slot count; no operation changes any of them between revisions (generator check). TL 3.1 adds 7 and TL 4.0 adds 36 operations (counts in the table above).\n- Templates x'00' .. x'0B' were read from the PDF tables (6-2 / 6-3 of TL 3.0, 6-3 / 6-4 of TL 3.1 and 4.0); the TL transmit and TLX transmit tables are identical apart from the credit return operation; the TL 4.0 tables equal the TL 3.1 ones. Templates x'04' .. x'0B' carry inline data / metadata: only their packet locations are modelled.\n- Unused slots of a template are zero, but the tail of a smaller packet in a larger location and the tail of a nop are undefined (6, 6.3), so only the reserved slots are checked.\n- A credit return is usable from the end of the control flit that carries it (defined here); both streams start with no credits until the first return.\n- The CAPPTag retirement text is a recommendation (should); it is a rule here (OC-TL-12) and its history says so.\n- The control flit rate gap (6.3) is measured from the last non-null control flit (defined here); a null control flit is template x'00' with a nop and possibly a credit return.\n- Six-slot operations (write_mem.be, 6-slot atomics and DMA writes) are placed by opcode and slot count only; fields of the cache-coherent TL 4.0 commands, atomics, translation and interrupts are not decoded.\n");
+    s
 }
 
 fn check(name: &str, want: String) {

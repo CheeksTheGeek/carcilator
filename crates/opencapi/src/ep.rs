@@ -202,6 +202,8 @@ pub struct Ep {
     // power management / recalibration messages carried in idle and replay flits
     pub pm: u8,
     pub recal: u8,
+    /// every TL frame at its first transmission: start time of its control flit (replays are not listed)
+    pub sent: Vec<(Ps, TlFrame)>,
     /// statistics
     pub n_replays: u32,
     pub n_nacks: u32,
@@ -262,6 +264,7 @@ impl Ep {
             pending_since: 0,
             pm: 0,
             recal: 0,
+            sent: vec![],
             n_replays: 0,
             n_nacks: 0,
             n_retrains: 0,
@@ -992,6 +995,7 @@ impl Ep {
         // a frame that does not fit the replay buffer waits; a null control flit validates the data flits meanwhile
         let fr = if fits { self.queue.pop_front().unwrap() } else { TlFrame::nop() };
         let rl = fr.data.len() as u8;
+        self.sent.push((t, fr.clone()));
         let tl: [u8; 56] = fr.ctl[..56].try_into().unwrap();
         let d = self.ctl_dlc(t, fr.tmpl, fr.bad, rl);
         let mut f = Flit::ctl(cat, &tl, &d, &self.tx_acc);

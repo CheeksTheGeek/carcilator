@@ -590,10 +590,12 @@ impl Checker {
         }
         let mut is_data = false;
         if rem > 0 && !expect_dl {
-            let looks_dl = match kind {
-                Kind::Ctl(_) => f.crc_ok(&self.s[d].acc),
-                _ => f.crc_ok(&[]),
-            };
+            // an all-zero flit has a zero CRC and is both a valid null control flit and a data flit of zeros: while data are owed it counts as data
+            let looks_dl = f.b[..f.len as usize].iter().any(|&b| b != 0)
+                && match kind {
+                    Kind::Ctl(_) => f.crc_ok(&self.s[d].acc),
+                    _ => f.crc_ok(&[]),
+                };
             is_data = !looks_dl;
         }
         // flit length discipline (OC-DL-5)

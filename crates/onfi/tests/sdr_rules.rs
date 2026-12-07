@@ -211,6 +211,20 @@ fn feat(h: &mut Host) {
     h.set_features(0x80, [1, 2, 3, 4]);
 }
 
+fn odt(h: &mut Host) {
+    h.odt_configure(0x00, [0x01, 0x00, 0x24, 0x01]);
+    h.cmd(0x70);
+    h.dout(1);
+}
+
+fn zq_long(h: &mut Host) {
+    h.zq(true);
+}
+
+fn zq_short(h: &mut Host) {
+    h.zq(false);
+}
+
 fn rst_prog(h: &mut Host) {
     h.cmd(0x80);
     for b in [0u8, 0, 0, 0, 0] {
@@ -280,6 +294,9 @@ pub fn cases() -> Vec<Case> {
         Case { rule: Rule::BusyCmd, knob: None, fault: DevFault::None, run: busy_cmd, shadow: NONE, limit: "tWB", min_mode: 0, ok: Some(busy_cmd_ok) },
         f(Rule::TwbDev, DevFault::TwbLate, twb, "tWB", 0),
         f(Rule::Tfeat, DevFault::TfeatLate, feat, "tFEAT", 0),
+        f(Rule::Tzq, DevFault::TzqLate, zq_long, "tZQCL", 0),
+        f(Rule::Tzq, DevFault::TzqLate, zq_short, "tZQCS", 0),
+        k(Rule::Todt, odt, "tODT"),
         f(Rule::Trst, DevFault::TrstLate, rst_prog, "tRST", 0),
         f(Rule::Trst, DevFault::TrstLate, rst_read, "tRST", 0),
         f(Rule::Trst, DevFault::TrstLate, rst_erase, "tRST", 0),
@@ -309,7 +326,7 @@ fn applies(c: &Case, mode: u32) -> bool {
     let t = Timing::new(Iface::Sdr, mode);
     let lim = match c.rule {
         Rule::BusyCmd | Rule::Trst | Rule::Tchz | Rule::Trhz => 1,
-        Rule::TwbDev | Rule::Tfeat | Rule::Trea => 1,
+        Rule::TwbDev | Rule::Tfeat | Rule::Trea | Rule::Tzq => 1,
         _ => {
             if t.has_min(c.limit) {
                 t.min(c.limit) as i64
@@ -354,7 +371,7 @@ fn sdr_every_rule_every_mode_ps_exact() {
 
 /// Rules tested elsewhere (tests/sdr_extra.rs: levels and four-state conditions) and rules of the interfaces that are not through
 /// the bar (docs/ref/onfi/wip/STATE.md): everything else must have a `Case` above.
-const IN_EXTRA: &[Rule] = &[Rule::CtlX, Rule::DqX, Rule::Bus];
+const IN_EXTRA: &[Rule] = &[Rule::CtlX, Rule::DqX, Rule::Bus, Rule::OdtIface, Rule::OdtRtt];
 /// Rules of the DDR interfaces: tested in tests/ddr2_rules.rs (ONFI-D1..D9, V8, V9; NV-DDR2 modes 0..10, NV-DDR3 modes 11, 12) and
 /// tests/nvddr_rules.rs (ONFI-N1..N12, V10..V13 and the shared rules in NV-DDR); each of those files asserts its own coverage.
 const IN_DDR_FILES: &[Rule] = &[

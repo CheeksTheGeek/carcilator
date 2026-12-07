@@ -60,9 +60,17 @@ available: the compliance-spec map below is the clause -> rule -> test map of th
 * JESD216H 6.9.3 prints bit 24 as "Memory Wrapped" and omits the bit number of Write Register Wrapped: read by position (`sfdp.toml`).
 * Table 24 prints tRQ / tRQH under the Max columns only by layout; the model reads both as maxima (Figure 35).
 * Not modelled (gaps): CK#, RESET#, WP#, INT#, ECS#, RSTO#, XiP mode, Read Configuration Register (15h), Read / Write Register 65h / 71h and the NV register variants
-  (B5h, B1h), Profile 2.0 Write-to-Buffer / Configuration Register Load / Read / Program / Erase, Profile 2.0 write with latency in the end-to-end runs (unit tests only),
+  (B5h, B1h), Profile 2.0 Write-to-Buffer / Configuration Register Load / Read / Program / Erase,
   the SFDP tables other than BFPT / xSPI / CRC (4-byte address instruction, sector map, SCCR, GRAM, SSE, ECC, ...), read of a suspended / erasing sector returning
   undefined data, program/erase suspend nesting.
+
+## Profile 2.0 write with latency (JESD251D 6.10.3.3 Figures 17 / 18, 6.10.3.5.3)
+
+A target that uses DS as a write mask (`DeviceCfg::p2_write_latency`, `-G P2_WLAT=1`) takes the initial latency in every write: it stops driving DS in the latency and
+the controller drives DS during the data (HIGH = the byte is not written). `Script::p2_wl` (`SCRIPT=4`) runs the Profile 2.0 script this way with random byte masks
+on the word programs (unit test `tests/scripts.rs::p2_write_latency_script`; E2E configurations `p2wl`, `p2wl_dbl` with the doubled latency). Model fixes found by it:
+the device ignored the mask (a masked byte was written), and the controller drove write data in the latency (the data units after a dummy phase were placed `hold`
+after the modifier instead of before their own edge). The Rust controller drives DS only for the write data (the mask covers the last data Out phase).
 
 ## Clause -> rule -> test map (the compliance-spec map)
 

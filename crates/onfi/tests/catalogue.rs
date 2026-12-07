@@ -35,6 +35,7 @@ fn param_of(r: Rule) -> &'static str {
         Twhr => "tWHR",
         Trr => "tRR",
         Tfeat => "tFEAT",
+        Tzq => "tZQCL",
         Trea => "tREA",
         Trhz => "tRHZ",
         Tchz => "tCHZ",

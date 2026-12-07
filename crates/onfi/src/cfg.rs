@@ -73,6 +73,8 @@ pub enum DevFault {
     TchzLate,
     /// A Set / Get Features busy of tFEAT(max) + 1 ps.
     TfeatLate,
+    /// A ZQ calibration busy of tZQCL / tZQCS (max) + 1 ps.
+    TzqLate,
     /// A reset busy of tRST(max) + 1 ps.
     TrstLate,
     /// DQ goes unknown before tRLOH(min) elapsed since RE_n fell (SDR) / the data changes tRHOH(min) - 1 ps after RE_n rises.

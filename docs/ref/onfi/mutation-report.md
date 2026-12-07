@@ -36,3 +36,9 @@ RE_n pulse rules tRP / tREH / tRC(abs) in NV-DDR2/3 (cases `Trp`, `Treh`, `Trc` 
 outcome - it survived once as `tRC(avg) or tRC:min` and is killed after the burst-end rewrite only through the RE_n period case).
 
 History: the first run left 29 survivors (DDR rules had no case for the RE_n pulses, the early edges, or modes above 12).
+
+## ZQ calibration, ODT Configure (2026-12-07)
+
+Targeted run (`LIMIT_ONLY='^t(ZQCL|ZQCS|ODT)$' ID_RE='^ONFI-(V14|O[123])$' tools/onfi/mutate.sh`, binaries now include `zq_odt` and `training`, 9 binaries):
+13 mutants, 10 killed, 3 NA (tODT max, tZQCL min, tZQCS min: the tables give no such side), 0 survived. Rows appended to `tools/onfi/mutation-results.tsv`
+(the earlier 312 rows were produced before these rules existed and were not rerun).

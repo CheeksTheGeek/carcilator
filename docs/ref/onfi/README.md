@@ -38,8 +38,13 @@ Family `onfi`: crates `crates/onfi` (model, checker, host) and `crates/onfi-carc
 
 ## Gaps (not modelled)
 
-* NV-LPDDR4, SCA protocol, Volume Select, ODT Configure, matrix termination, ODT / VREFQ / warm-up cycles, differential RE_c / DQS_c, training
-  commands (DCC, Read DQ, Write TX / RX), LUN-level commands D4h / D5h, Read Unique ID, ZQ calibration timing (accepted, busy only), EZ NAND.
+* NV-LPDDR4, SCA protocol, Volume Select, matrix termination (the electrical effect of ODT: the model stores the ODT Configure matrix and Rtt values, nothing
+  is terminated), warm-up cycles, differential RE_c / DQS_c, Write DQ Training Rx side (76h ... 11h, tWTRN) and the per-pin VrefQ / WDCA features
+  (FA 40h .. 42h, 24h; they round-trip as plain features), LUN-level commands D4h / D5h, Read Unique ID, EZ NAND.
+* Implemented from ONFI 5.2 in this lane: ZQ Calibration (F9h / D9h + LUN address cycle, tZQCL 1 us / tZQCS 0.4 us, ONFI-V14), ODT Configure (E2h, 6.25: matrix and Rtt
+  settings stored and retained across every reset, ONFI-O1 .. O3), the power-on defaults and reset retention of the channel ODT (FA 22h = 06h) and internal VrefQ
+  (FA 23h = 46h) features, the training commands Read DQ Training (62h, pattern of Figure 6-51), Write DQ Training Tx (63h / 64h, FA 20h B2 read only) and DCC
+  training by command (18h), and the DQ window rule ONFI-D10 for the NV-DDR3 modes 13..22 (below).
 * tCEA, tCOH, tRHOH, tIR (SDR output hold / access from CE_n): not checked. tCLR / tAR / tCR / tCR2 are checked.
 * tCLS / tCH / tCS of the CE_n-don't-care data-in cases beyond the tCS3 rule.
 * NV-DDR2/3 and NV-DDR: see "SV reference host and end-to-end runs" below.
@@ -141,4 +146,4 @@ valid data would never appear on the bus: the testbench runs its wake clock at a
 PASS runs exercise those checks. There are no fault runs in modes 20..22: the ONFI-D2 / D3 injection (a pulse of 0.45 tDSC - 1 ps) would also break the maximum
 side of the other pulse there (the Rust tests inject those pulses ps-exact: `ddr3_pulse_maximum_ps_exact`).
 
-Not driven end to end (no SV stimulus; see "Gaps" for what the model does not cover): CLK-stopped NV-DDR data input (tDPZ), ODT, VREFQ, ZQ and the training commands.
+Driven end to end by the SV host (`zq_odt_features`, `training`: ZQ calibration, ODT Configure, channel ODT / VrefQ features, Read DQ / Write Tx training, DCC command; fault runs for ONFI-V14, O1, O2, O3). Not driven end to end (no SV stimulus; see "Gaps" for what the model does not cover): CLK-stopped NV-DDR data input (tDPZ), the per-pin VrefQ features.

@@ -310,3 +310,16 @@ off:ONFI-V8:0	KILLED
 off:ONFI-V9:0	KILLED
 off:ONFI-X1:0	KILLED
 off:ONFI-X2:0	KILLED
+tODT:min:-1	KILLED
+tODT:min:1	KILLED
+tODT:max:*	NA (the tables give no max for this limit)
+tZQCL:min:*	NA (the tables give no min for this limit)
+tZQCL:max:-1	KILLED
+tZQCL:max:1	KILLED
+tZQCS:min:*	NA (the tables give no min for this limit)
+tZQCS:max:-1	KILLED
+tZQCS:max:1	KILLED
+off:ONFI-O1:0	KILLED
+off:ONFI-O2:0	KILLED
+off:ONFI-O3:0	KILLED
+off:ONFI-V14:0	KILLED

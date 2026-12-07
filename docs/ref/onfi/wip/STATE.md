@@ -21,6 +21,17 @@ configurations for every mode and `ONLY:<rule>` runs for ONFI-N1..N12, V10..V13,
 Known and kept: ONFI-N11 in NV-DDR modes 0..2 also reports ONFI-V10 (target loses the last DQS edge when W/R_n rises before the last CLK fall; the model reacts to the
 physical W/R_n edge, a documented shadow in `nvddr_tckwr_clock_count`): the E2E run uses modes 3..5. Fault runs for NV-DDR3 modes 20..22 are not made (see README).
 
+## 2026-12-07 (lane flash3): ZQ calibration, ODT Configure, training commands
+The stopped lane a70688f05 left these as uncommitted edits; judged coherent and finished here (kept, not dropped): ZQ Calibration F9h / D9h (LUN address cycle starts
+the busy; ONFI-V14 tZQCL / tZQCS max, device fault `tzq`), ODT Configure E2h (ONFI-O1 NV-DDR, O2 reserved Rtt, O3 tODT 40 ns SDR; matrix stored, retained across
+resets), power-on defaults of FA 20h / 22h / 23h, Read DQ Training 62h, Write DQ Training Tx 63h / 64h, DCC training 18h; tests `crates/onfi/tests/zq_odt.rs`,
+`training.rs`; SV host `zq_odt_features` / `training` + run_all fault runs (O3 sdr_m3 / m5, O2 sdr_m3 / ddr2_m3 / ddr3_m5, O1 nv_m3 / nv_m0, V14 five modes).
+Fixes in this lane: SV `+FAULT=2` (ONFI-S6) also tripped ONFI-O3 right after an ODT Rtt2 cycle (a tWH-short gap is shorter than tODT: the fault now skips that cycle);
+the committed SV fault 54 (ONFI-D10) was a no-op in every NV-DDR3 mode 13..22 because `w10` was never assigned (now tDS+tDH 266 ps / 0.48 UI rounded up): 7 configs
+reported "want only ONFI-D10, saw []". `tools/onfi/mutate.sh` gained `LIMIT_ONLY` and the `zq_odt training` binaries; targeted mutation 13 mutants: 10 killed, 3 NA, 0 survived.
+Not done: the 312-mutant full mutation was not rerun; 20-seed sweep of the new fault configs not run (run_all once, sharded 4 ways).
+Still open from the list below: items 3 (modes 13..22 have no tDS / tDH; ONFI-D10 judges the DQ window instead, committed before this lane) and 5 unchanged.
+
 ## NOT through the bar (resume here)
 1. (done, see above)
 2. NV-DDR ps-exact coverage (`tests/nvddr_rules.rs`, `README.md` section "NV-DDR latency rules"): tWW, tITC, tRR, tCCS, tCS3 are now ps-exact in all six

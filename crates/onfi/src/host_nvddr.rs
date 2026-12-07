@@ -234,11 +234,12 @@ impl Host {
         }
         if let Cycle::Cmd = kind {
             self.last_op = v;
-            if matches!(v, 0x30 | 0x31 | 0x32 | 0x35 | 0x3F | 0x10 | 0x11 | 0x15 | 0xD0 | 0xD1 | 0xFF | 0xFC | 0xFA | 0xD9 | 0xF9) {
+            if matches!(v, 0x30 | 0x31 | 0x32 | 0x35 | 0x3F | 0x10 | 0x11 | 0x15 | 0xD0 | 0xD1 | 0xFF | 0xFC | 0xFA) {
                 self.last_confirm = Some(r);
             }
         }
-        if matches!(kind, Cycle::Addr) && matches!(self.last_op, 0xEC | 0xEE) {
+        // (ZQ calibration starts at its LUN address cycle)
+        if matches!(kind, Cycle::Addr) && matches!(self.last_op, 0xEC | 0xEE | 0xD9 | 0xF9) {
             self.last_confirm = Some(r);
         }
         self.re_rise = None;

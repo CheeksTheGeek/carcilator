@@ -70,12 +70,21 @@ pub fn trst_max(iface: Iface, mode: u32) -> [Ps; 3] {
 }
 
 /// Manual rows the table parser cannot read (`docs/ref/onfi/timing.toml` `rejects`).
-const MANUAL: &[(&str, &str, (i64, Unit), Option<(i64, Unit)>)] = &[
+const MANUAL: &[(&str, &str, Option<(i64, Unit)>, Option<(i64, Unit)>)] = &[
     // tWPRE of NV-DDR2/3 without ODT: 15 ns in ONFI 4.2 Table 4-78 and earlier; the ONFI 5.2 table print has only tWPRE2 (defined here)
-    ("ddr2k", "tWPRE", (15_000, Unit::Ps), None),
+    ("ddr2k", "tWPRE", Some((15_000, Unit::Ps)), None),
     // NV-DDR Table 4-74 note 4: tDQSH / tDQSL 0.4 .. 0.6 tCK (the unit column prints "tCK or 4 tDSC")
-    ("nvddr", "tDQSH", (400_000, Unit::Tck), Some((600_000, Unit::Tck))),
-    ("nvddr", "tDQSL", (400_000, Unit::Tck), Some((600_000, Unit::Tck))),
+    ("nvddr", "tDQSH", Some((400_000, Unit::Tck)), Some((600_000, Unit::Tck))),
+    ("nvddr", "tDQSL", Some((400_000, Unit::Tck)), Some((600_000, Unit::Tck))),
+    // ODT Configure (6.25): 40 ns from the Rtt2 data cycle to the next cycle in the SDR interface
+    ("sdr", "tODT", Some((40_000, Unit::Ps)), None),
+    // ZQ calibration maxima (Table 4-67), every interface
+    ("sdr", "tZQCL", None, Some((1_000_000, Unit::Ps))),
+    ("sdr", "tZQCS", None, Some((400_000, Unit::Ps))),
+    ("nvddr", "tZQCL", None, Some((1_000_000, Unit::Ps))),
+    ("nvddr", "tZQCS", None, Some((400_000, Unit::Ps))),
+    ("ddr2c", "tZQCL", None, Some((1_000_000, Unit::Ps))),
+    ("ddr2c", "tZQCS", None, Some((400_000, Unit::Ps))),
 ];
 
 /// NV-DDR nominal clock period of timing mode `m`, ps (Table 4-74 header row: 50 30 20 15 12 10 ns).
@@ -119,7 +128,7 @@ impl Timing {
         }
         for (t, name, mn, mx) in MANUAL {
             if tabs.contains(t) {
-                map.insert(name, (Some(*mn), *mx));
+                map.insert(name, (*mn, *mx));
             }
         }
         if matches!(iface, Iface::NvDdr2 | Iface::NvDdr3) && mode <= 12 {

@@ -12,6 +12,7 @@
 //    8 ONFI-S8 tDS     9 ONFI-S9 tDH    10 ONFI-C6 tCS    11 ONFI-C4 tCEH   12 ONFI-C5 tCH   13 ONFI-S10 tRP  14 ONFI-S11 tREH
 //   15 ONFI-S12 tRC   16 ONFI-C8 tWHR   17 ONFI-C10 tRR  18 ONFI-C11 tRHW  19 ONFI-C7 tADL  20 ONFI-C2 tWB   21 ONFI-C3 tWW
 //   22 ONFI-C13 tITC  23 ONFI-C1 (a command while R/B_n is low, in the power-up interface)   24 ONFI-C9 tCCS
+//   55 ONFI-O3 tODT (SDR: the cycle after the ODT Configure Rtt2 cycle 1 ps early)  56 ONFI-O2 (a reserved Rtt1)  57 ONFI-O1 (ODT Configure in NV-DDR)
 //   53 ONFI-C1 again, in the selected interface (NV-DDR, NV-DDR2, NV-DDR3, any SDR mode)
 // NV-DDR2 / NV-DDR3 only: 30 ONFI-D2 tDQSH  31 ONFI-D3 tDQSL  32 ONFI-D4 tDS  33 ONFI-D5 tDH  34 ONFI-D6 tWPRE  35 ONFI-D7 tWPST
 //   36 ONFI-D8 tWPSTH  37 ONFI-D9 tDBS  54 ONFI-D10 (modes 13..22: the DQ window around the first DQS edge one ps below tDS+tDH / tDIVW1)  52 ONFI-D1 tDSC(abs) (the first DQS cycle of a data input burst one ps below tDSC(avg) + tJITper(DQS) min)
@@ -193,6 +194,8 @@ module onfi_host #(
   endfunction
 
   int m;           // current timing mode
+  longint t_odt;
+  int ocnt;
   longint t_we_rise, t_re_rise, t_re_fall, t_confirm, t_addr, t_wp, t_ce_rise, t_ce_fall, t_rb_rise, t_itc, t_cle_fall, t_ale_fall, t_we_last;
   reg ce_pend;
   reg nv_run, nv_fire;                                       // NV-DDR clock generator (see "NV-DDR" below)
@@ -277,6 +280,8 @@ module onfi_host #(
   task automatic latch(input int kind, input reg [7:0] v);
     longint f, r, base, p, tcs, cef;
     longint dcls, dals, dds, dclh, dalh, ddh;
+    bit odtg;
+    odtg = 0;
     if (ifc == 1) begin
       latch_nv(kind, v);
       return;
@@ -288,11 +293,17 @@ module onfi_host #(
     if (t_confirm != 0) f = mx(f, t_confirm + lim(I_WB, m));
     if (t_wp != 0) f = mx(f, t_wp + lim(I_WW, m));
     if (t_itc != 0) f = mx(f, t_itc + lim(I_ITC, m));
+    if (t_odt != 0) begin
+      odtg = 1;
+      f = mx(f, t_odt + 40000);
+      if (fault == 55) f = t_odt + 40000 - 1;                       // ONFI-O3: 1 ps short
+      t_odt = 0;
+    end
     if (kind == 2 && last_kind == 1) f = mx(f, t_addr + lim(I_ADL, m));
     if (dqs_low) f = mx(f, t_last_dqs + 25000);            // tWPSTH
     if (fault == 36 && dqs_low) f = t_last_dqs + 25000 - 1;
     // faults on the fall side
-    if (fault == 2 && p != 0 && kind != 2 && p + lim(I_WH, m) - 1 >= $time) f = p + lim(I_WH, m) - 1;          // tWH (only where it is the binding gap)
+    if (fault == 2 && p != 0 && kind != 2 && !odtg && p + lim(I_WH, m) - 1 >= $time) f = p + lim(I_WH, m) - 1;          // tWH (only where it is the binding gap: not after the Rtt2 cycle of an ODT Configure, where tODT is longer)
     if (fault == 18 && t_re_rise != 0 && t_re_rise + lim(I_RHW, m) - 1 >= $time) f = t_re_rise + lim(I_RHW, m) - 1;
     if (fault == 19 && kind == 2 && last_kind == 1 && t_addr + lim(I_ADL, m) - 1 >= $time) f = t_addr + lim(I_ADL, m) - 1;
     if (fault == 20 && t_confirm != 0 && t_confirm + lim(I_WB, m) - 1 >= $time) f = t_confirm + lim(I_WB, m) - 1;
@@ -360,12 +371,17 @@ module onfi_host #(
     if (kind == 0) begin
       last_op = v;
       fcnt = 0;
+      ocnt = 0;
       case (v)
         8'h30, 8'h31, 8'h32, 8'h35, 8'h3F, 8'h10, 8'h11, 8'h15, 8'hD0, 8'hD1, 8'hFF, 8'hFC, 8'hFA: t_confirm = r;
         default: ;
       endcase
     end
-    if (kind == 1 && (last_op == 8'hEC || last_op == 8'hEE)) t_confirm = r;
+    if (kind == 1 && (last_op == 8'hEC || last_op == 8'hEE || last_op == 8'hD9 || last_op == 8'hF9)) t_confirm = r;
+    if (kind == 2 && last_op == 8'hE2 && ifc == 0) begin
+      ocnt = ocnt + 1;
+      if (ocnt == 4) t_odt = r;                                    // tODT: 40 ns from the Rtt2 cycle to the next cycle (SDR)
+    end
     if (kind == 2 && last_op == 8'hEF) begin
       fcnt = fcnt + 1;
       if (fcnt == 4) t_confirm = r;
@@ -410,6 +426,7 @@ module onfi_host #(
   // wait for R/B_n high; the target is allowed tWB to drop it, so look only after that
   task automatic wait_ready();
     longint t;
+    if (en > 0) run_to(et[en-1]);                      // the queued control edges (a CLE fall) happen before the wait, the NV-DDR clock keeps sampling them
     t = mx($time, t_confirm + lim(I_WB, m) + 20000);
     run_to(t);
     if (rb_n !== 1'b1) @(posedge rb_n);
@@ -531,6 +548,7 @@ module onfi_host #(
       pb = hi + lo;
     end
     if (fault == 32) ds = ds - 1;                                                  // tDS
+    w10 = (m <= 15) ? 266 : (480 * (per / 2) + 999) / 1000;                       // ONFI-D10 limit: tDS+tDH 266 ps (modes 13..15), tDIVW1 0.48 UI (16..22), rounded up
     if (fault == 34) pre = 14999;                                                  // tWPRE
     if (en > 0) run_to(et[en-1]);
     r0 = $time + pre;
@@ -744,7 +762,7 @@ module onfi_host #(
         default: ;
       endcase
     end
-    if (kind == 1 && (last_op == 8'hEC || last_op == 8'hEE)) t_confirm = r;
+    if (kind == 1 && (last_op == 8'hEC || last_op == 8'hEE || last_op == 8'hD9 || last_op == 8'hF9)) t_confirm = r;
   endtask
 
   // data input burst of nb bytes (even): nb / 2 data-input states, DQS low tWPRE before its first rising edge, which comes phi after the
@@ -994,6 +1012,89 @@ module onfi_host #(
     for (i = 0; i < 8 * 528; i = i + 1) mirror[blk * 8 * 528 + i] = 8'hFF;
   endtask
 
+  // ZQ calibration (6.27 / 6.28), ODT Configure (6.25) and the channel ODT / internal VrefQ features (6.31.5 / 6.31.6)
+  task automatic put_feat4(input reg [7:0] fa, input reg [7:0] p1);
+    int ii;
+    cmd(8'hEF); addr(fa);
+    if (ifc >= 1) begin
+      ibuf[0] = p1; ibuf[1] = p1;
+      for (ii = 2; ii < 8; ii = ii + 1) ibuf[ii] = 8'h00;
+      din_burst(8);
+    end else begin
+      din(p1); din(8'h00); din(8'h00); din(8'h00);
+    end
+    wait_ready();
+  endtask
+
+  task automatic get_feat1(input reg [7:0] fa, input reg [7:0] want, input int what);
+    cmd(8'hEE); addr(fa); wait_ready(); dout(4);
+    chk(rbuf[0], want, what); chk(rbuf[1], 8'h00, what); chk(rbuf[2], 8'h00, what); chk(rbuf[3], 8'h00, what);
+  endtask
+
+  // Read DQ Training pattern (6.31.4.2): byte k, bit x = bit k of (first pattern byte, then second pattern byte), each LSB first, inverted where mask bit x is 1
+  function automatic [7:0] train_exp(input [7:0] mask, input [7:0] d1, input [7:0] d2, input int k);
+    reg [7:0] v;
+    reg b;
+    int x;
+    v = 8'h00;
+    for (x = 0; x < 8; x = x + 1) begin
+      b = (k < 8) ? d1[k] : d2[k - 8];
+      v[x] = b ^ mask[x];
+    end
+    train_exp = v;
+  endfunction
+
+  task automatic training();
+    int ii;
+    // Read DQ Training: 62h, LUN, mask / first / second pattern byte; 20 bytes toggled: the 16-byte pattern wraps
+    cmd(8'h62); addr(8'h00); addr(8'h35); addr(8'h5A); addr(8'h82); dout(20);
+    for (ii = 0; ii < 20; ii = ii + 1) chk(rbuf[ii], train_exp(8'h35, 8'h5A, 8'h82, ii % 16), 510);
+    // Write DQ Training (Tx side): 63h, LUN, 16 data bytes; 64h, LUN reads them back
+    for (ii = 0; ii < 16; ii = ii + 1) ibuf[ii] = rnd(0);
+    cmd(8'h63); addr(8'h00);
+    if (ifc >= 1) din_burst(16);
+    else for (ii = 0; ii < 16; ii = ii + 1) din(ibuf[ii]);
+    cmd(8'h64); addr(8'h00); dout(16);
+    for (ii = 0; ii < 16; ii = ii + 1) chk(rbuf[ii], ibuf[ii], 511);
+    // DCC training by command (18h): a page of vendor data (not judged), then the status passes
+    cmd(8'h18); addr(8'h00); dout(64);
+    read_status(); chk(status & 8'h01, 8'h00, 512);
+  endtask
+
+  task automatic zq_odt_features();
+    reg [7:0] r1;
+    int ii;
+    // ZQ calibration short, then long: the command, one LUN address cycle, then the busy (tZQCS 0.4 us, tZQCL 1 us)
+    cmd(8'hD9); addr(8'h00); wait_ready(); read_status(); chk(status & 8'h61, 8'h60, 500);
+    cmd(8'hF9); addr(8'h00); wait_ready(); read_status(); chk(status & 8'h61, 8'h60, 501);
+    // power-on defaults: channel ODT 50 Ohm (0110b), internal VrefQ 35 % of VccQ (46h)
+    get_feat1(8'h22, 8'h06, 502);
+    get_feat1(8'h23, 8'h46, 503);
+    // ODT Configure: LUN address, matrix M0 M1, Rtt1 (DQ / DQS: output 4h = 50 Ohm, input 2h = 100 Ohm), Rtt2 (RE_n 1h = 150 Ohm); not in NV-DDR
+    r1 = (fault == 56) ? 8'h26 : 8'h42;                              // ONFI-O2: Rtt for data input 6h is reserved
+    if (IFACE != 1 || fault == 57) begin                            // ONFI-O1 (fault 57): in NV-DDR
+      cmd(8'hE2); addr(8'h00);
+      if (ifc >= 1) begin
+        ibuf[0] = 8'h01; ibuf[1] = 8'h01; ibuf[2] = 8'h00; ibuf[3] = 8'h00; ibuf[4] = r1; ibuf[5] = r1; ibuf[6] = 8'h01; ibuf[7] = 8'h01;
+        din_burst(8);
+      end else begin
+        din(8'h01); din(8'h00); din(r1); din(8'h01);
+      end
+    end
+    // internal VrefQ and channel ODT: set, read back
+    put_feat4(8'h23, 8'h50);
+    put_feat4(8'h22, 8'h08);
+    get_feat1(8'h23, 8'h50, 504);
+    get_feat1(8'h22, 8'h08, 505);
+    // Reset FFh keeps them (the interface stays in NV-DDR3, and in SDR timing mode 0): reset retention
+    if (IFACE == 3 || (IFACE == 0 && m == 0)) begin
+      do_reset();
+      get_feat1(8'h23, 8'h50, 506);
+      get_feat1(8'h22, 8'h08, 507);
+    end
+    training();
+  endtask
+
   int it, blk, pg, col, len, k;
   reg [7:0] pp [0:255];
   initial begin
@@ -1001,6 +1102,7 @@ module onfi_host #(
     done = 1'b0; fail = 1'b0; burst = 1'b0; errors = 0; en = 0; m = 0; rs = 32'h1234567;
     ifc = (IFACE == 3) ? 3 : 0; dqs_o = 1'b1; dqs_oe = (IFACE == 3); dqs_low = 1'b0; t_last_dqs = 0; cap_en = 1'b0; cap_n = 0; cap_started = 1'b0;
     t_we_rise = 0; t_re_rise = 0; t_re_fall = 0; t_confirm = 0; t_addr = 0; t_wp = 0; t_ce_rise = 0; t_ce_fall = 0; t_rb_rise = 0; t_itc = 0;
+    t_odt = 0; ocnt = 0;
     t_cle_fall = 0; t_ale_fall = 0; t_we_last = 0; last_kind = 3; last_op = 0; ce_pend = 1'b0;
     nv_run = 1'b0; nv_fire = 1'b0; nv_t0 = 0; nv_P = 10000; nv_fhi = 0; nv_flo = 0; nv_prev = 0; t_ca = 0; cap_dly = 1; nv_debt = 0; nv_rec = 0;
     for (k = 0; k < 16 * 8 * 528; k = k + 1) mirror[k] = 8'hFF;
@@ -1042,16 +1144,17 @@ module onfi_host #(
       select_mode(MODE);
     end
     if (fault == 53) begin
-      // a read command latched while the target is busy, in the interface just selected
+      // a read command latched while the target is busy, in the interface just selected (no reset afterwards: FFh would return it to SDR)
       cmd(8'h00); addr(8'h00); addr(8'h00); row_addr(0, 0); cmd(8'h30);
       idle(2000000);
       cmd(8'h00);
       wait_ready();
-      do_reset();
+      read_status();
     end
     if (fault == 21) begin
       idle(400000); wp_n = 1'b0; t_wp = $time; idle(1000); wp_n = 1'b1; t_wp = $time; cmd(8'h70); dout(1);
     end
+    zq_odt_features();
     for (it = 0; it < N; it = it + 1) begin
       blk = rnd(0) % 16;
       pg = rnd(0) % 8;

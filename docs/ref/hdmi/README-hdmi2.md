@@ -77,6 +77,12 @@ through the existing source / sink (`tests/ycc420.rs`). Rules `Y1` pixel clock a
 * Not injectable end to end (covered by the unit negatives): `S2 S4 S5 S9 S10 S11 S12 S13` (they need register reads the source RTL
   does not make or HPD / +5 V events), `Q1 Q2 Q5 Q6 Q7 Q8`, `R14 .. R17` (status reads), `S7` (needs 250 ms of silence), `E1..E5`, `S15`.
 
+**Result of the final lane (all 19 configurations, `tools/hdmi2/run_all.sh`, seed 0): 147 runs on one fresh `OUT_ROOT` (scr_lo scr_slow scr_hi 19, scr_rr plain20 nosc y420_8 y420_pr 11, frl* 36, ext 37, dmac + earc_cm 40, y420_10 y420_10nd y420_lo 4), every run matches its expectation;
+`FAULT=15` fires exactly `HDMI2-R13`. After the last model change (`dmac.rs` `block_done`, and a clippy-only edit of `ext.rs`) `dmac` (17), `earc_cm` (23) and `ext` (37) were rebuilt and rerun: all match.
+`tools/hdmi2/seedcheck.sh scr_hi`: seed 1 and seed 2 differ (1163 / 1205 frames). Seed sweeps, 20 seeds each, 0 mismatches: the 11 TMDS configurations 680 runs, `frl*` 720, `ext` 740, `dmac` 340, `earc_cm` 460 (the `frl*` and `ext` sweeps ran on the builds made before the
+`dmac.rs` change, which those configurations do not execute). One sweep run (`scr_rr +FAULT=19 +RR_FAULT=2`, seed 2) hit the 900 s per-run timeout on the loaded machine and reproduced with `RUN_TIMEOUT=3000` (4 of 4 match); two `earc_cm` seeds were rerun for the same reason.
+Testbench defects found by these runs and fixed: the `nosc` sink EDID declared LTE_340Mcsc_scramble without SCDC_Present (rule E3 was right), and the SCDC master clocked on after a not-acknowledged address (I2C-P7 on the S1 fault run).**
+
 ## Version history and the compliance map
 
 `rules2.md` has, for every rule, the revision it first appears in (`Since`) and, where the 2.0 and 2.1 texts differ, the difference (`History`: S4 S6 S7 S11 S13 E4 differ; the

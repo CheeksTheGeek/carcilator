@@ -293,6 +293,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sata"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "scemi"
 version = "0.1.0"
 

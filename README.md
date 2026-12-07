@@ -34,7 +34,7 @@ Every protocol family has to clear the same bar before it merges:
 | **Ethernet** | MAC, MII/GMII/XGMII, PCS with FEC and alignment markers, MDIO, PTP |
 | **DRAM** | DDR1–DDR5; DDR4 DFI, MIG shell and LiteDRAM path; LPDDR1, 2, 4, 4X-NVM, 5, 6; GDDR4, 5, 5X, 6, 7; HBM2, 3, 4; SPHBM4 |
 | **DDR5 modules** | RCD, data buffer, SPD hub, PMIC, temperature sensor, CKD, MRDIMM, RDIMM/CUDIMM chains, I3C |
-| **Storage** | NVMe, SD |
+| **Storage** | NVMe, SATA 3.2, SD |
 | **On-chip buses** | AXI3/4/4-Lite/5 and AXI4-Stream, AHB, APB, ACE, CHI, TileLink, Avalon, Wishbone, and bridges between them |
 | **Debug and other** | RISC-V debug, JTAG, STAPL, SCE-MI, SPD, peripherals (I2C, SPI, UART, …) |
 
@@ -69,7 +69,7 @@ cargo test --workspace --release
 cargo clippy --workspace --all-targets -- -D warnings
 
 # One family's checks
-tools/usb4-ll/test.sh            # families with a test.sh: amba, avalon, cxl, dp, eth, hdmi, nvme, pcie4, usb*, xdma, ...
+tools/usb4-ll/test.sh            # families with a test.sh: amba, avalon, cxl, dp, eth, hdmi, nvme, pcie4, sata, usb*, xdma, ...
 tools/ddr4/run_all.sh            # end-to-end matrix under Carcilator; see the script header for arguments
 
 # Mutation for one crate

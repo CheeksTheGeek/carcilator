@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "sata"
+description = "Simulator-independent Serial ATA 3.2 models: OOB, 8b/10b, scrambling and CRC, link layer, FIS transport, ATA command protocols, device and host models and a spec-cited rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# `lim("name", v)` hooks of the checker can be shifted by the SATA_MUTATE environment variable (tools/sata/mutate.sh)
+mutation = []

@@ -1,0 +1,15 @@
+BurstLong
+ResetGapLong
+WakeGapLong
+FiveBursts
+ActiveAfterReset
+SingleAlign
+AlignLate
+SofWithoutRrdy
+SofWithoutXrdy
+DataInIdle
+ReceiverPrimitiveInIdle
+BadCrc
+FrameTooLong
+BistFlagsConflict
+SetFeaturesBadCount

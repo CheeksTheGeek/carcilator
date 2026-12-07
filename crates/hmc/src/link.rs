@@ -39,6 +39,29 @@ impl LinkCfg {
     }
 }
 
+/// Protocol-fault injection points of a link end (one-shot behaviours used by the tests and the fault runs of the end-to-end benches).
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Quirks {
+    /// do not start the StartRetry stream after the next error abort
+    pub no_start_retry: bool,
+    /// do not run the LinkRetry sequence after the next StartRetry threshold
+    pub no_clear_error: bool,
+    /// change one data bit of the first retransmitted packet (the CRC is recomputed)
+    pub replay_alter: bool,
+    /// send a new packet before the saved packets are retransmitted
+    pub new_before_replay: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stage {
+    /// before the CRC is generated: the fault is a protocol fault
+    Pre,
+    /// after the CRC was generated: the packet leaves with a wrong CRC
+    Post,
+}
+
+pub type PacketHook = Box<dyn FnMut(&mut Packet, Stage) + Send>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cause {
     Crc,
@@ -93,6 +116,9 @@ pub struct LinkEnd {
     timer: u64,
     attempts: u32,
     pub failed: bool,
+    pub quirks: Quirks,
+    /// called for every packet the master sends (saved and unsaved), before and after the CRC generation
+    pub hook: Option<PacketHook>,
     // ---- statistics ----
     pub stat_retries: u64,
     pub stat_replayed: u64,
@@ -127,6 +153,8 @@ impl LinkEnd {
             timer: 0,
             attempts: 0,
             failed: false,
+            quirks: Quirks::default(),
+            hook: None,
             stat_retries: 0,
             stat_replayed: 0,
             stat_rx_crc_errors: 0,
@@ -192,15 +220,27 @@ impl LinkEnd {
         p.set_frp(self.wptr as u16);
         p.set_rrp(self.rrp_val);
         self.rrp_pending = false;
+        if let Some(h) = self.hook.as_mut() {
+            h(&mut p, Stage::Pre);
+        }
         p.seal();
+        self.saved.push_back(p.clone());
+        if let Some(h) = self.hook.as_mut() {
+            h(&mut p, Stage::Post);
+        }
         self.cur.extend(p.to_flits());
-        self.saved.push_back(p);
     }
 
     fn emit_unsaved(&mut self, mut p: Packet) {
         p.set_rrp(self.rrp_val);
         self.rrp_pending = false;
+        if let Some(h) = self.hook.as_mut() {
+            h(&mut p, Stage::Pre);
+        }
         p.seal();
+        if let Some(h) = self.hook.as_mut() {
+            h(&mut p, Stage::Post);
+        }
         self.cur.extend(p.to_flits());
     }
 
@@ -272,11 +312,25 @@ impl LinkEnd {
             }
             Mode::LinkRetryFlit(i) => {
                 // retransmit the saved packets in order; the RRP is refreshed and the CRC recomputed
+                if i == 0 && self.quirks.new_before_replay {
+                    if let Some(q) = self.out_q.pop_front() {
+                        self.quirks.new_before_replay = false;
+                        self.tokens -= q.flits() as i64;
+                        self.emit_saved(q);
+                        self.mode = Mode::LinkRetryFlit(0);
+                        return self.cur.pop_front().unwrap();
+                    }
+                }
                 let mut p = self.saved[i].clone();
                 p.set_rrp(self.rrp_val);
                 self.rrp_pending = false;
                 p.seal();
                 self.saved[i] = p.clone();
+                if self.quirks.replay_alter && !p.data.is_empty() {
+                    self.quirks.replay_alter = false;
+                    p.data[0] ^= 1;
+                    p.seal();
+                }
                 self.cur.extend(p.to_flits());
                 self.stat_replayed += 1;
                 self.mode = if i + 1 < self.saved.len() { Mode::LinkRetryFlit(i + 1) } else if self.pending_start { Mode::Normal } else { Mode::Normal };
@@ -338,7 +392,11 @@ impl LinkEnd {
             self.error_abort = true;
             self.timer = 0;
             self.attempts = 0;
-            self.pending_start = true;
+            if self.quirks.no_start_retry {
+                self.quirks.no_start_retry = false;
+            } else {
+                self.pending_start = true;
+            }
             self.start_cnt = 0;
             self.clear_cnt = 0;
             self.stat_retries += 1;
@@ -399,7 +457,11 @@ impl LinkEnd {
                     } else {
                         self.take_rrp(p.rrp());
                     }
-                    self.pending_link_retry = true;
+                    if self.quirks.no_clear_error {
+                        self.quirks.no_clear_error = false;
+                    } else {
+                        self.pending_link_retry = true;
+                    }
                     ev.push(Ev::StartRetry);
                 } else if !self.error_abort {
                     self.extract(&p, false);

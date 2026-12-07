@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Test bench: a host and a cube connected back to back through a one-clock wire, with the checker watching both transmitters.
+#![allow(dead_code)]
+
+use hmc::chk::{C2H, ChkCfg, Checker, H2C, Pin};
+use hmc::cube::{Cube, CubeCfg};
+use hmc::host::{Host, HostCfg};
+use hmc::pkt::{Flit, Rev};
+
+pub const CLK: u64 = 640;
+
+pub struct Sim {
+    pub host: Host,
+    pub cube: Cube,
+    pub chk: Checker,
+    pub c: u64,
+    pub w_h: Flit,
+    pub w_c: Flit,
+    /// flip `mask` in the next non-NULL FLIT of the direction once cycle `at` passed
+    pub flip: [Option<(u64, u128)>; 2],
+    pub hits: u64,
+}
+
+impl Sim {
+    pub fn new(rev: Rev, seed: u64, total: usize) -> Sim {
+        let mut hc = HostCfg::new(rev);
+        hc.seed = seed;
+        hc.total = total;
+        let cc = CubeCfg::new(rev);
+        let mut k = ChkCfg::new(rev);
+        k.cube = cc.clone();
+        k.irtry_tx = [hc.link.irtry_tx, cc.link.irtry_tx];
+        k.rx_cap = [cc.link.rx_tokens, hc.link.rx_tokens];
+        k.clk_ps = CLK;
+        k.max_resp_flits = 9;
+        Sim { host: Host::new(hc), cube: Cube::new(cc), chk: Checker::new(k), c: 0, w_h: 0, w_c: 0, flip: [None, None], hits: 0 }
+    }
+
+    pub fn t(&self) -> u64 {
+        self.c * CLK
+    }
+
+    /// The training sequence of Power-On and Initialization steps 4 and 5 with the lags of the timing tables (cube NULL after 50 clocks, TS1 10 clocks later,
+    /// NULLs after TS1 20 clocks = 12.8 ns after the host's).
+    pub fn train(&mut self) {
+        self.chk.pin(0, Pin::Rst, false);
+        self.chk.pin(100_000, Pin::Rst, true);
+        self.c = 200;
+        let base = self.c;
+        for i in 0..240u64 {
+            let t = (base + i) * CLK;
+            let hk = if i < 100 { 3 } else if i < 200 { 2 } else { 3 };
+            let ck = if i < 50 { 1 } else if i < 110 { 3 } else if i < 220 { 2 } else { 3 };
+            self.chk.beat(t, H2C, hk, 0);
+            self.chk.beat(t, C2H, ck, 0);
+        }
+        self.c = base + 240;
+    }
+
+    pub fn step(&mut self) {
+        let t = self.t();
+        let h = self.host.step(self.w_c);
+        let c = self.cube.step(self.w_h);
+        // corruption on the wire: the checker sees the transmitter's FLIT, the receiver the corrupted one
+        let mut wire = [h, c];
+        for d in 0..2 {
+            if let Some((at, m)) = self.flip[d] {
+                if self.c >= at && wire[d] != 0 {
+                    wire[d] ^= m;
+                    self.flip[d] = None;
+                    self.hits += 1;
+                    self.chk.wire_hit(t, d);
+                }
+            }
+        }
+        self.chk.beat(t, H2C, 3, h);
+        self.chk.beat(t, C2H, 3, c);
+        self.w_h = wire[H2C];
+        self.w_c = wire[C2H];
+        self.c += 1;
+    }
+
+    pub fn run(&mut self, n: u64) {
+        for _ in 0..n {
+            self.step();
+        }
+    }
+
+    pub fn run_until_done(&mut self, max: u64) {
+        let mut n = 0;
+        while !(self.host.done() && self.host.link.idle() && self.cube.link.idle()) && n < max {
+            self.step();
+            n += 1;
+        }
+        self.run(300);
+        let t = self.t() + 10 * self.chk.cfg.watchdog_ps;
+        self.chk.finish(t);
+    }
+}

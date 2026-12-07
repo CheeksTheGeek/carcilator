@@ -25,7 +25,11 @@ fn u128_at(b: &[u8]) -> u128 {
 
 /// Execute command `name` (an atomic of `cmd::CMDS`) on `mem` with the request payload `pay` (16 bytes) and the request address `adrs`.
 pub fn execute(name: &str, mem: [u8; 16], pay: &[u8], adrs: u64) -> Outcome {
-    assert!(pay.len() >= 16, "atomic payload is one FLIT");
+    // INC8 has no payload; every other atomic carries one FLIT
+    let mut padded = [0u8; 16];
+    let n = pay.len().min(16);
+    padded[..n].copy_from_slice(&pay[..n]);
+    let pay = &padded[..];
     let half = if adrs & 8 != 0 { 8 } else { 0 };
     let m128 = u128::from_le_bytes(mem);
     let p128 = u128_at(pay);

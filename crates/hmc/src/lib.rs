@@ -12,9 +12,15 @@
 
 pub mod addr;
 pub mod atomic;
+pub mod chk;
 pub mod cmd;
 pub mod crc;
+pub mod cube;
+pub mod host;
 pub mod link;
 pub mod mem;
+pub mod mutation;
 pub mod pkt;
+pub mod rules;
+mod rules_since;
 pub mod timing_gen;

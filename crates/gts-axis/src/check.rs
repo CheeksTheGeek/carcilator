@@ -356,10 +356,12 @@ impl Checker {
         }
         let ty = tlp::typ(dw0);
         let len = usize::from(tlp::length_dw(dw0));
-        if has_data(dw0) && let Some(m) = s.mps && data_dws(dw0) * 4 > m {
+        // a function in FLR has had its configuration space reset (Max Payload / Read Request back to 128): what the application already had in flight is not held to the new values
+        let in_flr = self.flr_pending.iter().any(|p| !p.0.2 && p.0.0 == side.pf);
+        if has_data(dw0) && !in_flr && let Some(m) = s.mps && data_dws(dw0) * 4 > m {
             self.v("GT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {m}", data_dws(dw0) * 4));
         }
-        if (ty == 0 || ty == 1) && !has_data(dw0) && let Some(m) = s.mrrs && len.max(1) * 4 > m {
+        if (ty == 0 || ty == 1) && !has_data(dw0) && !in_flr && let Some(m) = s.mrrs && len.max(1) * 4 > m {
             self.v("GT-ID-03", format!("read request of {} bytes exceeds Max Read Request Size {m}", len.max(1) * 4));
         }
         // credits (GT-CR-04): the application transmits only against credits the link partner granted

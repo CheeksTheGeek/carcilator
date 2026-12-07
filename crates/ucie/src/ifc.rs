@@ -3,8 +3,11 @@
 //! (`lp_irdy`, `pl_trdy`), PM entry, and the Rx_active_req / Rx_active_sts handshake of FDI. One `Sample` is the state of the interface signals in one interface clock
 //! (the modules sample at every tick; the checker looks at changes).
 //!
-//! Scope: dynamic clock gating handshakes (`pl_clk_req`, `lp_wake_req`), the stall handshake, `pl_flit_cancel`, the sideband wires and vendor-defined signals are not modelled
-//! (README section 8); the models keep their clocks always on.
+//! The stall handshake (`pl_stallreq` / `lp_stallack`, 10.3.2) is judged on both interfaces: its four phases (UC-RD6 / UC-FD4) and its use before the status leaves Active
+//! (UC-RD7 on RDI for Retrain, PM, LinkReset and Disabled; UC-FD5 on FDI for the PM states).
+//!
+//! Scope: dynamic clock gating handshakes (`pl_clk_req`, `lp_wake_req`), `pl_flit_cancel`, the sideband wires and vendor-defined signals are not modelled (README section 8): the
+//! models keep their clocks always on, so there is nothing to gate (10.3.4 describes the handshakes of an implementation that does gate).
 
 use crate::mutation::{limu, off};
 use crate::rules::Rule;
@@ -96,16 +99,20 @@ pub struct IfcChecker {
     active_req_after_nop: bool,
     rx_both_seen: bool,
     rx_req_t: Option<u64>,
+    /// `lp_stallack` rose in a stall handshake since the status last changed.
+    stall_acked: bool,
     /// Clocks spent in Reset since the status came from LinkError (0: not in such a Reset).
     since_le: u64,
     t: u64,
     pub v: Vec<Violation<Rule>>,
     pub changes: u64,
+    /// Stall handshakes seen (lp_stallack rising while pl_stallreq is high).
+    pub stalls: u64,
 }
 
 impl IfcChecker {
     pub fn new(kind: Kind) -> IfcChecker {
-        IfcChecker { kind, prev: None, nop_seen: false, active_req_after_nop: false, rx_both_seen: false, rx_req_t: None, since_le: 0, t: 0, v: Vec::new(), changes: 0 }
+        IfcChecker { kind, prev: None, nop_seen: false, active_req_after_nop: false, rx_both_seen: false, rx_req_t: None, stall_acked: false, since_le: 0, t: 0, v: Vec::new(), changes: 0, stalls: 0 }
     }
 
     fn report(&mut self, rule: Rule, msg: String) {
@@ -145,6 +152,7 @@ impl IfcChecker {
                 self.active_req_after_nop = true;
             }
         }
+        self.stall_rules(&prev, &s);
         if s.sts != prev.sts {
             self.changes += 1;
             if !arc_ok(prev.sts, s.sts) {
@@ -195,5 +203,46 @@ impl IfcChecker {
             }
         }
         self.prev = Some(s);
+    }
+
+    /// The stall handshake (10.3.2): the four phases, and its use before the status leaves Active.
+    fn stall_rules(&mut self, prev: &Sample, s: &Sample) {
+        let (r_proto, r_use) = match self.kind {
+            Kind::Rdi => (Rule::RdStall, Rule::RdStallUse),
+            Kind::Fdi => (Rule::FdStall, Rule::FdStallUse),
+        };
+        let bad = |what: &str, me: &mut IfcChecker| me.report(r_proto, format!("{:?}: {what}", me.kind));
+        if s.stallreq && !prev.stallreq && prev.stallack {
+            bad("pl_stallreq rose while lp_stallack was asserted", self);
+        }
+        if !s.stallreq && prev.stallreq && !prev.stallack && s.sts != RESET {
+            bad("pl_stallreq fell while lp_stallack was low", self);
+        }
+        if s.stallack && !prev.stallack && !s.stallreq {
+            bad("lp_stallack rose while pl_stallreq was low", self);
+        }
+        if !s.stallack && prev.stallack && s.stallreq && s.sts != RESET {
+            bad("lp_stallack fell while pl_stallreq was still asserted", self);
+        }
+        if self.kind == Kind::Rdi && s.stallack && s.irdy {
+            bad("lp_irdy while lp_stallack is asserted", self);
+        }
+        if s.stallack && s.stallreq {
+            self.stall_acked = true;
+            if !prev.stallack {
+                self.stalls += 1;
+            }
+        }
+        if s.sts != prev.sts {
+            let exit = prev.sts == ACTIVE
+                && match self.kind {
+                    Kind::Rdi => matches!(s.sts, RETRAIN | L1 | L2 | LINKRESET | DISABLED),
+                    Kind::Fdi => matches!(s.sts, L1 | L2),
+                };
+            if exit && !self.stall_acked {
+                self.report(r_use, format!("{:?}: pl_state_sts {} -> {} without a stall handshake", self.kind, prev.sts, s.sts));
+            }
+            self.stall_acked = false;
+        }
     }
 }

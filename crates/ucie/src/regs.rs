@@ -92,6 +92,11 @@ impl RegFile {
         (stored & live) | (d.reset & !live & !d.rsvd) | (hw & ro_bits)
     }
 
+    /// The dword has been written (by software or by the harness in place of it): until then "default is same as the capability" applies to the Link Control enables (9.5.1.5).
+    pub fn written(&self, blk: u8, off: u32) -> Option<u32> {
+        self.v.get(&(blk, off)).copied()
+    }
+
     /// The hardware drives read-only bits: the bits of `mask` (read-only ones only) read `val`.
     pub fn hw_ro(&mut self, blk: u8, off: u32, mask: u32, val: u32) {
         let e = self.ro.entry((blk, off)).or_insert(0);

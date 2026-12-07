@@ -11,9 +11,11 @@ use crate::rules::Rule;
 pub fn since(r: Rule) -> &'static str {
     use Rule::*;
     match r {
-        HceFirst | UicReady | RunStopReady | DoorbellRunning | ListBaseAlign | UcdbaAlign | UtrdCt | UtrdOcsInit | PrdtDirection | PrdtEntry | RespOffset | IaWrite | DoorbellSlot
+        McqEnable | McqTail | McqMode | McqCqEntry | McqPointers | McqArb | McqMac | McqIrq => "UFSHCI 4.0",
+        HceFirst | Ah8Write | Ah8Enter | Ah8Late | Ah8Exit | UicReady | RunStopReady | DoorbellRunning | ListBaseAlign | UcdbaAlign | UtrdCt | UtrdOcsInit | PrdtDirection | PrdtEntry | RespOffset | IaWrite | DoorbellSlot
         | HceReady | OcsReport | CompletionBits | IaTimer | IaCount | InterruptCmd | DispatchOrder | ResponseStored | DataInPlaced | DataOutBuilt | UicComplete | NoCountQuery
         | TmComplete => "UFSHCI 2.1",
+        RpmbPurgeStatus | RpmbPurgeBusy | RpmbMode | RpmbAdvEhs => "UFS 4.0",
         _ => "UFS 3.1",
     }
 }
@@ -32,6 +34,9 @@ pub fn changes(r: Rule) -> Option<&'static str> {
         TaskTagUnique => "4.0 extends the Initiator ID by EXT_IID (bEXTIIDEn); 3.1 has the 4 bit IID only",
         UtrdCt | PrdtEntry | RespOffset => "UFSHCI 4.0 (JESD223E) adds LDBC / CDS to DW2 of the UTRD and the 2DW PRDT format, used only when Config.2DWPRDTEN = 1 (not modelled: the 4DW format and DW2 bits 31:8 = 0)",
         DataOutBuilt | DataOutShape => "UFSHCI 4.0 adds out of order data delivery (CAP.OODDS) and EXT_IID in DATA OUT (not modelled)",
+        RpmbSwpParam | RpmbSwpRead => "the Secure Write Protect Configuration Block exists in 3.1 (Normal RPMB, 256 byte block); 4.0 adds the Advanced RPMB form (4 KB block, Table 12.2)",
+        RpmbMode => "4.0 adds Advanced RPMB mode, selected by bit 4 of bRPMBRegionEnable (12.4.1); 3.1 has Normal RPMB only",
+        RpmbPurgeStatus | RpmbPurgeBusy => "RPMB Purge (request types 0008h / 0009h, result 000Ch) is new in 4.0 (Annex E.1.1; absent from the 3.1 text)",
         _ => return None,
     })
 }

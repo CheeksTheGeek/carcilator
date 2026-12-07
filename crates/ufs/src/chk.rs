@@ -9,6 +9,9 @@
 use crate::desc::*;
 use crate::dev::{WLUNS, WLUN_BOOT, WLUN_DEVICE, WLUN_REPORT, WLUN_RPMB};
 use crate::rpmb::{self, Frame};
+
+#[path = "chk_rpmb.rs"]
+mod chk_rpmb;
 use crate::rules::Rule;
 use crate::scsi::{self, op, sk};
 use crate::upiu::{self, qf, qop, qr, tc, tmf, Upiu};
@@ -85,11 +88,13 @@ pub enum Rail {
 pub struct ChkCfg {
     pub rev: Rev,
     pub lus: Vec<LuCfg>,
+    /// the device is configured for Advanced RPMB (12.4.1)
+    pub rpmb_adv: bool,
 }
 
 impl Default for ChkCfg {
     fn default() -> ChkCfg {
-        ChkCfg { rev: Rev::V40, lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }] }
+        ChkCfg { rev: Rev::V40, lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }], rpmb_adv: false }
     }
 }
 
@@ -116,6 +121,8 @@ struct Req {
     rtts: Vec<Rtt>,
     sent: Vec<(u32, Vec<u8>)>,
     mismatch_sent: bool,
+    /// a NOP OUT whose response time ran out before its NOP IN came (reported by `tick`, not again when the NOP IN arrives)
+    late: bool,
 }
 
 #[derive(Default)]
@@ -181,6 +188,14 @@ pub struct LinkChk {
     pub power_mode: u8,
     aborted: BTreeSet<(u8, u8, u8)>,
     rpmb: RpmbShadow,
+    /// the ideal RPMB engine (round 2 rules), the time its purge started, whether the write protect flags may have changed by a reset, whether
+    /// the monitor lost track of the device's RPMB state after a reported violation, the response a Normal mode request of type 0006h - 0009h requires
+    ideal: rpmb::Rpmb,
+    purge_t: Option<Ps>,
+    purge_pend: Option<Ps>,
+    swp_dirty: bool,
+    desync: bool,
+    want_ext: Option<(u16, Vec<Frame>)>,
 }
 
 /// What the monitor knows of the RPMB region from the messages that crossed the link.
@@ -199,6 +214,7 @@ fn key(u: &Upiu) -> (u8, u8, u8) {
 
 impl LinkChk {
     pub fn new(cfg: ChkCfg) -> LinkChk {
+        let caps: Vec<u64> = cfg.lus.iter().map(|l| if l.enabled { l.blocks } else { 0 }).collect();
         let mut c = LinkChk {
             cfg,
             rep: Rep::default(),
@@ -224,6 +240,18 @@ impl LinkChk {
             power_mode: pm::ACTIVE,
             aborted: BTreeSet::new(),
             rpmb: RpmbShadow { data: vec![[0u8; 256]; rpmb::BLOCKS as usize], ..RpmbShadow::default() },
+            ideal: {
+                let mut e = rpmb::Rpmb::new();
+                e.set_lus(caps);
+                // the monitor decides the purge phases itself (guard band), the engine must not
+                e.d.purge_auth_allowed = true;
+                e
+            },
+            purge_t: None,
+            purge_pend: None,
+            swp_dirty: false,
+            desync: false,
+            want_ext: None,
         };
         c.reset_shadow(true);
         c.arm_ua(Why::Power);
@@ -236,10 +264,18 @@ impl LinkChk {
 
     /// Deadlines of answers a device must give (defined here: 50 us): a REJECT UPIU for an invalid UPIU, a TASK MANAGEMENT RESPONSE.
     pub fn tick(&mut self, t: Ps) {
-        if self.expect_reject.is_empty() && self.tm_pending.is_empty() {
+        if self.expect_reject.is_empty() && self.tm_pending.is_empty() && !self.reqs.iter().any(|r| r.u.code() == tc::NOP_OUT) {
             return;
         }
         let lim_ps = lim("answer_max", NOP_MAX_PS) as u64;
+        // a NOP OUT that no NOP IN answered within the response time (UFS-T9; the late NOP IN is not reported a second time)
+        let nop_max = lim("nop_max", NOP_MAX_PS) as u64;
+        for r in self.reqs.iter_mut().filter(|r| r.u.code() == tc::NOP_OUT && !r.late) {
+            if t > r.t + nop_max {
+                r.late = true;
+                self.rep.flag(t, Rule::NopResponse, format!("no NOP IN {} ps after the NOP OUT", t - r.t));
+            }
+        }
         if let Some((t0, _)) = self.expect_reject.first().cloned() {
             if t > t0 + lim_ps {
                 self.expect_reject.remove(0);
@@ -296,6 +332,7 @@ impl LinkChk {
         }
         self.power_mode = pm::ACTIVE;
         self.init_set_at = None;
+        self.rpmb_reset();
     }
 
     fn reset_event(&mut self, why: Why) {
@@ -354,16 +391,22 @@ impl LinkChk {
     fn reserved_ok(u: &Upiu, from_target: bool) -> bool {
         let tsf_zero = |from: usize| u.tsf[from..].iter().all(|&b| b == 0);
         match (u.code(), from_target) {
-            (tc::NOP_OUT, false) => u.flags == 0 && u.b4 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
-            (tc::NOP_IN, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && tsf_zero(0),
+            (tc::NOP_OUT, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
+            (tc::NOP_IN, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
             (tc::COMMAND, false) => u.flags & 0x98 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0,
             (tc::RESPONSE, true) => u.flags & 0x8f == 0 && u.b5 & 0x0f == 0 && tsf_zero(4),
             (tc::DATA_OUT, false) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(8),
-            (tc::DATA_IN, true) | (tc::RTT, true) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b6 == 0 && u.b7 == 0,
-            (tc::TM_REQ, false) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(12),
-            (tc::TM_RESP, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && tsf_zero(8),
-            (tc::QUERY_REQ, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(12),
-            (tc::QUERY_RESP, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && tsf_zero(12),
+            (tc::DATA_IN, true) | (tc::RTT, true) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && u.tsf[8] & 0xfe == 0,
+            (tc::TM_REQ, false) => {
+                // Table 10.29: of each Input Parameter only the LSB is defined (bytes 12 - 14, 16 - 18, 20 - 22 and 24 - 31 are Reserved)
+                u.flags == 0 && u.b4 & 0x0f == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && u.tsf[0..3].iter().chain(&u.tsf[4..7]).chain(&u.tsf[8..11]).all(|&b| b == 0) && tsf_zero(12)
+            }
+            (tc::TM_RESP, true) => {
+                // Table 10.31: Output Parameter 1 = the service response in its LSB (bytes 12 - 14 Reserved), Output Parameter 2 Reserved
+                u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && u.dev_info == 0 && u.tsf[0..3].iter().all(|&b| b == 0) && tsf_zero(4)
+            }
+            (tc::QUERY_REQ, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(12),
+            (tc::QUERY_RESP, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b7 == 0 && tsf_zero(12),
             _ => true,
         }
     }
@@ -402,7 +445,7 @@ impl LinkChk {
         if i64::from(u.ehs_len) > ehs_max || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
             if to_dev { self.host_flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) } else { self.rep.flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) }
         }
-        if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0))) {
+        if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0) || (!to_dev && matches!(u.code(), tc::DATA_IN | tc::RTT) && u.tsf[8..].iter().any(|&b| b != 0)))) {
             if to_dev { self.host_flag(t, Rule::ReservedZero, "reserved field set".into()) } else { self.rep.flag(t, Rule::ReservedZero, "reserved field set".into()) }
         }
         if to_dev { self.host_upiu(t, u) } else { self.dev_upiu(t, u) }
@@ -416,7 +459,9 @@ impl LinkChk {
 
     fn push(&mut self, t: Ps, u: Upiu) {
         self.done.remove(&key(&u));
-        self.reqs.push(Req { u, t, in_next: 0, data_in: Vec::new(), rtts: Vec::new(), sent: Vec::new(), mismatch_sent: false });
+        // a new request may reuse the tag of an aborted task (the task tag space is 8 bits wide per initiator and logical unit)
+        self.aborted.remove(&key(&u));
+        self.reqs.push(Req { u, t, in_next: 0, data_in: Vec::new(), rtts: Vec::new(), sent: Vec::new(), mismatch_sent: false, late: false });
     }
 
     fn host_upiu(&mut self, t: Ps, u: Upiu) {
@@ -455,7 +500,7 @@ impl LinkChk {
                 if !tmf::ALL.contains(&u.tm_func()) {
                     self.host_flag(t, Rule::TmFunction, format!("task management function {:02x}", u.tm_func()));
                 }
-                if u.tm_p(0) & 0xff != u32::from(u.lun) || u.tm_p(2) & 0xff != u32::from(u.iid() | u.ext_iid() << 4) || u.tm_p(0) >> 8 != 0 {
+                if u.tm_p(0) & 0xff != u32::from(u.lun) || u.tm_p(2) & 0xff != u32::from(u.iid() | u.ext_iid() << 4) {
                     self.host_flag(t, Rule::TmParams, "Input Parameter 1 / 3 differ from the LUN / IID".into());
                 }
                 self.unique(t, &u);
@@ -499,7 +544,7 @@ impl LinkChk {
     }
 
     fn host_data_out(&mut self, t: Ps, u: &Upiu) {
-        let Some(i) = self.reqs.iter().position(|r| r.u.code() == tc::COMMAND && r.u.tag == u.tag && r.u.lun == u.lun) else {
+        let Some(i) = self.reqs.iter().position(|r| r.u.code() == tc::COMMAND && r.u.tag == u.tag && r.u.lun == u.lun && r.u.iid() == u.iid()) else {
             if !self.done.contains(&(0, u.lun, u.tag)) {
                 self.host_flag(t, Rule::RttBeforeData, "DATA OUT for no command".into());
             }
@@ -559,13 +604,13 @@ impl LinkChk {
             self.rep.flag(t, Rule::RespMatchesReq, format!("UPIU {:02x} tag {} lun {:02x} matches no request", u.code(), u.tag, u.lun));
             return;
         };
-        if matches!(u.code(), tc::DATA_IN | tc::RTT | tc::RESPONSE) && u.iid() != self.reqs[i].u.iid() {
+        if matches!(u.code(), tc::DATA_IN | tc::RTT | tc::RESPONSE | tc::TM_RESP) && u.iid() != self.reqs[i].u.iid() {
             self.rep.flag(t, Rule::RespMatchesReq, "IID differs from the request".into());
         }
         match u.code() {
             tc::NOP_IN => {
                 let r = self.reqs.remove(i);
-                if u.dsl != 0 || ((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) {
+                if u.dsl != 0 || (((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) && !r.late) {
                     self.rep.flag(t, Rule::NopResponse, format!("NOP IN after {} ps, DSL {}", t - r.t, u.dsl));
                 }
             }
@@ -820,6 +865,12 @@ impl LinkChk {
                     if outside != is_cc_ir(is_cc, key_) {
                         self.rep.flag(t, Rule::LbaRange, format!("LBA {lba} blocks {n} of {cap}: status {status:02x}"));
                     }
+                    if scsi::is_write(opc) && !outside && n > 0 {
+                        let want = self.ideal.write_protected(lun as usize, lba, u64::from(n));
+                        if want != (is_cc && key_ == Some(sk::DATA_PROTECT)) {
+                            self.rep.flag(t, Rule::RpmbSwpEnforce, format!("write of {n} blocks at LBA {lba} of LU {lun}: Secure Write Protect says {want}, status {status:02x}"));
+                        }
+                    }
                 }
                 if status == upiu::ST_GOOD && scsi::is_write(opc) {
                     self.counts.writes += 1;
@@ -884,8 +935,17 @@ impl LinkChk {
                     self.rep.flag(t, Rule::ReportLuns, format!("REPORT LUNS data {} bytes, expected {}", d.len(), exp.len()));
                 }
             }
-            op::SECURITY_OUT if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_request(t, r),
-            op::SECURITY_IN if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_response(t, r),
+            op::SECURITY_OUT | op::SECURITY_IN if lun == WLUN_RPMB => {
+                if self.rpmb_mode(t, r, is_cc, key_) && status == upiu::ST_GOOD {
+                    if self.cfg.rpmb_adv {
+                        self.rpmb_adv(t, r, u);
+                    } else if opc == op::SECURITY_OUT {
+                        self.rpmb_request(t, r);
+                    } else {
+                        self.rpmb_response(t, r);
+                    }
+                }
+            }
             op::START_STOP_UNIT if lun == WLUN_DEVICE => {
                 let pc = cdb[4] >> 4;
                 let immed = cdb[1] & 1 != 0;
@@ -915,7 +975,7 @@ impl LinkChk {
     }
 
     /// A request message (SECURITY PROTOCOL OUT): work out the result the specification requires and update the shadow region.
-    fn rpmb_request(&mut self, _t: Ps, r: &Req) {
+    fn rpmb_request(&mut self, t: Ps, r: &Req) {
         let mut buf = vec![0u8; r.u.edtl() as usize];
         for (o, d) in &r.sent {
             let o = *o as usize;
@@ -925,7 +985,14 @@ impl LinkChk {
         }
         let frames = Self::frames_of(&buf);
         let Some(f0) = frames.first() else { return };
+        if self.rpmb_ext_request(t, &frames) {
+            return;
+        }
         let typ = rpmb::get16(f0, rpmb::OFF_TYPE);
+        if typ != rpmb::req::RESULT {
+            self.want_ext = None;
+        }
+        let phase_busy = self.rpmb_purge_busy(t);
         let mut nonce = [0u8; 16];
         nonce.copy_from_slice(&f0[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16]);
         let (addr, n) = (rpmb::get16(f0, rpmb::OFF_ADDR), rpmb::get16(f0, rpmb::OFF_COUNT));
@@ -946,6 +1013,7 @@ impl LinkChk {
             rpmb::req::WRITE => {
                 let res = match sh.key {
                     None => rpmb::res::NO_KEY,
+                    Some(_) if phase_busy => rpmb::res::PURGING,
                     Some(k) => {
                         if n == 0 || frames.len() != n as usize {
                             rpmb::res::GENERAL
@@ -970,7 +1038,7 @@ impl LinkChk {
             }
             rpmb::req::READ => {
                 let n = n.max(1);
-                let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if u32::from(addr) + u32::from(n) <= u32::from(rpmb::BLOCKS) { rpmb::res::OK } else { rpmb::res::ADDRESS };
+                let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if phase_busy { rpmb::res::PURGING } else if u32::from(addr) + u32::from(n) <= u32::from(rpmb::BLOCKS) { rpmb::res::OK } else { rpmb::res::ADDRESS };
                 sh.want = Some((typ, res, nonce, addr, n));
             }
             _ => {}
@@ -980,6 +1048,10 @@ impl LinkChk {
     /// A response message (SECURITY PROTOCOL IN): compare it with what the last request requires.
     fn rpmb_response(&mut self, t: Ps, r: &Req) {
         let frames = Self::frames_of(&r.data_in);
+        if self.want_ext.is_some() && !frames.is_empty() {
+            self.rpmb_ext_response(t, &frames);
+            return;
+        }
         let (Some((typ, res, nonce, addr, n)), Some(last)) = (self.rpmb.want, frames.last()) else { return };
         let f0 = &frames[0];
         let rtype = rpmb::get16(f0, rpmb::OFF_TYPE);
@@ -999,6 +1071,7 @@ impl LinkChk {
                 rpmb::res::AUTH => Rule::RpmbAuth,
                 rpmb::res::COUNTER => Rule::RpmbReplay,
                 rpmb::res::ADDRESS => Rule::RpmbAddress,
+                rpmb::res::PURGING => Rule::RpmbPurgeBusy,
                 _ => Rule::RpmbKeyOnce,
             };
             self.rep.flag(t, rule, format!("RPMB result {got:04x}, expected {res:04x} for request {typ:04x}"));
@@ -1047,7 +1120,8 @@ impl LinkChk {
         let lun = (r.u.tm_p(0) & 0xff) as u8;
         let tag = (r.u.tm_p(1) & 0xff) as u8;
         let ok = if !tmf::ALL.contains(&f) {
-            svc == tmf::SR_FAILED
+            // Table 10.28 defines no other function; Table 10.32 offers Not Supported (04h) and Failed (05h) and the text pins neither
+            svc == tmf::SR_FAILED || svc == tmf::SR_NOT_SUPPORTED
         } else if !self.lun_known(lun) {
             svc == tmf::SR_INCORRECT_LUN
         } else {

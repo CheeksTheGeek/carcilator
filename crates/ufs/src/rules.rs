@@ -83,7 +83,7 @@ rule_enum! {
         // ---- M: task management -------------------------------------------------------------------------------------------------------
         TmFunction => ("UFS-M1", "UFS 10.7.6.1 d; Table 10.28; 10.7.10", "the Task Management Function is one of 01h, 02h, 04h, 08h, 80h, 81h; the device answers any value with a TASK MANAGEMENT RESPONSE UPIU"),
         TmParams => ("UFS-M2", "UFS 10.7.6.1 e; Table 10.29", "Input Parameter 1 holds the LUN and equals the LUN field, Input Parameter 3 holds the IID and equals the IID field"),
-        TmService => ("UFS-M3", "UFS 10.7.6.1 d; Table 10.28; Table 10.32", "QUERY TASK and QUERY TASK SET answer Function Succeeded when the task (task set) is present and Function Complete when not; a task management function on an unknown LUN answers Incorrect Logical Unit Number"),
+        TmService => ("UFS-M3", "UFS 10.7.6.1 d; Table 10.28; Table 10.32", "QUERY TASK and QUERY TASK SET answer Function Succeeded when the task (task set) is present and Function Complete when not; a task management function on an unknown LUN answers Incorrect Logical Unit Number; a function Table 10.28 does not define answers Function Not Supported (04h) or Function Failed (05h)"),
         TmAbortWrite => ("UFS-M4", "UFS 10.7.7; 10.9.8.1", "after ABORT TASK completes the aborted write sends no more READY TO TRANSFER UPIUs and no RESPONSE UPIU"),
         // ---- R: RPMB (Normal RPMB, region 0) ------------------------------------------------------------------------------------------
         RpmbMac => ("UFS-R1", "UFS 12.4.3.2; 12.4.4.2", "the MAC of an RPMB response is HMAC SHA-256 with the authentication key over bytes 228 - 511 of every frame of the message"),
@@ -94,6 +94,14 @@ rule_enum! {
         RpmbAddress => ("UFS-R6", "UFS 12.4.3.7 Table 12.11 (0004h)", "an RPMB request with an address (plus block count) beyond the region fails with Address failure"),
         RpmbKeyOnce => ("UFS-R7", "UFS 12.4.3.7 Table 12.11 (0007h, 0001h); 12.4.3.5", "the authentication key can be programmed once: before it every result is 'key not yet programmed', a second programming request fails"),
         RpmbReadData => ("UFS-R8", "UFS 12.4.3.5 (authenticated data read)", "an authenticated data read returns the data last written to the addresses"),
+        RpmbSwpParam => ("UFS-R9", "UFS 12.4.7.3.5; 12.4.3.7 Table 12.11 (0009h)", "a Secure Write Protect Configuration Block write with an invalid LUN, DATA LENGTH, LBA range, overlapping entries or too many areas fails with 0009h and changes nothing"),
+        RpmbSwpRead => ("UFS-R10", "UFS 12.4.7.3.6; Tables 12.1, 12.2, 12.3", "a Secure Write Protect Configuration Block read returns the configuration last written for that logical unit"),
+        RpmbSwpEnforce => ("UFS-R11", "UFS 12.4.3.1 e", "a write to a block of a Secure Write Protect area with WPF = 1 fails with CHECK CONDITION, DATA PROTECT and a write elsewhere does not"),
+        RpmbSwpReset => ("UFS-R12", "UFS 12.4.3.1 d; Table 12.4", "after a power cycle or hardware reset a P-type entry has WPF 0, an NV-AWP entry WPF 1 and an NV-type entry keeps its WPF"),
+        RpmbPurgeStatus => ("UFS-R13", "UFS 12.4.3.1 (RPMB Purge Status Read Response); 12.4.7.3.8; Table 12.5", "after an accepted RPMB Purge Enable the status reads 01h while the purge is in progress, then 02h once, then 00h (the purge time is defined here)"),
+        RpmbPurgeBusy => ("UFS-R14", "UFS 12.4.3.7 Table 12.11 (000Ch); 12.2.2.4.1", "an authenticated data read or write while an RPMB Purge is in progress is rejected with 000Ch"),
+        RpmbMode => ("UFS-R15", "UFS 12.4.1", "a request of the RPMB mode the device is not configured for is terminated with CHECK CONDITION, ILLEGAL REQUEST"),
+        RpmbAdvEhs => ("UFS-R16", "UFS 12.4.5.1 Figure 12.2; Table 12.21", "the EHS of an Advanced RPMB COMMAND or RESPONSE UPIU is 64 bytes: bLength 02h, bEHSType 01h, 28 bytes of meta information, 32 bytes of MAC / key"),
         // ---- T: reset, power and timing ---------------------------------------------------------------------------------------------
         RstDetect => ("UFS-T1", "UFS 7.1.2 Table 7.1 (tRSTW)", "the device detects a RST_n pulse of 1 us or more and resets"),
         RstFilter => ("UFS-T2", "UFS 7.1.2 Table 7.1 (tRSTF)", "the device does not detect a RST_n pulse of 100 ns or less"),
@@ -118,6 +126,10 @@ rule_enum! {
         RespOffset => ("HCI-H11", "HCI 6.1.1 (RUO, RUL, PRDTO)", "the Response UPIU offset and the PRDT offset are even Dword offsets and the Response UPIU does not overlap the Command UPIU or the PRDT"),
         IaWrite => ("HCI-H12", "HCI 5.3.11 (IAPWEN, IACTH, IATOVAL); 7.1.1 note", "IACTH and IATOVAL are written only with IAPWEN = 1 and only while no transfer request is outstanding"),
         DoorbellSlot => ("HCI-H13", "HCI 7.2.1 steps 1, 13; 5.4.3", "the host rings the doorbell only for slots whose bit is 0 and writes 1 only to the bit of the new slot"),
+        McqEnable => ("HCI-H15", "HCI 4.4.5 (Queues Configuration); 5.9.4.1 (SQEN, CQID, SIZE); 5.9.5.1 (CQEN, SIZE); 5.9.4.2 (SQLBA)", "a queue is configured before it is enabled: bases 1 KB aligned, SIZE at least 15, the completion queue of a submission queue enabled first"),
+        McqTail => ("HCI-H16", "HCI 4.4.1; 5.9.6.2 (SQTP)", "a submission queue tail pointer written is a multiple of an entry (32 bytes) inside the queue, the queue is enabled and the new entries fit in front of the head"),
+        McqMode => ("HCI-H17", "HCI 5.9.1 (QT); 5.4.3 (UTRLDBR); 5.3.1 (UTRLDBR in QT = 1)", "Config.QT is written only with no request outstanding and the legacy doorbell UTRLDBR is not rung in multi-circular queue mode"),
+        Ah8Write => ("HCI-H14", "HCI 5.2.7 (AHIT)", "AHIT is written with a defined timer scale (000b - 101b) and zero reserved bits"),
         // ---- X: host controller behaviour ----------------------------------------------------------------------------------------------
         HceReady => ("HCI-X1", "HCI 5.3.5 (HCE); 7.1.1 step 2, 3", "HCE reads 1 within the enable time (defined here) after the host wrote 1 and reads 0 before"),
         OcsReport => ("HCI-X2", "HCI 6.1.1 (OCS); 7.2.3", "a successful request completes with OCS = 0h and a request with an invalid command type or PRDT with the OCS that names it"),
@@ -131,6 +143,14 @@ rule_enum! {
         DataOutBuilt => ("HCI-X10", "HCI 7.2.2.2 Table 2; 7.2.2.4 Table 5", "a DATA OUT UPIU repeats the Data Buffer Offset and Data Transfer Count of its READY TO TRANSFER UPIU and carries the data the PRDT describes"),
         UicComplete => ("HCI-X11", "HCI 5.3.1 (UCCS); 5.3.4 (UCRDY); 7.1.1 steps 7, 8", "a UIC command completion sets IS.UCCS and HCS.UCRDY and DME_LINKSTARTUP success sets HCS.DP"),
         NoCountQuery => ("HCI-X12", "HCI 5.3.11 notes; 6.1.1 (I) notes", "NOP IN and QUERY RESPONSE completions are not counted towards interrupt aggregation"),
+        Ah8Enter => ("HCI-X14", "HCI 5.2.7 (AH8ITV, TS)", "the controller puts the link into Hibernate on its own only when the idle conditions (no task management request, no UIC command, no transfer request) have held and no register was accessed for AH8ITV x the timer scale, and AH8ITV is not 0"),
+        Ah8Late => ("HCI-X15", "HCI 5.2.7 (AH8ITV)", "when the idle timer ran out the link is in Hibernate within 1 us (defined here)"),
+        Ah8Exit => ("HCI-X16", "HCI 5.2.7 (AH8ITV)", "a request or UIC command while the link is in auto-hibernate brings the link out of Hibernate within 100 us (defined here)"),
+        McqCqEntry => ("HCI-X17", "HCI 6.2.2.1; 4.4.5 steps 6, 7", "the completion queue entry of a command holds the SQ entry's UCDBA with the SQID, RUO / RUL, PRDTO / PRDTL, the OCS and the IID, LUN and Task Tag of the command"),
+        McqPointers => ("HCI-X18", "HCI 4.4.1; 5.9.6.1; 5.9.6.9", "a fetch moves the submission queue head by one entry, a push moves the completion queue tail by one entry, both wrap at the end of their queue, and the commands sent are the head entries"),
+        McqArb => ("HCI-X19", "HCI 5.9.2 (AS); 5.2.2 (RRP, SP); 5.9.4.1 (SQPL); 4.4.5", "with strict priority the queue with the lowest SQPL (then the lowest ID) that has an entry is served first, with round robin the queues with entries are served in turn"),
+        McqMac => ("HCI-X20", "HCI 5.9.2 (MAC)", "the controller has at most MaxActiveCommand + 1 commands outstanding at the device"),
+        McqIrq => ("HCI-X21", "HCI 5.9.6.10 (TEPS); 4.4.5 step 7", "pushing a completion queue entry sets CQISy.TEPS"),
         TmComplete => ("HCI-X13", "HCI 6.3.1; 7.3", "a task management request completes with OCS = 0h, the response UPIU stored in the descriptor and UTMRLDBR cleared"),
     }
 }

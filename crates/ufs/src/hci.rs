@@ -4,6 +4,7 @@
 //! Annex A names the revisions (JESD223C = 2.1, 223D = 3.0, 223E = 4.0): multi-circular queue mode (added in 4.0) is not modelled, see
 //! `docs/ref/ufs/README.md`. All delays are "defined here" (see [`HciLat`]).
 
+use crate::mcq::{self, Mcq, MAXQ};
 use crate::mem::Mem;
 use crate::upiu::{self, tc, Upiu};
 use periph::Ps;
@@ -105,6 +106,10 @@ pub mod ocs {
     pub const INVALID: u8 = 0x0f;
 }
 
+/// Auto-hibernate (5.2.7, AHIT): the exit time of the controller (defined here) and the timer scales of AHIT.TS (000b - 101b).
+pub const AH8_EXIT_PS: Ps = 10_000_000;
+pub const AH8_SCALE_PS: [Ps; 6] = [1_000_000, 10_000_000, 100_000_000, 1_000_000_000, 10_000_000_000, 100_000_000_000];
+
 pub const NUTRS: u32 = 32;
 pub const NUTMRS: u32 = 8;
 pub const UTRD_BYTES: u64 = 32;
@@ -112,6 +117,10 @@ pub const UTMRD_BYTES: u64 = 80;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HciLat {
+    /// the time the controller needs to bring the link out of an auto-hibernate state (defined here)
+    pub ah8_exit: Ps,
+    /// extra time between the idle timer running out and the link entering Hibernate (defined here: 0)
+    pub ah8_delay: Ps,
     pub mmio: Ps,
     pub hce: Ps,
     pub uic: Ps,
@@ -121,7 +130,7 @@ pub struct HciLat {
 
 impl Default for HciLat {
     fn default() -> HciLat {
-        HciLat { mmio: 100_000, hce: 2_000_000, uic: 5_000_000, link_startup: 100_000_000, fetch: 500_000 }
+        HciLat { ah8_exit: AH8_EXIT_PS, ah8_delay: 0, mmio: 100_000, hce: 2_000_000, uic: 5_000_000, link_startup: 100_000_000, fetch: 500_000 }
     }
 }
 
@@ -160,9 +169,32 @@ pub enum HciFault {
     DataOutExtra,
     /// W2: Data Transfer Count of a DATA OUT UPIU 4 bytes above its Data Segment Length
     DataOutCount,
+    /// X14: auto-hibernate starts 1 ps before the idle timer ran out
+    Ah8Early,
+    /// X15: the idle timer runs out and the link stays up
+    Ah8Never,
+    /// X16: a request in auto-hibernate does not bring the link up
+    Ah8NoExit,
+    /// X17: the Task Tag of a completion queue entry is one too high
+    McqCqField,
+    /// X21: CQISy.TEPS is not set when an entry is pushed
+    McqNoTeps,
+    /// X18: the completion queue tail does not wrap at the end of the queue (derails the host: see `DERAILING`)
+    McqCqNoWrap,
+    /// X18: the submission queue head register runs one entry ahead of the fetches
+    McqHeadSkip,
+    /// X19: strict priority arbitration serves the queues round robin
+    McqStrictIgnored,
+    /// X19: round robin arbitration always serves the lowest queue first
+    McqRrStuck,
+    /// X20: MaxActiveCommand is ignored
+    McqMacIgnored,
 }
 
 impl HciFault {
+    /// Defects that derail the host session (the completion queue tail register does not wrap, so software reads a stale entry): they are checked
+    /// for the rule they break (`tests/boundaries.rs`) but are not part of the exact one rule per defect table.
+    pub const DERAILING: &'static [HciFault] = &[HciFault::McqCqNoWrap];
     pub const ALL: &'static [HciFault] = &[
         HciFault::HceSlow,
         HciFault::OcsWrong,
@@ -179,6 +211,15 @@ impl HciFault {
         HciFault::TmNoStore,
         HciFault::DataOutExtra,
         HciFault::DataOutCount,
+        HciFault::Ah8Early,
+        HciFault::Ah8Never,
+        HciFault::Ah8NoExit,
+        HciFault::McqCqField,
+        HciFault::McqNoTeps,
+        HciFault::McqHeadSkip,
+        HciFault::McqStrictIgnored,
+        HciFault::McqRrStuck,
+        HciFault::McqMacIgnored,
     ];
 }
 
@@ -196,6 +237,10 @@ struct Active {
     rul: u32,
     rx_bytes: u32,
     ocs: u8,
+    /// MCQ: the submission queue and the address of the SQ entry the command came from
+    mcq: Option<(u8, u64)>,
+    /// Initiator ID (EXT_IID, IID) of the command UPIU
+    iid: u8,
 }
 
 pub struct Hci {
@@ -233,6 +278,15 @@ pub struct Hci {
     mib: std::collections::BTreeMap<u32, u32>,
     pub hibernated: bool,
     pub link_up: bool,
+    /// auto-hibernate: AHIT, whether the link is in the auto-hibernate state, the times it entered and left it
+    pub ahit: u32,
+    pub ah8_in: bool,
+    ah8_waking: bool,
+    pub ah8_enters: Vec<Ps>,
+    pub ah8_exits: Vec<Ps>,
+    /// multi-circular queue mode (`mcq.rs`)
+    pub mcq: Mcq,
+    mcq_seq: u32,
     pub stats: HciStats,
     pub utpec: u32,
     /// test hooks of the controller (not defects): hold back DATA OUT generation, send one DATA OUT whose offset differs from its RTT
@@ -261,11 +315,15 @@ enum Ev {
     DispatchTm(u32),
     UicDone,
     IaTimer,
+    Ah8Enter,
+    Ah8Up,
+    McqFetch,
+    McqPush,
 }
 
 impl Hci {
     pub fn new() -> Hci {
-        let cap = (NUTMRS - 1) << 16 | (NUTRS - 1) | 1 << 24 | 1 << 29; // 64AS, LSDBS
+        let cap = (NUTMRS - 1) << 16 | (NUTRS - 1) | 1 << 24 | 1 << 23 | 1 << 30; // MCQS, 64AS, AUTOH8 (CAP bit 29 = 0: legacy single doorbell supported)
         Hci {
             fault: HciFault::None,
             lat: HciLat::default(),
@@ -301,12 +359,56 @@ impl Hci {
             mib: std::collections::BTreeMap::new(),
             hibernated: false,
             link_up: false,
+            ahit: 0,
+            ah8_in: false,
+            ah8_waking: false,
+            ah8_enters: Vec::new(),
+            ah8_exits: Vec::new(),
+            mcq: Mcq::default(),
+            mcq_seq: 0,
             stats: HciStats::default(),
             utpec: 0,
             hold_data_out: false,
             mismatch_next: false,
             held: Vec::new(),
             last_complete_at: 0,
+        }
+    }
+
+    pub(crate) fn ev_mcq_fetch(&mut self, t: Ps) {
+        self.ev(t, Ev::McqFetch);
+    }
+
+    pub(crate) fn ev_mcq_push(&mut self, t: Ps) {
+        self.ev(t, Ev::McqPush);
+    }
+
+    /// Send the command of the submission queue entry at `b` (the entry stays in host memory; its address names the command until it completes).
+    pub(crate) fn dispatch_mcq(&mut self, t: Ps, b: u64, y: u8, mem: &mut Mem) {
+        self.mcq_seq += 1;
+        self.dispatch_at(t, 0x100 + self.mcq_seq, b, Some((y, b)), mem);
+    }
+
+    /// The completion queue entry of a command of a submission queue (4.4.5 steps 6, 7; 6.2.2.1): the descriptor fields as the SQ entry holds
+    /// them, the OCS and the nexus of the command UPIU.
+    fn mcq_complete(&mut self, t: Ps, a: &Active, sq: usize, eb: u64, mem: &mut Mem, ocs_v: u8) {
+        self.mcq.active = self.mcq.active.saturating_sub(1);
+        let tag = if self.fault == HciFault::McqCqField { a.tag.wrapping_add(1) } else { a.tag };
+        let e = [
+            (mem.r32(eb + 16) & !0x7f) | sq as u32,
+            mem.r32(eb + 20),
+            mem.r32(eb + 24),
+            mem.r32(eb + 28),
+            u32::from(ocs_v),
+            u32::from(a.iid) << 16 | u32::from(a.lun) << 8 | u32::from(tag),
+            0,
+            0,
+        ];
+        let cq = self.mcq.sq[sq].cqid;
+        self.mcq.wait.push((cq, e));
+        self.mcq_push(t, mem);
+        if self.mcq.sq.iter().any(|s| s.en && !s.stop && s.hp != s.tp) {
+            self.mcq_kick(t);
         }
     }
 
@@ -317,7 +419,7 @@ impl Hci {
 
     /// Interrupt output: IS & IE (5.3.1: the interrupt is asserted while an enabled status bit is set).
     pub fn irq(&self) -> bool {
-        self.is & self.ie != 0
+        (self.is | self.mcq_is()) & self.ie != 0
     }
 
     pub fn next_event(&self) -> Option<Ps> {
@@ -325,16 +427,18 @@ impl Hci {
     }
 
     // ---------------------------------------------------------------------------------------------------------------- registers
-    pub fn mmio_read(&mut self, _t: Ps, off: u32) -> u32 {
+    pub fn mmio_read(&mut self, t: Ps, off: u32) -> u32 {
+        // 5.2.7: the idle timer is stopped by software accesses to the host controller registers
+        self.ah8_arm(t);
         match off {
             reg::CAP => self.cap,
-            reg::MCQCAP => 0,
+            reg::MCQCAP => (MAXQ as u32 - 1) | (mcq::QCFGPTR << 16) | 1 << 9 | 1 << 8,
             reg::VER => self.ver,
             reg::EXT_CAP => 0,
             reg::HCPID => 0x5546_0001,
             reg::HCMID => 0x0000_0c4c,
-            reg::AHIT => 0,
-            reg::IS => self.is,
+            reg::AHIT => self.ahit,
+            reg::IS => self.is | self.mcq_is(),
             reg::IE => self.ie,
             reg::HCS => self.hcs | (self.utpec << 12),
             reg::HCE => u32::from(self.hce),
@@ -353,12 +457,16 @@ impl Hci {
             reg::UCMDARG1 => self.ucmdarg[0],
             reg::UCMDARG2 => self.ucmdarg[1],
             reg::UCMDARG3 => self.ucmdarg[2],
-            _ => 0,
+            reg::CONFIG => u32::from(self.mcq.qt),
+            _ => self.mcq_read(off).unwrap_or(0),
         }
     }
 
     pub fn mmio_write(&mut self, t: Ps, off: u32, v: u32) {
         let ready = self.hce;
+        let tail = (0..MAXQ).any(|y| off == mcq::sqdao(y) + 4);
+        let wake = ready && (matches!(off, reg::UTRLDBR | reg::UTMRLDBR) && v != 0 || off == reg::UICCMD || tail) && self.ah8_in;
+        let extra = if wake { self.ah8_wake(t) } else { 0 };
         match off {
             reg::HCE => {
                 let en = v & 1 != 0;
@@ -369,8 +477,9 @@ impl Hci {
                     self.ev(t + self.lat.hce, Ev::HceDown);
                 }
             }
+            reg::AHIT if ready => self.ahit = v & 0x1fff,
             reg::IS if ready => self.is &= !v,
-            reg::IE if ready => self.ie = v & 0x3_1fff,
+            reg::IE if ready => self.ie = v & 0x3b_1fff,
             reg::UTRIACR if ready => {
                 if v & (1 << 24) != 0 {
                     self.ia_thr = (v >> 8) & 0x1f;
@@ -399,14 +508,20 @@ impl Hci {
                 self.utrlrsr = run && self.hcs & hcsb::UTRLRDY != 0;
             }
             reg::UTMRLRSR if ready => self.utmrlrsr = v & 1 != 0 && self.hcs & hcsb::UTMRLRDY != 0,
-            reg::UTRLDBR if ready && self.utrlrsr => {
+            reg::CONFIG if ready => {
+                // 5.9.1: no pending task when the queue type changes (a write with requests outstanding is ignored: defined here)
+                if self.utrldbr == 0 && self.mcq.active == 0 {
+                    self.mcq.qt = v & 1 != 0;
+                }
+            }
+            reg::UTRLDBR if ready && self.utrlrsr && !self.mcq.qt => {
                 let new = v & !self.utrldbr;
                 self.utrldbr |= new;
                 for s in 0..NUTRS {
                     if new >> s & 1 != 0 {
                         // the controller dispatches in slot order (5.4.3)
                         let k = if self.fault == HciFault::DispatchReverse { 32 - s } else { s + 1 };
-                        self.ev(t + self.lat.fetch * u64::from(k), Ev::Dispatch(s));
+                        self.ev(t + extra + self.lat.fetch * u64::from(k), Ev::Dispatch(s));
                     }
                 }
             }
@@ -415,7 +530,7 @@ impl Hci {
                 self.utmrldbr |= new;
                 for s in 0..NUTMRS {
                     if new >> s & 1 != 0 {
-                        self.ev(t + self.lat.fetch * u64::from(s + 1), Ev::DispatchTm(s));
+                        self.ev(t + extra + self.lat.fetch * u64::from(s + 1), Ev::DispatchTm(s));
                     }
                 }
             }
@@ -447,13 +562,53 @@ impl Hci {
                     uic::DME_LINKSTARTUP => self.lat.link_startup,
                     _ => self.lat.uic,
                 };
-                self.ev(t + d, Ev::UicDone);
+                self.ev(t + extra + d, Ev::UicDone);
             }
             reg::UCMDARG1 if ready => self.ucmdarg[0] = v,
             reg::UCMDARG2 if ready => self.ucmdarg[1] = v,
             reg::UCMDARG3 if ready => self.ucmdarg[2] = v,
+            _ if ready && self.mcq_write(t + extra, off, v) => {}
             _ => {}
         }
+        self.ah8_arm(t);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- auto-hibernate (5.2.7)
+    /// The idle timer value in ps: AHIT.AH8ITV x the scale of AHIT.TS; None when disabled (AH8ITV 0, reserved scale).
+    pub fn ah8_timer(&self) -> Option<Ps> {
+        let (itv, ts) = (u64::from(self.ahit & 0x3ff), (self.ahit >> 10 & 7) as usize);
+        (itv != 0 && ts < AH8_SCALE_PS.len()).then(|| itv * AH8_SCALE_PS[ts])
+    }
+
+    /// The conditions that start the idle timer: no task management request, no UIC command, no transfer request outstanding (legacy mode).
+    pub fn ah8_idle(&self) -> bool {
+        self.utmrldbr == 0 && self.utrldbr == 0 && self.hcs & hcsb::UCRDY != 0 && self.hce && self.mcq_idle()
+    }
+
+    /// (Re)start the idle timer at `t` when the idle conditions hold (any register access restarts it), cancel it otherwise.
+    fn ah8_arm(&mut self, t: Ps) {
+        self.events.retain(|e| !matches!(e.2, Ev::Ah8Enter));
+        if self.ah8_in || self.hibernated || !self.link_up || !self.ah8_idle() || self.fault == HciFault::Ah8Never {
+            return;
+        }
+        if let Some(d) = self.ah8_timer() {
+            let at = if self.fault == HciFault::Ah8Early { t + d - 1 } else { t + d + self.lat.ah8_delay };
+            self.ev(at, Ev::Ah8Enter);
+        }
+    }
+
+    /// A request or a UIC command while in auto-hibernate: the link comes up first (the extra time is the controller's exit latency).
+    fn ah8_wake(&mut self, t: Ps) -> Ps {
+        if self.fault == HciFault::Ah8NoExit {
+            return 1 << 60;
+        }
+        if self.ah8_waking {
+            return self.lat.ah8_exit;
+        }
+        self.ah8_waking = true;
+        self.ah8_exits.push(t + self.lat.ah8_exit);
+        self.ev(t + self.lat.ah8_exit, Ev::Ah8Up);
+        self.lat.ah8_exit
     }
 
     fn set_is(&mut self, bits: u32) {
@@ -479,6 +634,19 @@ impl Hci {
                 Ev::UicDone => self.uic_done(et),
                 Ev::Dispatch(s) => self.dispatch(et, s, mem),
                 Ev::DispatchTm(s) => self.dispatch_tm(et, s, mem),
+                Ev::Ah8Up => {
+                    self.ah8_in = false;
+                    self.ah8_waking = false;
+                    self.ah8_arm(et);
+                }
+                Ev::McqFetch => self.mcq_fetch(et, mem),
+                Ev::McqPush => self.mcq_push(et, mem),
+                Ev::Ah8Enter => {
+                    if self.ah8_idle() && self.ah8_timer().is_some() {
+                        self.ah8_in = true;
+                        self.ah8_enters.push(et);
+                    }
+                }
                 Ev::IaTimer => {
                     self.ia_timer_at = None;
                     self.stats.ia_timer_fires += 1;
@@ -511,10 +679,14 @@ impl Hci {
         self.tm_dispatched = 0;
         self.link_up = false;
         self.utpec = 0;
+        self.ahit = 0;
+        self.ah8_in = false;
+        self.ah8_waking = false;
+        self.mcq = Mcq::default();
         self.events.retain(|e| matches!(e.2, Ev::HceUp | Ev::HceDown));
     }
 
-    fn uic_done(&mut self, _t: Ps) {
+    fn uic_done(&mut self, t: Ps) {
         let op = (self.uiccmd & 0xff) as u8;
         let a1 = self.ucmdarg[0];
         let mut code = 0u32;
@@ -551,6 +723,7 @@ impl Hci {
         if self.fault != HciFault::UicNoUccs {
             self.set_is(isb::UCCS);
         }
+        self.ah8_arm(t);
     }
 
     fn read_prdt(&self, mem: &Mem, ucd: u64, prdto: u32, prdtl: u32) -> Vec<(u64, u32)> {
@@ -566,6 +739,15 @@ impl Hci {
     }
 
     fn complete(&mut self, t: Ps, a: &Active, mem: &mut Mem, regular: bool, ocs_v: u8) {
+        self.complete_inner(t, a, mem, regular, ocs_v);
+        self.ah8_arm(t);
+    }
+
+    fn complete_inner(&mut self, t: Ps, a: &Active, mem: &mut Mem, regular: bool, ocs_v: u8) {
+        if let Some((y, eb)) = a.mcq {
+            self.mcq_complete(t, a, y as usize, eb, mem, ocs_v);
+            return;
+        }
         if a.tm {
             let b = self.utmrlba + UTMRD_BYTES * u64::from(a.slot);
             let dw2 = mem.r32(b + 8) & !0xff | u32::from(ocs_v);
@@ -626,6 +808,11 @@ impl Hci {
         }
         self.dispatched |= 1 << s;
         let b = self.utrlba + UTRD_BYTES * u64::from(s);
+        self.dispatch_at(t, s, b, None, mem);
+    }
+
+    /// Fetch the UTRD at `b` (a slot of the legacy list or an entry of a submission queue `mcq`) and send its command.
+    fn dispatch_at(&mut self, t: Ps, s: u32, b: u64, mcq: Option<(u8, u64)>, mem: &mut Mem) {
         let dw0 = mem.r32(b);
         let ct = dw0 >> 28;
         let dd = (dw0 >> 25) & 3;
@@ -634,7 +821,12 @@ impl Hci {
         let rul = mem.r32(b + 24) & 0xffff;
         let prdto = mem.r32(b + 28) >> 16;
         let prdtl = mem.r32(b + 28) & 0xffff;
-        let mut a = Active { slot: s, tm: false, tag: 0, lun: 0, code: 0, prdt: Vec::new(), edtl: 0, ucd, ruo, rul, rx_bytes: 0, ocs: ocs::SUCCESS };
+        let mut a = Active { slot: s, tm: false, tag: 0, lun: 0, code: 0, prdt: Vec::new(), edtl: 0, ucd, ruo, rul, rx_bytes: 0, ocs: ocs::SUCCESS, mcq, iid: 0 };
+        if ct == 0xf && mcq.is_some() {
+            // 6.1.1 (CT = Fh): a nullified UTRD, valid in MCQ mode only, is answered with OCS = ABORTED
+            self.complete(t, &a, mem, true, ocs::ABORTED);
+            return;
+        }
         if ct != 1 {
             self.complete(t, &a, mem, true, ocs::INVALID_COMMAND_TABLE);
             return;
@@ -650,6 +842,7 @@ impl Hci {
         let bytes = mem.vec(ucd, total);
         a.tag = u.tag;
         a.lun = u.lun;
+        a.iid = u.ext_iid() << 4 | u.iid();
         a.code = u.code();
         a.edtl = if u.code() == tc::COMMAND { u.edtl() } else { 0 };
         a.prdt = self.read_prdt(mem, ucd, prdto, prdtl);
@@ -665,7 +858,7 @@ impl Hci {
         let b = self.utmrlba + UTMRD_BYTES * u64::from(s);
         let bytes = mem.vec(b + 16, 32);
         let u = Upiu::parse(&bytes).unwrap();
-        self.active.push(Active { slot: s, tm: true, tag: u.tag, lun: u.lun, code: u.code(), prdt: Vec::new(), edtl: 0, ucd: b, ruo: 0, rul: 0, rx_bytes: 0, ocs: 0 });
+        self.active.push(Active { slot: s, tm: true, tag: u.tag, lun: u.lun, code: u.code(), prdt: Vec::new(), edtl: 0, ucd: b, ruo: 0, rul: 0, rx_bytes: 0, ocs: 0, mcq: None, iid: 0 });
         self.tx.push((t, bytes));
     }
 

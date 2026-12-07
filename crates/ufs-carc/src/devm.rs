@@ -28,7 +28,7 @@ pub fn rev_of(init: &Init<'_>) -> Rev {
 impl Foreign for UfsDev {
     const CLOCKED: bool = true;
     fn new(init: &Init<'_>) -> Self {
-        let mut dev = Device::new(DevCfg { rev: rev_of(init), ..DevCfg::default() });
+        let mut dev = Device::new(DevCfg { rev: rev_of(init), rpmb_adv: init.test_plusarg("UFS_RPMB_ADV"), ..DevCfg::default() });
         if let Some(n) = init.plusarg("UFS_DEVFAULT=") {
             dev.fault = ufs::find_fault(DevFault::ALL, n).unwrap_or_else(|| panic!("ufs: unknown +UFS_DEVFAULT={n}"));
         }

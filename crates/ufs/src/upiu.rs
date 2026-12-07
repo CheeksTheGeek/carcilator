@@ -67,6 +67,7 @@ pub mod tmf {
     pub const QUERY_TASK_SET: u8 = 0x81;
     pub const ALL: [u8; 6] = [ABORT_TASK, ABORT_TASK_SET, CLEAR_TASK_SET, LU_RESET, QUERY_TASK, QUERY_TASK_SET];
     pub const SR_COMPLETE: u8 = 0x00;
+    pub const SR_NOT_SUPPORTED: u8 = 0x04;
     pub const SR_FAILED: u8 = 0x05;
     pub const SR_SUCCEEDED: u8 = 0x08;
     pub const SR_INCORRECT_LUN: u8 = 0x09;
@@ -263,7 +264,7 @@ impl Upiu {
     // ---- TASK MANAGEMENT (Tables 10.27, 10.30)
     pub fn tm_req(tag: u8, lun: u8, func: u8, p1: u32, p2: u32, p3: u32) -> Upiu {
         let mut u = Upiu::new(tc::TM_REQ, lun, tag);
-        u.b6 = func;
+        u.b5 = func;
         u.tsf[0..4].copy_from_slice(&p1.to_be_bytes());
         u.tsf[4..8].copy_from_slice(&p2.to_be_bytes());
         u.tsf[8..12].copy_from_slice(&p3.to_be_bytes());
@@ -277,8 +278,9 @@ impl Upiu {
         u.tsf[3] = service;
         u
     }
+    /// Task Management Function: byte 5 (Table 10.3, 10.6.2 m; Table 10.27).
     pub fn tm_func(&self) -> u8 {
-        self.b6
+        self.b5
     }
     pub fn tm_p(&self, i: usize) -> u32 {
         u32::from_be_bytes([self.tsf[4 * i], self.tsf[4 * i + 1], self.tsf[4 * i + 2], self.tsf[4 * i + 3]])
@@ -288,11 +290,11 @@ impl Upiu {
     }
 
     // ---- QUERY (Tables 10.33, 10.35, 10.48 and the per opcode tables)
-    /// Query Request: byte 6 Query Function, TSF byte 0 opcode, OSF[0..2] = IDN, INDEX, SELECTOR; `p16` = OSF[3..5] (LENGTH at bytes 18..19 for
+    /// Query Request: byte 5 Query Function (Tables 10.3, 10.33), TSF byte 0 opcode, OSF[0..2] = IDN, INDEX, SELECTOR; `p16` = OSF[3..5] (LENGTH at bytes 18..19 for
     /// descriptors); `val` = bytes 16..23 for attributes (VALUE 64 bits at 16..23).
     pub fn query_req(tag: u8, func: u8, op: u8, idn: u8, index: u8, sel: u8) -> Upiu {
         let mut u = Upiu::new(tc::QUERY_REQ, 0, tag);
-        u.b6 = func;
+        u.b5 = func;
         u.tsf[0] = op;
         u.tsf[1] = idn;
         u.tsf[2] = index;
@@ -301,16 +303,18 @@ impl Upiu {
     }
     pub fn query_resp(req: &Upiu, code: u8) -> Upiu {
         let mut u = Upiu::new(tc::QUERY_RESP, 0, req.tag);
-        u.b6 = req.b6;
-        u.b7 = code;
+        u.b5 = req.b5;
+        u.b6 = code;
         u.tsf[0..4].copy_from_slice(&req.tsf[0..4]);
         u
     }
+    /// Query Function: byte 5 of a QUERY REQUEST and of the QUERY RESPONSE that echoes it (Tables 10.33, 10.46).
     pub fn q_func(&self) -> u8 {
-        self.b6
+        self.b5
     }
+    /// Query Response code: byte 6 of the QUERY RESPONSE (Table 10.46).
     pub fn q_resp(&self) -> u8 {
-        self.b7
+        self.b6
     }
     pub fn q_op(&self) -> u8 {
         self.tsf[0]

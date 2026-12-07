@@ -39,6 +39,8 @@ pub struct DevCfg {
     pub lus: Vec<LuCfg>,
     pub lat: Lat,
     pub rpmb_key_programmed: bool,
+    /// RPMB mode: Advanced RPMB (EHS, 12.4.5) when set, Normal RPMB otherwise (bRPMBRegionEnable bit 4 of the RPMB Unit Descriptor, 12.4.1)
+    pub rpmb_adv: bool,
 }
 
 impl Default for DevCfg {
@@ -48,6 +50,7 @@ impl Default for DevCfg {
             lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }],
             lat: Lat::default(),
             rpmb_key_programmed: false,
+            rpmb_adv: false,
         }
     }
 }
@@ -191,6 +194,22 @@ pub enum DevFault {
     RpmbKeyTwice,
     /// R8: an authenticated read returns zeroes
     RpmbReadStale,
+    /// R9: a Secure Write Protect Configuration Block with invalid parameters is accepted
+    RpmbSwpAcceptsInvalid,
+    /// R10: the Secure Write Protect Configuration Block read returns no entries
+    RpmbSwpReadWrong,
+    /// R11: a write to a Secure Write Protect area with WPF = 1 succeeds
+    RpmbSwpNotEnforced,
+    /// R12: a P-type entry keeps its WPF across a hardware reset
+    RpmbSwpPtypeKept,
+    /// R13: the purge is over at once (the status never reads 'in progress')
+    RpmbPurgeInstant,
+    /// R14: an authenticated read / write is accepted while a purge is in progress
+    RpmbPurgeAuthAllowed,
+    /// R15: a request of the other RPMB mode is accepted
+    RpmbModeAccepted,
+    /// R16: the Advanced RPMB response carries a wrong EHS header
+    RpmbAdvEhsBad,
 }
 
 impl DevFault {
@@ -262,6 +281,14 @@ impl DevFault {
         DevFault::RpmbNoAddressCheck,
         DevFault::RpmbKeyTwice,
         DevFault::RpmbReadStale,
+        DevFault::RpmbSwpAcceptsInvalid,
+        DevFault::RpmbSwpReadWrong,
+        DevFault::RpmbSwpNotEnforced,
+        DevFault::RpmbSwpPtypeKept,
+        DevFault::RpmbPurgeInstant,
+        DevFault::RpmbPurgeAuthAllowed,
+        DevFault::RpmbModeAccepted,
+        DevFault::RpmbAdvEhsBad,
     ];
 }
 
@@ -325,6 +352,8 @@ pub struct Device {
     power_mode: u8,
     pm_done_at: Option<(Ps, u8)>,
     pub rpmb: Rpmb,
+    /// the EHS of the next RESPONSE UPIU (an Advanced RPMB response)
+    resp_ehs: Option<Vec<u8>>,
     config_desc: Vec<Vec<u8>>,
     pub stats: Stats,
 }
@@ -362,12 +391,15 @@ impl Device {
             power_mode: pm::ACTIVE,
             pm_done_at: None,
             rpmb: Rpmb::new(),
+            resp_ehs: None,
             config_desc: vec![vec![0u8; 0xe6]; 4],
             stats: Stats::default(),
             fault: DevFault::None,
             now: 0,
             cfg,
         };
+        let caps: Vec<u64> = d.cfg.lus.iter().map(|l| if l.enabled { l.blocks } else { 0 }).collect();
+        d.rpmb.set_lus(caps);
         d.reset(0, ResetKind::PowerOn);
         d.stats.resets = 0;
         d
@@ -399,7 +431,11 @@ impl Device {
         }
         self.power_mode = pm::ACTIVE;
         self.attrs.insert(ATTR_CURRENT_POWER_MODE, u64::from(pm::ACTIVE));
+        self.rpmb.d = self.rpmb_defect();
         self.rpmb.reset();
+        if kind != ResetKind::EndPoint {
+            self.rpmb.power_reset();
+        }
         self.pm_done_at = None;
         self.init_done_at = None;
         self.tasks.clear();
@@ -578,11 +614,11 @@ impl Device {
                 _ => self.q_write_desc(idn, idx, sel, u),
             }
         };
-        r.b7 = code;
+        r.b6 = code;
         match self.fault {
             DevFault::QueryEcho => r.tsf[1] ^= 1,
-            DevFault::QueryCode => r.b7 = 0x10,
-            DevFault::QueryFails if opc == qop::READ_FLAG && idn == 0x04 => r.b7 = qr::GENERAL_FAILURE,
+            DevFault::QueryCode => r.b6 = 0x10,
+            DevFault::QueryFails if opc == qop::READ_FLAG && idn == 0x04 => r.b6 = qr::GENERAL_FAILURE,
             _ => {}
         }
         if code == qr::SUCCESS && opc == qop::READ_FLAG {
@@ -790,6 +826,10 @@ impl Device {
         let status = if self.fault == DevFault::StatusBogus && self.stats.commands == 3 { 0x0a } else { status };
         let sn = if self.fault == DevFault::SenseMissing && status == upiu::ST_CHECK { None } else { sn };
         let mut r = Upiu::response(cmd, status, o, uf, residual, sn.as_ref());
+        if let Some(e) = self.resp_ehs.take() {
+            r.ehs_len = (e.len() / 32) as u8;
+            r.ehs = e;
+        }
         match self.fault {
             DevFault::DevInfoBit => r.dev_info = 0x80,
             DevFault::ResponseDd => r.b0 |= 0x40,
@@ -805,12 +845,20 @@ impl Device {
         self.emit(t, r);
     }
 
+    /// A RESPONSE UPIU with SCSI status GOOD: `respond` builds sense data for CHECK CONDITION only, so the sense key and ASC of a GOOD status are not
+    /// arguments (they would be dead parameters).
+    fn respond_good(&mut self, t: Ps, cmd: &Upiu, o: bool, uf: bool, residual: u32) {
+        self.respond(t, cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, residual);
+    }
+
     fn check(&mut self, t: Ps, cmd: &Upiu, key: u8, a: (u8, u8)) {
         self.respond(t, cmd, upiu::ST_CHECK, key, a, false, false, 0);
     }
 
     fn command(&mut self, t: Ps, u: &Upiu) {
         self.stats.commands += 1;
+        self.rpmb.d = self.rpmb_defect();
+        self.rpmb.now = t;
         let l = self.cfg.lat;
         let start = (t + l.cmd).max(self.busy_until);
         // 10.7.10: an incorrect Command Set Type is answered with a RESPONSE UPIU whose Data Segment is empty
@@ -860,7 +908,7 @@ impl Device {
             };
             if !allowed.contains(&opc) {
                 if self.fault == DevFault::WlunAccepts && w == WLUN_REPORT && opc == op::READ10 {
-                    self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, u.flag_r(), u.edtl());
+                    self.respond_good(start, u, false, u.flag_r(), u.edtl());
                     return;
                 }
                 self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
@@ -869,7 +917,7 @@ impl Device {
         }
         if !scsi::is_known(opc) {
             if self.fault == DevFault::UnsupportedOk {
-                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(start, u, false, false, 0);
                 return;
             }
             self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
@@ -894,7 +942,7 @@ impl Device {
                 self.data_in_resp(start, u, d);
             }
             op::TEST_UNIT_READY | op::SEND_DIAGNOSTIC | op::PREFETCH10 | op::PREFETCH16 | op::VERIFY10 | op::SYNC_CACHE10 | op::SYNC_CACHE16 | op::FORMAT_UNIT => {
-                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(start, u, false, false, 0);
             }
             op::READ_CAPACITY10 | op::READ_CAPACITY16 => {
                 let LunKind::Unit(i) = kind else {
@@ -970,7 +1018,7 @@ impl Device {
                 self.data_in_resp(start, u, d);
             }
             op::SECURITY_IN | op::SECURITY_OUT => self.cmd_security(start, u),
-            _ => self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0),
+            _ => self.respond_good(start, u, false, false, 0),
         }
     }
 
@@ -1002,7 +1050,7 @@ impl Device {
         } else {
             (false, false, 0)
         };
-        self.respond(ts, cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(ts, cmd, o, uf, res);
     }
 
     fn rw_range(&mut self, t: Ps, u: &Upiu, i: usize) -> Option<(u64, u32)> {
@@ -1086,7 +1134,7 @@ impl Device {
             (false, false, 0)
         };
         self.busy_until = self.busy_until.max(ts);
-        self.respond(ts + 1, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(ts + 1, u, o, uf, res);
     }
 
     fn cmd_write(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
@@ -1094,13 +1142,18 @@ impl Device {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
             return;
         };
-        let Some((_lba, n)) = self.rw_range(t, u, i) else { return };
+        let Some((lba, n)) = self.rw_range(t, u, i) else { return };
         self.stats.writes += 1;
+        if n > 0 && self.rpmb.write_protected(i, lba, u64::from(n)) {
+            // 12.4.3.1 e: a write to a Secure Write Protect area with WPF = 1 is terminated with CHECK CONDITION, DATA PROTECT, WRITE PROTECTED
+            self.check(t, u, sk::DATA_PROTECT, asc::WRITE_PROTECTED);
+            return;
+        }
         let edtl = u.edtl();
         let need = n * BLOCK;
         if n == 0 || !u.flag_w() {
             let (o, uf, res) = (false, false, 0);
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+            self.respond_good(t, u, o, uf, res);
             return;
         }
         let total = need.min(edtl);
@@ -1156,13 +1209,23 @@ impl Device {
         if self.fault == DevFault::ResponseEarly && self.tasks[k].got > 0 && !self.tasks[k].outstanding.is_empty() && !self.tasks[k].mismatch {
             let tk = self.tasks.remove(k);
             let cmd = tk.cmd.clone();
-            self.respond(t + self.cfg.lat.cmd, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t + self.cfg.lat.cmd, &cmd, false, false, 0);
+            self.issue_waiting_rtts(t + self.cfg.lat.cmd);
             return;
         }
         let tk = &self.tasks[k];
         if tk.outstanding.is_empty() && (tk.mismatch || tk.got >= tk.edtl) {
             let tk = self.tasks.remove(k);
             self.finish_write(t, tk);
+        }
+        self.issue_waiting_rtts(t + self.cfg.lat.cmd);
+    }
+
+    /// A READY TO TRANSFER slot is free again (a DATA OUT UPIU answered one, or its task ended): the writes that waited for one, oldest first, get theirs
+    /// (10.7.13 rule 2 bounds the number outstanding, it does not let a write wait for ever).
+    fn issue_waiting_rtts(&mut self, t: Ps) {
+        for k in 0..self.tasks.len() {
+            self.issue_rtts(t, k);
         }
     }
 
@@ -1179,10 +1242,17 @@ impl Device {
             self.emit(t + self.cfg.lat.cmd, r);
             return;
         }
+        if tk.rpmb && cmd.ehs_len != 0 {
+            let Some(mut m) = crate::rpmb::adv_from_ehs(&cmd.ehs, Vec::new()) else { return };
+            m.data = tk.buf.clone();
+            let o = self.rpmb.adv_request(&m);
+            self.adv_respond(t + self.cfg.lat.write_block, &cmd, o, false);
+            return;
+        }
         if tk.rpmb {
             let frames: Vec<crate::rpmb::Frame> = tk.buf.chunks_exact(crate::rpmb::FRAME).map(|c| { let mut f = crate::rpmb::frame(); f.copy_from_slice(c); f }).collect();
             self.rpmb.request(&frames);
-            self.respond(t + self.cfg.lat.write_block, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t + self.cfg.lat.write_block, &cmd, false, false, 0);
             return;
         }
         let LunKind::Unit(i) = self.lun_kind(cmd.lun) else { return };
@@ -1204,7 +1274,7 @@ impl Device {
         let edtl = cmd.edtl();
         let need = n * BLOCK;
         let (o, uf, res) = if edtl > need { (false, true, edtl - need) } else if edtl < need { (true, false, need - edtl) } else { (false, false, 0) };
-        self.respond(done, &cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(done, &cmd, o, uf, res);
     }
 
     fn cmd_ssu(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
@@ -1214,7 +1284,7 @@ impl Device {
         let immed = cdb[1] & 1 != 0;
         let LunKind::Well(WLUN_DEVICE) = kind else {
             // other logical units: start / stop the LU, the power condition may be ignored (7.4.2)
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         };
         let target = match pc {
@@ -1227,12 +1297,12 @@ impl Device {
         // Table 7.5: power condition 4h (UFS-DeepSleep) is accepted in Active and UFS-Sleep, with IMMED = 0 only (7.4.1.10.11)
         if pc == 4 && !immed && matches!(self.power_mode, pm::ACTIVE | pm::IDLE | pm::SLEEP) {
             let done = t + self.cfg.lat.ssu;
-            self.respond(done, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(done, u, false, false, 0);
             self.pending_deep = Some(done);
             return;
         }
         if self.fault == DevFault::SsuAcceptsAll && pc > 3 {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         let ok = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3));
@@ -1241,7 +1311,7 @@ impl Device {
             return;
         };
         if self.fault == DevFault::SsuNoEffect {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         // 7.4.1.10.11: IMMED = 0: the response is sent when the target power mode is reached
@@ -1251,15 +1321,12 @@ impl Device {
         self.pm_done_at = Some((done, post));
         self.busy_until = self.busy_until.max(done);
         let when = if immed { t } else { done };
-        self.respond(when, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+        self.respond_good(when, u, false, false, 0);
     }
 
-    /// SECURITY PROTOCOL OUT / IN on the RPMB well known logical unit (12.4.6, 12.4.7): requests go in with OUT, responses come out with IN.
-    fn cmd_security(&mut self, t: Ps, u: &Upiu) {
-        let cdb = u.cdb();
-        let len = u32::from_be_bytes([cdb[6], cdb[7], cdb[8], cdb[9]]);
+    fn rpmb_defect(&self) -> crate::rpmb::Defect {
         let f = self.fault;
-        self.rpmb.d = crate::rpmb::Defect {
+        crate::rpmb::Defect {
             mac_bad: f == DevFault::RpmbMacBad,
             counter_stuck: f == DevFault::RpmbCounterStuck,
             nonce_lost: f == DevFault::RpmbNonceLost,
@@ -1268,10 +1335,34 @@ impl Device {
             no_address_check: f == DevFault::RpmbNoAddressCheck,
             key_twice: f == DevFault::RpmbKeyTwice,
             read_stale: f == DevFault::RpmbReadStale,
-        };
-        // the SECURITY PROTOCOL must be ECh (JEDEC UFS), the protocol specific field 0001h (RPMB region 0), the length a multiple of 512
-        if cdb[1] != 0xec || cdb[2] != 0 || cdb[3] != 1 || len % 512 != 0 {
+            swp_accepts_invalid: f == DevFault::RpmbSwpAcceptsInvalid,
+            swp_read_wrong: f == DevFault::RpmbSwpReadWrong,
+            swp_not_enforced: f == DevFault::RpmbSwpNotEnforced,
+            swp_ptype_kept: f == DevFault::RpmbSwpPtypeKept,
+            purge_instant: f == DevFault::RpmbPurgeInstant,
+            purge_auth_allowed: f == DevFault::RpmbPurgeAuthAllowed,
+        }
+    }
+
+    /// SECURITY PROTOCOL OUT / IN on the RPMB well known logical unit (12.4.6, 12.4.7): requests go in with OUT, responses come out with IN.
+    fn cmd_security(&mut self, t: Ps, u: &Upiu) {
+        let cdb = u.cdb();
+        let len = u32::from_be_bytes([cdb[6], cdb[7], cdb[8], cdb[9]]);
+        // a request of the mode the device is not configured for is answered with ILLEGAL REQUEST (12.4.1); the Advanced request carries its message in the EHS
+        let adv_req = u.ehs_len != 0;
+        let adv = if self.fault == DevFault::RpmbModeAccepted { adv_req } else { self.cfg.rpmb_adv };
+        // the SECURITY PROTOCOL must be ECh (JEDEC UFS), the protocol specific field 0001h (RPMB region 0), the length a multiple of 512 (4 KB in Advanced mode)
+        let unit = if adv { 4096 } else { 512 };
+        if cdb[1] != 0xec || cdb[2] != 0 || cdb[3] != 1 || len % unit != 0 {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        }
+        if adv_req != adv {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        }
+        if adv {
+            self.cmd_security_adv(t, u, len);
             return;
         }
         if cdb[0] == op::SECURITY_IN {
@@ -1282,13 +1373,53 @@ impl Device {
         }
         let total = len.min(u.edtl());
         if !u.flag_w() || total == 0 {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, rpmb: true };
         self.tasks.push(task);
         let k = self.tasks.len() - 1;
         self.issue_rtts(t, k);
+    }
+
+    /// Advanced RPMB (12.4.5, 12.4.7.4): the request message is in the EHS of the COMMAND UPIU, data travels in DATA OUT / DATA IN, the response
+    /// message comes back in the EHS of the RESPONSE UPIU.
+    fn cmd_security_adv(&mut self, t: Ps, u: &Upiu, len: u32) {
+        let cdb = u.cdb();
+        let Some(mut m) = crate::rpmb::adv_from_ehs(&u.ehs, Vec::new()) else {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        };
+        if cdb[0] == op::SECURITY_IN {
+            let o = self.rpmb.adv_request(&m);
+            self.adv_respond(t, u, o, true);
+            return;
+        }
+        let total = len.min(u.edtl());
+        if total == 0 || !u.flag_w() {
+            m.data = Vec::new();
+            let o = self.rpmb.adv_request(&m);
+            self.adv_respond(t + self.cfg.lat.write_block, u, o, false);
+            return;
+        }
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, rpmb: true };
+        self.tasks.push(task);
+        let k = self.tasks.len() - 1;
+        self.issue_rtts(t, k);
+    }
+
+    /// Deliver an Advanced RPMB response message: DATA IN for a read, the meta information and MAC in the EHS of the RESPONSE.
+    fn adv_respond(&mut self, t: Ps, u: &Upiu, o: crate::rpmb::Msg, data_in: bool) {
+        let mut e = crate::rpmb::adv_ehs(&o);
+        if self.fault == DevFault::RpmbAdvEhsBad {
+            e[0] = 3;
+        }
+        self.resp_ehs = Some(e);
+        if data_in && !o.data.is_empty() {
+            self.data_in_resp(t, u, o.data);
+        } else {
+            self.respond_good(t, u, false, false, 0);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------- task management (10.7.6, 10.9.8)
@@ -1335,7 +1466,7 @@ impl Device {
             // the defect: the task is not aborted and completes as if nothing had happened
             if let Some(p) = self.tasks.iter().position(|x| x.lun == lun && x.cmd.tag == tag) {
                 let tk = self.tasks.remove(p);
-                self.respond(t + self.cfg.lat.tm + PS_US, &tk.cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(t + self.cfg.lat.tm + PS_US, &tk.cmd, false, false, 0);
             }
         }
     }

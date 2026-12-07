@@ -264,7 +264,7 @@ fn both_revisions_run_the_session_clean() {
 fn a_device_of_the_other_revision_is_reported() {
     let cfg = rev_cfg(Rev::V31);
     let mut sys = Sys::new(cfg);
-    sys.chk = LinkChk::new(ChkCfg { rev: Rev::V40, lus: DevCfg::default().lus });
+    sys.chk = LinkChk::new(ChkCfg { rev: Rev::V40, lus: DevCfg::default().lus, rpmb_adv: false });
     let mut d = Drv::new(sys, 1);
     let res = session(&mut d, &opts(1));
     let _ = res;

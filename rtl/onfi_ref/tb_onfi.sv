@@ -28,6 +28,14 @@ module tb;
     else #(WAKE_HALF) wake = ~wake;
   end
 
+  // exact wake: the target and the monitor say when they next need an evaluation (`wake_at`, ps); `kick` changes at exactly that time, so the
+  // host edges and the target's outputs need not sit on the wake grid above (a request in the past or 0 is ignored)
+  wire [63:0] t_wk, m_wk;
+  logic [31:0] t_kick = 32'd0, m_kick = 32'd0;
+  integer t_kn = 0, m_kn = 0;
+  always @(t_wk) if (t_wk > $time) begin t_kn = t_kn + 1; t_kick <= #(t_wk - $time) t_kn; end
+  always @(m_wk) if (m_wk > $time) begin m_kn = m_kn + 1; m_kick <= #(m_wk - $time) m_kn; end
+
   wire ce_n, cle, ale, we_n, re_n, wp_n;
   wire [7:0] h_dq, d_dq;
   wire h_oe, d_oe, d_dqs, d_dqs_oe, rb_n;
@@ -61,7 +69,7 @@ module tb;
           .dq_i(dq), .dqs_o(h_dqs), .dqs_oe(h_dqs_oe), .dqs_i(dqs_bus), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail), .burst(burst));
 
   onfi_nand #(.WAKE_PS(2 * WAKE_HALF), .FAULT_PS(5000), .VCCQ_1V2(IFACE == 3 ? 1 : 0), .HOST_PERIOD_PS(NV_PER))
-    tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
+    tgt (.wake(wake), .kick(t_kick), .wake_at(t_wk), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
           .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .dq_o(d_dq), .dq_oe(d_oe), .dqs_o(d_dqs), .dqs_oe(d_dqs_oe), .rb_n(rb_n));
 
   // the monitor sees the target's X mask through the bus: bits of dq that are X while the target drives
@@ -73,7 +81,7 @@ module tb;
   endgenerate
 
   onfi_mon #(.WAKE_PS(2 * WAKE_HALF), .VCCQ_1V2(IFACE == 3 ? 1 : 0), .HOST_PERIOD_PS(NV_PER))
-    mon (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
+    mon (.wake(wake), .kick(m_kick), .wake_at(m_wk), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
          .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .d_dq_oe(d_oe), .d_dq_x(xm), .d_dqs_oe(d_dqs_oe), .d_rb_n(rb_n), .viol(viol));
 
   initial begin

@@ -24,7 +24,7 @@ pub enum Phase {
 pub struct Xfer {
     pub mode: Mode,
     pub phases: Vec<Phase>,
-    /// Profile 2.0 writes with latency: DS mask per data byte (true = masked, DS driven HIGH).
+    /// Profile 2.0 writes with latency: DS mask per byte of the last Out phase, the write data (true = masked, DS driven HIGH).
     pub ds_mask: Option<Vec<bool>>,
 }
 
@@ -90,6 +90,9 @@ pub struct CtlCfg {
     pub cs_ckh: Ps,
     /// Last CK falling edge to CS# HIGH.
     pub ck_csh: Ps,
+    /// Override of `ck_csh` for transactions without a data-in phase (the target drives no DS there, so a short CK-to-CS# gap can only
+    /// break tCKLCSH and never also tDSLCSH). Used by the `ckl_csh` fault of the end-to-end testbench.
+    pub ck_csh_no_ds: Option<Ps>,
     /// IO transition after a DDR sampling edge (setup = period/2 - hold).
     pub hold: Ps,
     /// IO transition after the rising sampling edge in 1S (default: the falling edge).
@@ -100,7 +103,7 @@ impl CtlCfg {
     pub fn new(grade: Grade) -> CtlCfg {
         let tm = Timing::new(grade);
         let p = tm.period_nominal();
-        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh() + 1000, hold: p / 4, sdr_hold: p / 2 }
+        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh() + 1000, ck_csh_no_ds: None, hold: p / 4, sdr_hold: p / 2 }
     }
 }
 
@@ -188,7 +191,9 @@ impl Controller {
         let mut half = 0u64; // DDR: edges used in the current cycle (0 or 1)
         let mut mask_idx = 0usize;
         let mut masks: Vec<(Ps, bool)> = vec![];
-        for ph in &x.phases {
+        // the DS write mask (Profile 2.0, JESD251D 6.10.3.5.3) covers the write data only: the last Out phase
+        let last_out = x.phases.iter().rposition(|p| matches!(p, Phase::Out(_)));
+        for (pi, ph) in x.phases.iter().enumerate() {
             // a phase change inside a cycle (odd byte count in a DDR phase) pads to the cycle boundary
             let finish_cycle = |cycle: &mut u64, half: &mut u64| {
                 if *half != 0 {
@@ -204,7 +209,7 @@ impl Controller {
                     for &b in bs {
                         let n0 = units.len();
                         self.push_bytes(&[b], x.mode, &mut cycle, &mut half, &mut units, &r, h);
-                        if let Some(m) = &x.ds_mask {
+                        if let (Some(m), true) = (&x.ds_mask, Some(pi) == last_out) {
                             let e = units.get(n0).map(|u| u.0).unwrap_or(0);
                             masks.push((e, m.get(mask_idx).copied().unwrap_or(false)));
                             mask_idx += 1;
@@ -239,16 +244,16 @@ impl Controller {
         // IO data: unit i valid around its sampling edge e_i: it changes at e_{i-1} + hold (DDR) / e_{i-1} + sdr_hold (1S)
         let mut prev_edge: Option<Ps> = None;
         for (i, &(e, v)) in units.iter().enumerate() {
-            let tc = match (x.mode, prev_edge) {
-                (Mode::S1, Some(p)) => p + c.sdr_hold,
-                (Mode::S1, None) => e - (t - h).max(1),
-                (_, Some(p)) => p + c.hold,
-                (_, None) => e - (t / 2 - c.hold),
-            };
-            // contiguous with the previous unit? otherwise the lanes were released in between
+            // contiguous with the previous unit? otherwise the lanes were released in between (a latency separates write data from the modifier)
             let contiguous = i > 0 && {
                 let pe = units[i - 1].0;
                 e - pe <= t
+            };
+            let tc = match (x.mode, prev_edge) {
+                (Mode::S1, Some(p)) if contiguous => p + c.sdr_hold,
+                (Mode::S1, _) => e - (t - h).max(1),
+                (_, Some(p)) if contiguous => p + c.hold,
+                (_, _) => e - (t / 2 - c.hold),
             };
             if !contiguous || i == 0 {
                 ev.push((tc, CEv::IoOe(lane_mask)));
@@ -285,7 +290,8 @@ impl Controller {
             self.cap = (r(cy), r(cy2 + cyc(n2)));
             let _ = n;
         }
-        let end = last_fall + c.ck_csh;
+        let target_drives_ds = x.phases.iter().any(|p| matches!(p, Phase::In(_)));
+        let end = last_fall + if target_drives_ds { c.ck_csh } else { c.ck_csh_no_ds.unwrap_or(c.ck_csh) };
         ev.push((end, CEv::Cs(true)));
         ev.push((end, CEv::End));
         ev.sort_by_key(|e| e.0);

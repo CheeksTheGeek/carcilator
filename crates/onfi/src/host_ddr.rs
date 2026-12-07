@@ -78,8 +78,10 @@ impl Host {
             r0 = r0.max(self.t as i128 + self.lim("tWPRE") + 1000);
         }
         let f0 = r0 - (self.lim("tWPRE") + k(Rule::Twpre));
-        let ds = tim.ds_name().map(|n| tim.min(n) as i128).unwrap_or(0);
-        let dh = tim.dh_name().map(|n| tim.min(n) as i128).unwrap_or(0);
+        // modes 13..22 have no tDS / tDH: DQ changes a quarter period before / after its DQS edge (mid-eye), and ONFI-D10 judges the window
+        let win = tim.dq_window_fs().map(|w| (w as i128 + 999) / 1000);
+        let ds = tim.ds_name().map(|n| tim.min(n) as i128).unwrap_or(if win.is_some() { per / 4 } else { 0 });
+        let dh = tim.dh_name().map(|n| tim.min(n) as i128).unwrap_or(if win.is_some() { per / 4 } else { 0 });
         let kds = k(Rule::TdsDq);
         let kdh = k(Rule::TdhDq);
         // edges
@@ -99,6 +101,16 @@ impl Host {
             if has(Rule::TdhDq) {
                 if let Some(pe) = prev_edge {
                     c = pe + dh + kdh;
+                }
+            }
+            if has(Rule::DqWin) {
+                // the window around the first DQS edge: DQ changes w / 2 before it and w + knob ps after the previous change
+                if let Some(w) = win {
+                    match j {
+                        0 => c = edge - w / 2,
+                        1 => c = edges[1].0 - w / 2 + w + k(Rule::DqWin),
+                        _ => {}
+                    }
                 }
             }
             if let Some(pe) = prev_edge {

@@ -168,6 +168,15 @@ impl Timing {
         ["tDS_relaxed (no training)", "tDS_relaxed", "tDS (no training)", "tDS"].into_iter().find(|n| self.has_min(n))
     }
 
+    /// Width (fs) of the DQ-stable window a data input DQS edge needs where the table has no tDS / tDH (ONFI-D10): tDS+tDH (with
+    /// training) in modes 13..15, tDIVW1 (the DQ Rx mask window, 0.48 UI) in modes 16..22.
+    pub fn dq_window_fs(&self) -> Option<Fs> {
+        if !matches!(self.iface, Iface::NvDdr2 | Iface::NvDdr3) || self.ds_name().is_some() {
+            return None;
+        }
+        self.min_fs("tDS+tDH (with training)").or_else(|| self.max_fs("tDIVW1"))
+    }
+
     pub fn dh_name(&self) -> Option<&'static str> {
         ["tDH_relaxed (no training)", "tDH_relaxed", "tDH (no training)", "tDH"].into_iter().find(|n| self.has_min(n))
     }

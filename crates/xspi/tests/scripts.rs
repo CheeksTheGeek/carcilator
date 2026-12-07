@@ -32,3 +32,18 @@ fn p2_script() {
     run_on_rig(&mut r, Script::p2(3, 6, 1 << 20, n, 6)).unwrap();
     assert_eq!(r.violations(), Vec::<String>::new());
 }
+
+/// Profile 2.0 writes with the initial latency and the DS write mask (JESD251D 6.10.3.3, 6.10.3.5.3): masked bytes are not written,
+/// the mirror of the script says which, and the checker sees no violation (the target stops driving DS in the latency, the controller drives the mask).
+#[test]
+fn p2_write_latency_script() {
+    for dbl in [false, true] {
+        let mut c = DeviceCfg::new(Profile::P2);
+        c.p2_write_latency = true;
+        c.p2_double_latency = dbl;
+        let mut r = Rig::new(c);
+        let n = r.dev.sfdp_bytes().len();
+        run_on_rig(&mut r, Script::p2_wl(7, 10, 1 << 20, n, if dbl { 12 } else { 6 })).unwrap();
+        assert_eq!(r.violations(), Vec::<String>::new(), "double latency {dbl}");
+    }
+}

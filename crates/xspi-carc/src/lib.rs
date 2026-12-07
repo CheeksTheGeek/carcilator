@@ -106,7 +106,7 @@ impl Foreign for XspiController {
         let seed = init.plusarg("XSPI_SEED=").and_then(|v| v.parse().ok()).unwrap_or(seed);
         let n = init.plusarg("XSPI_N=").and_then(|v| v.parse().ok()).unwrap_or(n);
         // the SFDP image of the target is compared with the model's default image of the same geometry
-        let prof = if script == 2 { Profile::P2 } else { Profile::P1 };
+        let prof = if script == 2 || script == 4 { Profile::P2 } else { Profile::P1 };
         let dev = Device::new({
             let mut c = DeviceCfg::new(prof);
             c.size_log2 = size.trailing_zeros();
@@ -116,6 +116,7 @@ impl Foreign for XspiController {
         let mut s = match script {
             1 => Script::p1(seed, n, Mode::Q4, size, sfdp.len()),
             2 => Script::p2(seed, n, size, sfdp.len(), param(init, "LAT", 6) as u32),
+            4 => Script::p2_wl(seed, n, size, sfdp.len(), param(init, "LAT", 6) as u32),
             3 => Script::p1_core(seed, n, size, sfdp.len()),
             _ => Script::p1(seed, n, Mode::D8, size, sfdp.len()),
         };
@@ -128,7 +129,7 @@ impl Foreign for XspiController {
                 cc.period -= 250;
                 cc.high = cc.period / 2;
             }
-            Some("ckl_csh") => cc.ck_csh = tm.ckl_csh() - 125,
+            Some("ckl_csh") => cc.ck_csh_no_ds = Some(tm.ckl_csh() - 125),
             Some("csl_ckh") => cc.cs_ckh = tm.csl_ckh() - 125,
             Some("ext") => {
                 for st in s.steps.iter_mut() {

@@ -108,9 +108,15 @@ impl Checker {
                 }
                 if self.ddr.nv.out_cyc {
                     self.ddr.nv.out_cyc = false;
-                    self.ddr.nv.out_q.push_back(t);
-                    let d = self.tim.max("tDQSCK");
-                    self.arm_dqsre(t + d, t);
+                    // The falling-edge item of a data output cycle is owed only while W/R_n is still low at that CLK edge (defined here, like
+                    // the target model): a host that raised W/R_n before it (ONFI-N11, W/R_n high earlier than tCKWR clocks) ended the data
+                    // output itself, and the checker must not also blame the target for the DQS edge it was told to stop (one defect, one rule).
+                    // A conforming host raises W/R_n at least one clock after the last data output cycle, so this never excuses a conforming run.
+                    if !p.re_n {
+                        self.ddr.nv.out_q.push_back(t);
+                        let d = self.tim.max("tDQSCK");
+                        self.arm_dqsre(t + d, t);
+                    }
                 }
             }
             self.ddr.nv.t_fall = Some(t);
@@ -359,7 +365,13 @@ impl Checker {
                 // an edge arriving at this very instant is at the limit: the arrival check judges it
                 let arriving = o.dqs_oe && self.prev.is_some_and(|(_, po)| po.dqs != o.dqs);
                 if !arriving && self.ddr.nv.out_q.front() == Some(&e) {
-                    self.report(Rule::Tdqsck, t, "no DQS edge within tDQSCK of the CLK edge".into());
+                    // Excused (defined here): the host raised W/R_n after this CLK edge early enough that the target was entitled to have released
+                    // DQS (tDQSHZ after the rise) before the edge was due. That is a host that broke tCKWR (ONFI-N11 reports it); a conforming host
+                    // raises W/R_n at least tCKWR clocks after the last data output cycle, which keeps every owed edge inside the release window.
+                    let released = self.ddr.nv.wr_rise.is_some_and(|w| w > e && w + self.tim.max("tDQSHZ") <= t);
+                    if !released {
+                        self.report(Rule::Tdqsck, t, "no DQS edge within tDQSCK of the CLK edge".into());
+                    }
                     self.ddr.nv.out_q.pop_front();
                 }
             }

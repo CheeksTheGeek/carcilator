@@ -467,6 +467,8 @@ if [ "${SWEEP:-0}" = 1 ]; then
     RUNS+=("quick|PASS|+UCIE_LATESV=3 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
     RUNS+=("quick|PASS|+UCIE_LATERUST=12 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
     RUNS+=("x8|PASS|+UCIE_LATERUST=5 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+    RUNS+=("adv|PASS|+UCIE_STUCKSV=5,20 +UCIE_SEED=$seed|$NEED_ADV,dlrep_sv_tx>=2,dlrep_rust_rx>=2,trainerrors<=0")
+    RUNS+=("adv|PASS|+UCIE_PINDEF_SV=sbd:lo +UCIE_SEED=$seed|$NEED_ADV,sbres_rust>=12,sbres_rust<=12,sbres_sv>=15,sbres_sv<=15")
   done
 fi
 EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"

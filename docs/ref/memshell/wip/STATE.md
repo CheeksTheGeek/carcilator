@@ -43,6 +43,17 @@ Task order: (1) Versal Soft DDR4 (PG353), (2) Agilex 5 EMIF + Agilex 7 M-Series 
    timing from the device models' `DramParams`-like tables, init/MRS scripts, refresh, ZQ/training handshakes, a checker and a Carcilator E2E against the existing device models. Largest item by far.
 6. For every shell: mutation to zero unexplained (workers <= 8, delete `/mnt/bulk/carc-target/memshell-mut*` after each round), version history, compliance map.
 
-## Open items of step 1
+## Open items of step 1 (resume HERE first)
+
+* E2E on the FINAL chk.rs: the last edits of `chk.rs` (response-rule fallback, literal-burst hypothesis for error words) passed `cargo test -p versal-ddr4` (faults 25/25, clean, monitor tests) but the
+  Carcilator gate was last run (ALL PASS, 51 runs, docs/ref/memshell/versal-ddr4-e2e-results.txt) on the previous chk.rs. Rerun: `CARC_TAG=memshell tools/memshell/run_all.sh /mnt/bulk/carc-scratch-models/memshell`
+  (build ~7 min incremental, gate ~10 min; it rebuilds when `v1/obj/Vtb` is missing; a build may still be running from this lane: check `v1.build.log` for `done 0`).
+* Mutation of `chk.rs` (final code, 748 lines): partial run `docs/ref/memshell/versal-ddr4-mutation-partial.tsv` = 142 of ~484 mutants (127 killed, 9 do not compile, 6 survived). Resume:
+  `MUT_CORES=.. CARGO_TARGET_DIR=/mnt/bulk/carc-target/memshell-mut python3 tools/mutate/mutate.py --pkg versal-ddr4 --files crates/versal-ddr4/src/chk.rs --region crates/versal-ddr4/src/chk.rs:241-748:chk --workers 8 --cargo-args=--release --stage1 "chk.rs=clean,monitor,monitor_rules" --cap-as 8589934592 --out <tsv> --new-only <partial.tsv>`
+  then close survivors with tests in `crates/versal-ddr4/tests/monitor_rules.rs` (hand-made pin sequences, helpers in `tests/common/mod.rs`) WITHOUT editing chk.rs (line numbers), write
+  `docs/ref/memshell/versal-ddr4-mutation-report.md`. Known equivalent classes (argue in the report): counters only compared with 0 (`s.reads/rmws += 1 -> 2`), the `or_insert(([0;64],0))` literals of
+  the literal-burst shadow (unknown bytes read as 0 either way), `343` hypothesis-constant mutants (an alt poison that predicts the clean word cannot fit a mismatch), `420 ==->!=` (both arms give V4-DEC-1).
+* The ECC register file mutation is done (docs/ref/memshell/versal-ddr4-ecc-mutation-report.md).
+* Delete `/mnt/bulk/carc-scratch-models/memshell` and `/mnt/bulk/carc-target/memshell*` when finished.
 
 * Mutation of `crates/versal-ddr4/src/chk.rs` and of `crates/versal-ddr4-ecc/src/lib.rs` (the old 156/7 report is stale after V4-ECC-10/11): see docs/ref/memshell/versal-ddr4-mutation-report.md if present, else not run.

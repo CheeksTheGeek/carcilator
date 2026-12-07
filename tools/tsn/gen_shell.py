@@ -26,7 +26,7 @@ MODULES = {
          ('output', 'viol', 32), ('output', 'done', 1)]),
     'tsn_gptp_mon': ('TsnGptpMon', 'clk', {'LINK_PS': 640000, 'PEER_PPT': 0, 'RUN_COLS': 2000000, 'CLK_PS': 6400, 'LOGI': -10, 'BM': 0, 'P1_A': 246, 'P1_B': 248, 'TE_LIMIT': 1000000},
         [('input', 'clk', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('input', 'mld', 64), ('input', 'nrr', 64), ('input', 'm_v', 1),
-         ('input', 'bm_v', 1), ('input', 'bm_state', 3), ('input', 'bm_p1', 8), ('input', 'bm_cid', 64), ('input', 'bm_steps', 16), ('input', 'bm_to', 1),
+         ('input', 'bm_v', 1), ('input', 'bm_state', 3), ('input', 'bm_p1', 8), ('input', 'bm_q', 32), ('input', 'bm_p2', 8), ('input', 'bm_cid', 64), ('input', 'bm_steps', 16), ('input', 'bm_to', 1),
          ('input', 'te_v', 1), ('input', 'te_err', 64),
          ('output', 'viol', 32), ('output', 'done', 1)]),
 }

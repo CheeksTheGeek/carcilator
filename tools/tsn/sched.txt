@@ -191,3 +191,34 @@ enq 280 7 64
 enq 285 0 1200
 enq 350 7 500
 enq 351 0 300
+
+# run-time re-configuration of the gate control list (8.6.9.3, Figures 8-19 .. 8-21): the first list has a 640 ns cycle (class 7 open 192 ns); at column 300 management writes a list with a base time
+# 20 us ahead (a 960 ns cycle, class 7 open 288 ns); at column 4000 a list whose AdminBaseTime is in the past (a ConfigChangeError, 8.6.9.3.1 c)) with a 1280 ns cycle (class 7 open 256 ns)
+[reconf]
+cycle_ns 640
+op 0x80 192
+op 0x7F 448
+cool 400
+cfg 300 20000 960
+cop 0x80 288
+cop 0x7F 672
+cfg 4000 20000 1280
+cop 0x80 256
+cop 0x7F 1024
+enq 0 7 100
+enq 1 7 100
+enq 3 0 100
+enq 60 0 300
+enq 2700 7 100
+enq 3000 7 100
+enq 3001 0 200
+enq 3200 7 100
+enq 3400 0 100
+enq 3401 7 300
+enq 3900 7 100
+enq 4050 7 100
+enq 4200 7 100
+enq 4201 0 100
+enq 4400 7 100
+enq 4600 0 300
+enq 4700 7 64

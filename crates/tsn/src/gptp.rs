@@ -545,6 +545,12 @@ impl GptpChecker {
         }
     }
 
+    /// The Port stopped being a time transmitter port: the next Sync / Announce starts a new interval series (10.7.2.2, 10.7.2.3 apply while the Port is a time transmitter).
+    pub fn restart_intervals(&mut self) {
+        self.sync.last = None;
+        self.ann.last = None;
+    }
+
     /// The synchronized time error of a time receiver in ps against the grandmaster time (`TSN-A17`, B.3).
     pub fn obs_time_error(&mut self, t: Ps, err_ps: i128) {
         if err_ps.abs() > i128::from(lim("A17.err", SYNC_ACCURACY_PS as i64)) {

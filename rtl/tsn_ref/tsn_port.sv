@@ -65,7 +65,8 @@ module tsn_port #(
   integer seed, shift, scn_i;
   reg [7:0] gate;
   reg [255:0] ttc_ps;
-  tsn_gcl #(.SCN(SCN), .PERIOD(PERIOD), .ORIGIN(ORIGIN)) gcl (.clk(clk), .rst_n(rst_n), .fault(fault), .gate(gate), .ttc_ps(ttc_ps));
+  wire [15:0] ccerr_w;
+  tsn_gcl #(.SCN(SCN), .PERIOD(PERIOD), .ORIGIN(ORIGIN)) gcl (.clk(clk), .rst_n(rst_n), .fault(fault), .gate(gate), .ttc_ps(ttc_ps), .ccerr(ccerr_w));
 
   // queues: per class a ring of frame ids; per frame its length and priority
   integer q_id [0:7][0:63];
@@ -542,6 +543,7 @@ module tsn_port #(
       end
       gate_prev = gate;
       ovr_q <= ovr;
+      ccerr_q <= ccerr_w;
       // the counters of the stream filters, one per column in turn
       if (ps_nf > 0) begin
         rxc_i <= scan_i; rxc_v <= cnt[scan_i];

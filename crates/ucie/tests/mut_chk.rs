@@ -116,11 +116,13 @@ struct Rig {
     tx: [SbTx; 2],
     st: [u8; 2],
     g: Geometry,
+    t: u64,
+    tweak: Option<Box<dyn Fn(u64, usize, &mut Dir)>>,
 }
 
 impl Rig {
     fn new(g: Geometry) -> Rig {
-        Rig { chk: Checker::new(g, MS), tx: [SbTx::new(), SbTx::new()], st: [S_RESET; 2], g }
+        Rig { chk: Checker::new(g, MS), tx: [SbTx::new(), SbTx::new()], st: [S_RESET; 2], g, t: 0, tweak: None }
     }
 
     fn ticks(&mut self, n: u64) {
@@ -131,7 +133,11 @@ impl Rig {
                 di.sb_d = dd;
                 di.sb_ck = ck;
                 di.trk = Level::Lo;
+                if let Some(f) = &self.tweak {
+                    f(self.t, i, di);
+                }
             }
+            self.t += 1;
             self.chk.tick(&d[0], &d[1], self.st[0], self.st[1]);
         }
     }
@@ -378,4 +384,206 @@ fn internal_error_is_judged_at_its_register_only() {
     let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
     r.write(0, false, 0x10_0010, u32::MAX);
     assert!(!r.read(0, false, 0x10_0010, 0).contains(&"UC-RG5"));
+}
+
+// ---- Runtime Link Testing at the pins (rlt_filter) ----------------------------------------------------------------------------------
+
+/// 3.9 / UC-RL1: where the parity insert is due, a chunk with any byte above 1 (bits 7:1 set: a byte of exactly 2 included) cannot be parity, it is data: late insert, reported once, the
+/// chunk goes on as data (`chk.rs:546`).
+#[test]
+fn a_chunk_with_a_byte_of_two_where_the_insert_is_due_is_late_data() {
+    for odd in [2u8, 3, 0x80] {
+        let mut c = Checker::new(Geometry::STD16, MS);
+        c.assume_rlt(0, 1);
+        let mut model = ucie::rlt::Tx::new(1);
+        for k in 0..ucie::rlt::DATA_PER_N / 16 {
+            let d: Vec<u8> = (0..16u64).map(|b| ((k * 16 + b).wrapping_mul(2654435761) >> 7) as u8 | 4).collect();
+            model.data(&d);
+            c.feed_rlt_chunk(0, &d);
+        }
+        let mut chunk = vec![0u8; 16];
+        chunk[7] = odd;
+        assert_eq!(c.feed_rlt_chunk(0, &chunk), chunk, "byte {odd:#x}: the chunk stays data");
+        assert_eq!(c.rule_ids(), vec!["UC-RL1"], "byte {odd:#x}");
+    }
+}
+
+/// UC-RL1 / 3.9: the Runtime Link Testing Transmitter of a module is off again once it leaves ACTIVE (its counts start at 0 at every Active entry): the chunks of a module in PHYRETRAIN
+/// pass the filter untouched even where an insert would have been due (`chk.rs:727`).
+#[test]
+fn leaving_active_ends_the_parity_insert_filter() {
+    let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+    r.chk.assume_rlt(0, 1);
+    for k in 0..ucie::rlt::DATA_PER_N / 16 {
+        let d: Vec<u8> = (0..16u64).map(|b| ((k * 16 + b).wrapping_mul(2654435761) >> 7) as u8 | 4).collect();
+        r.chk.feed_rlt_chunk(0, &d);
+    }
+    r.go(0, S_PHYRETRAIN);
+    let ins = vec![0u8, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+    assert_eq!(r.chk.feed_rlt_chunk(0, &ins), ins, "no filter outside ACTIVE");
+    assert!(!r.chk.rule_ids().contains(&"UC-RL1"));
+    // control: in ACTIVE the same chunk is taken out as parity (wrong here: it is a UC-RL1)
+    let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+    r.chk.assume_rlt(0, 1);
+    for k in 0..ucie::rlt::DATA_PER_N / 16 {
+        let d: Vec<u8> = (0..16u64).map(|b| ((k * 16 + b).wrapping_mul(2654435761) >> 7) as u8 | 4).collect();
+        r.chk.feed_rlt_chunk(0, &d);
+    }
+    assert!(r.chk.feed_rlt_chunk(0, &ins).is_empty());
+}
+
+// ---- Clock, Track, Valid and Sideband Repair register (9.5.3.39) read over the sideband of a trained Advanced Package link -------------------------
+
+use ucie::d2d::{Adapter, RegOp};
+use ucie::pindef::{PinDefects, PinId};
+use ucie::sbrepair;
+
+/// 9.5.3.39 bits 23:16 (4.5.3.2 steps 6 .. 9): after the sideband repair the register of each module reads the Results the checker followed (its Transmitter field is the partner's
+/// Result, its Receiver field its own); the read goes over the sideband of a trained x64 link and the checker judges it (`chk.rs` `sb_reg`, `hw_bits` of 0x1134).
+#[test]
+fn the_sideband_repair_register_reads_what_the_checker_followed() {
+    let st = |p: &[(PinId, Level)]| PinDefects { stuck: p.to_vec(), short: vec![] };
+    for (ab, ba) in [
+        (PinDefects::default(), PinDefects::default()),
+        (st(&[(PinId::Sbd, Level::Lo)]), PinDefects::default()),
+        (PinDefects::default(), st(&[(PinId::Sbckrd, Level::Hi)])),
+        (st(&[(PinId::Sbd, Level::Lo)]), st(&[(PinId::Sbck, Level::Hi)])),
+    ] {
+        let (mut a, mut b) = (Adapter::new(40), Adapter::new(40));
+        for ad in [&mut a, &mut b] {
+            ad.reg_access(RegOp { write: false, cfg: false, addr: 0x1134, data: 0 });
+        }
+        let (ca, cb) = cfgs(Geometry::ADV64);
+        let mut l = Link::new(ca, cb, false);
+        l.a_to_b.pins = ab.clone();
+        l.b_to_a.pins = ba.clone();
+        l.ada = Some(a);
+        l.adb = Some(b);
+        l.a.rdi_req = RDI_ACTIVE;
+        l.b.rdi_req = RDI_ACTIVE;
+        let mut chk = Checker::new(l.g, MS);
+        chk.declare_pin_defects(0, ab.clone());
+        chk.declare_pin_defects(1, ba.clone());
+        for _ in 0..3_000_000u64 {
+            l.step();
+            chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+            if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE && l.ada.as_ref().is_some_and(|a| a.done() && a.reg_done()) && l.adb.as_ref().is_some_and(|a| a.done() && a.reg_done()) {
+                break;
+            }
+        }
+        assert!(chk.rule_ids().is_empty(), "{ab:?} / {ba:?}: {:?}", chk.rule_ids());
+        // A's Result is what A's Receivers saw of B -> A (`ba`), B's what B's saw of A -> B (`ab`); a module's register has its Transmitter field = the partner's Result, its Receiver field = its own.
+        // The reads of A come from B's register file and the reads of B from A's.
+        let (res_a, res_b) = (sbrepair::expected_result(&ba), sbrepair::expected_result(&ab));
+        for (me, ad, want) in [("A reads B", l.ada.as_ref().unwrap(), sbrepair::reg_bits(res_a, res_b)), ("B reads A", l.adb.as_ref().unwrap(), sbrepair::reg_bits(res_b, res_a))] {
+            let v = ad.reg_results.last().and_then(|r| r.2).expect("a read result");
+            assert_eq!(v >> 16 & 0xff, want >> 16 & 0xff, "{me}: bits 23:16 of {v:08x}, defects {ab:?} / {ba:?}");
+        }
+    }
+}
+
+// ---- UC-PM1 at the Adapter LSM request (chk.rs 1065 .. 1068) ----------------------------------------------------------------------------------
+
+use ucie::d2d::{AN_ACK, AN_EXPLICIT, Hdr};
+use ucie::flit256::{self, Class};
+
+fn pm_chk() -> Checker {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    let adv = d2d::ADV_STREAM | d2d::ADV_RETRY | d2d::ADV_STACK0 | d2d::ADV_MULTI | d2d::ADV_STACK1 | d2d::FIN_STD_END;
+    for i in 0..2 {
+        c.inject(i, "AdvCap.Adapter", 0, adv);
+        c.assume_state(i, S_ACTIVE);
+    }
+    let e = |seq: u8| d2d::build(&[], Hdr { pid: d2d::PID_NOP, stack: false, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: AN_EXPLICIT, seq });
+    let ack = d2d::build(&[], Hdr { pid: d2d::PID_NOP, stack: false, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: AN_ACK, seq: 255 });
+    for _ in 0..9 {
+        for m in [1, 0] {
+            c.feed_flit(m, &e(255));
+            c.feed_flit(m, &ack);
+        }
+    }
+    assert!(c.rule_ids().is_empty(), "{:?}", c.rule_ids());
+    c
+}
+
+fn payload_flit(seq: u8) -> [u8; d2d::FLIT] {
+    let l = flit256::layout(3, Class::Stream).unwrap();
+    let p: Vec<u8> = (0..l.payload_len()).map(|j| d2d::stub_byte(d2d::stub_base(0, seq), j)).collect();
+    let mut f = l.put_payload(&p);
+    l.set_header(&mut f, d2d::PID_STREAM << 6 | (seq >> 4), (seq & 0xf) | AN_EXPLICIT << 4);
+    l.seal(&mut f);
+    f
+}
+
+fn ack_flit(seq: u8) -> [u8; d2d::FLIT] {
+    d2d::build(&[], Hdr { pid: d2d::PID_NOP, stack: false, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: AN_ACK, seq })
+}
+
+/// 10.1.7 (UC-PM1): {LinkMgmt.Adapter0.Req.L1} is sent from ACTIVE with every flit of both modules acknowledged. Quiet link: clean; module 0's own flit not acknowledged, or the
+/// partner's, or module 0 not in ACTIVE: reported; once the partner acknowledges the flit: clean again.
+#[test]
+fn an_adapter_pm_request_needs_active_and_every_flit_of_both_modules_acknowledged() {
+    let req = |c: &mut Checker| {
+        c.assume_pm_adapter(0, ucie::phy::RDI_L1);
+        c.inject(0, "LinkMgmt.Adapter0.Req.L1", 0, 0);
+        c.rule_ids()
+    };
+    assert!(req(&mut pm_chk()).is_empty(), "quiet link");
+    // module 0 sent a flit nobody acknowledged
+    let mut c = pm_chk();
+    c.feed_flit(0, &payload_flit(1));
+    assert_eq!(req(&mut c), vec!["UC-PM1"], "own flit unacknowledged");
+    // acknowledged by the partner: quiet again
+    let mut c = pm_chk();
+    c.feed_flit(0, &payload_flit(1));
+    c.feed_flit(1, &ack_flit(1));
+    assert!(req(&mut c).is_empty(), "own flit acknowledged: {:?}", c.rule_ids());
+    // the partner's flit unacknowledged (module 0 is quiet itself)
+    let mut c = pm_chk();
+    c.feed_flit(1, &payload_flit(1));
+    assert_eq!(req(&mut c), vec!["UC-PM1"], "partner's flit unacknowledged");
+    // not ACTIVE
+    let mut c = pm_chk();
+    c.assume_state(0, S_PHYRETRAIN);
+    assert_eq!(req(&mut c), vec!["UC-PM1"], "requester not in ACTIVE");
+}
+
+// ---- {SBINIT Out of Reset} MsgInfo and {ParityFeature.Req} at the message level ---------------------------------------------------------------------
+
+/// 4.5.3.2 step 6 / UC-SR2: Result[3:0] is MsgInfo[3:0] of {SBINIT Out of Reset}; the other MsgInfo bits are not part of it (`chk.rs:1130`, mask 0xf). Module 1's channel has the Valid
+/// defect `Sbd` stuck low, so module 0's Receivers saw 1100b (see `sbrepair::expected_result`); a clean channel gives 1111b.
+#[test]
+fn the_sbinit_result_is_msginfo_bits_3_0_and_only_those() {
+    use ucie::pindef::{PinDefects, PinId};
+    let stuck = PinDefects { stuck: vec![(PinId::Sbd, Level::Lo)], short: vec![] };
+    for (def, want) in [(PinDefects::default(), 0xfu16), (stuck, u16::from(ucie::sbrepair::expected_result(&PinDefects { stuck: vec![(PinId::Sbd, Level::Lo)], short: vec![] })))] {
+        // (every bit of the nibble: a flip of any is UC-SR2; a bit above is nothing)
+        let fresh = |info: u16| {
+            let mut c = Checker::new(Geometry::ADV64, MS);
+            c.declare_pin_defects(1, def.clone());
+            c.assume_state(0, ucie::seq_table::S_SBINIT);
+            c.inject(0, "SBINIT out of Reset", info, 0);
+            c.rule_ids().into_iter().filter(|r| *r == "UC-SR2").collect::<Vec<_>>()
+        };
+        assert!(fresh(want).is_empty(), "Result {want:04b}");
+        for hi in [0x10u16, 0x20, 0x100, 0xfff0] {
+            assert!(fresh(want | hi).is_empty(), "Result {want:04b} with MsgInfo {:#x}", want | hi);
+        }
+        for b in 0..4 {
+            assert_eq!(fresh(want ^ (1 << b)), vec!["UC-SR2"], "Result {want:04b} with bit {b} flipped");
+        }
+    }
+}
+
+/// 3.9 / UC-RL2: {ParityFeature.Req} while the module's RDI is Active is reported; in Retrain it is not (`chk.rs:1004`).
+#[test]
+fn parity_feature_req_in_active_is_rl2_and_in_retrain_is_not() {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, S_ACTIVE);
+    c.inject(0, "ParityFeature.Req", 0, 0);
+    assert_eq!(c.rule_ids(), vec!["UC-RL2"]);
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, S_PHYRETRAIN);
+    c.inject(0, "ParityFeature.Req", 0, 0);
+    assert!(c.rule_ids().is_empty(), "{:?}", c.rule_ids());
 }

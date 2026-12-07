@@ -1134,3 +1134,52 @@ fn a_new_protocol_flit_in_adapter_compliance_mode_is_cp1() {
     c.feed_flit(0, &payload_flit(2));
     assert!(c.rule_ids().contains(&"UC-CP1"), "{:?}", c.rule_ids());
 }
+
+/// 9.5.3.9: outside ACTIVE only bit 9 of the Error and Link Testing Control is the hardware's (and unjudged); bit 0 (the Runtime Link Testing enable, read / write) reads what software
+/// wrote, in every state (`chk.rs:1613`, the fields of the zero tuple).
+#[test]
+fn software_written_bits_of_the_link_testing_control_read_back_outside_active() {
+    let mut f = ucie::regs::RegFile::new();
+    f.write(1, 0x30, 1, 0xf);
+    let written = f.read(1, 0x30);
+    assert_eq!(written & 1, 1, "the enable bit is stored");
+    for st in [S_PHYRETRAIN, S_ACTIVE] {
+        let mut r = rig_in(Geometry::STD16, st, None);
+        r.write(0, false, 0x30, 1);
+        assert_eq!(r.read(0, false, 0x30, written), Vec::<&str>::new(), "state {st:#x}: the value software wrote");
+    }
+}
+
+/// An x64 pair; with `run` the modules went through MBINIT.REPAIRCLK (the checker follows the clock / valid repair flow: no repair was needed), then each is in `st`.
+fn adv_rig(st: u8, run: bool) -> Rig {
+    let mut r = Rig::new(Geometry::ADV64);
+    r.ticks(5);
+    if run {
+        r.go(0, ucie::seq_table::S_MBINIT_REPAIRCLK);
+        r.go(1, ucie::seq_table::S_MBINIT_REPAIRCLK);
+    }
+    r.state(0, st);
+    r.state(1, st);
+    r.tweak = Some(Box::new(|_, _, d| {
+        d.sb_drd = d.sb_d;
+        d.sb_ckrd = d.sb_ck;
+    }));
+    r
+}
+
+/// 9.5.3.39 (Advanced Package): the Clock, Track, Valid and Sideband Repair register is judged bit by bit (bits 11:0 the clock / track / valid repair results, 23:16 the sideband
+/// results) while the module is ACTIVE and the checker followed the repair flow; in any other case none of those bits is judged (`chk.rs:1615`).
+#[test]
+fn the_clock_track_valid_repair_register_is_judged_in_active_after_the_flow_only() {
+    let judged = 0xff_0fffu32;
+    // no repair: every Transmitter / Receiver result field reads 1111b, Valid 11b
+    flip_all(&|| adv_rig(S_ACTIVE, true), 0, 0x1134, 0xfff, "UC-RG5", kind(judged, 0), "ACTIVE after the repair flow");
+    flip_all(&|| adv_rig(S_PHYRETRAIN, true), 0, 0x1134, 0, "UC-RG5", kind(0, judged), "PHYRETRAIN after the repair flow");
+    flip_all(&|| adv_rig(S_ACTIVE, false), 0, 0x1134, 0, "UC-RG5", kind(0, judged), "ACTIVE without a repair flow");
+    // the register is the D2D/PHY block's of the Advanced Package only: the same read in a standard package is a plain register
+    let mut r = Rig::new(Geometry::STD16);
+    r.ticks(5);
+    r.state(0, S_ACTIVE);
+    r.state(1, S_ACTIVE);
+    assert!(!r.read(0, false, 0x1134, 0xfff).contains(&"UC-RG5"));
+}

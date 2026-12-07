@@ -15,6 +15,7 @@ fn release(mode: Mode, arch: Arch, f: impl FnOnce(&mut Tb)) -> Tb {
     tb.run(2);
     tb.p.phy_status = false;
     tb.m.tx_elec_idle = tb.idle_val;
+    tb.m.deep_pm_req_n = true;
     tb.run(3);
     tb
 }
@@ -34,6 +35,7 @@ fn cfg01_at_limit_change_with_reset_asserted() {
     // Reset# and the change at the same edge: the first cycle of the assertion is inside it
     tb.m.reset_n = false;
     tb.m.dp_tx_rx = true;
+    tb.m.deep_pm_req_n = false;
     tb.m.tx_elec_idle = 0xf;
     tb.run(3);
     tb.p.phy_status = true;

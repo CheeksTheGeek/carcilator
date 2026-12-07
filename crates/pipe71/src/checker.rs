@@ -623,6 +623,15 @@ impl Checker {
     // ------------------------------------------------------------------ message bus
     fn message_bus(&mut self, t: Ps, m: &MacPins, p: &PhyPins, pm: &MacPins) {
         let _ = pm;
+        // a write may start only after the write_ack of the previous write_committed has been seen (in an earlier cycle)
+        let start_m = !self.dec_m2p.busy() && matches!(m.m2p >> 4, 1 | 2) && m.m2p != 0;
+        let start_p = !self.dec_p2m.busy() && matches!(p.p2m >> 4, 1 | 2) && p.p2m != 0;
+        if start_m && self.awaiting_ack_m2p {
+            self.flag(Rule::MbFraming, t, "M2P write started before the write_ack of a write_committed".into());
+        }
+        if start_p && self.awaiting_ack_p2m {
+            self.flag(Rule::MbFraming, t, "P2M write started before the write_ack of a write_committed".into());
+        }
         let a = self.dec_m2p.push(m.m2p);
         let b = self.dec_p2m.push(p.p2m);
         if let Some(x) = a {
@@ -634,15 +643,11 @@ impl Checker {
     }
 
     fn mb_event(&mut self, t: Ps, from_mac: bool, x: Txn, m: &MacPins) {
-        let awaiting = if from_mac { self.awaiting_ack_m2p } else { self.awaiting_ack_p2m };
         match x {
             Txn::Reserved(c) => {
                 self.flag(Rule::MbFraming, t, format!("reserved message bus command {c}"));
             }
             Txn::WriteUncommitted { addr, data } => {
-                if awaiting {
-                    self.flag(Rule::MbFraming, t, "write before the write_ack of a write_committed".into());
-                }
                 if from_mac {
                     self.unc_m2p.push((addr, data));
                 } else {
@@ -650,9 +655,6 @@ impl Checker {
                 }
             }
             Txn::WriteCommitted { addr, data } => {
-                if awaiting {
-                    self.flag(Rule::MbFraming, t, "write before the write_ack of a write_committed".into());
-                }
                 let mut list = if from_mac { std::mem::take(&mut self.unc_m2p) } else { std::mem::take(&mut self.unc_p2m) };
                 list.push((addr, data));
                 if from_mac {
@@ -700,7 +702,7 @@ impl Checker {
                 if self.nelb_on && en && old_pos.is_some() && old_pos != Some(pos) {
                     self.flag(Rule::NelbPosition, t, "NELB loopback position changed while NELB is on".into());
                 }
-                if en != self.nelb_on || self.nelb_ctl_t.is_none() {
+                if en != self.nelb_on {
                     if self.cfg.nelb_power_states & (1 << (m.power_down & 15)) == 0 {
                         self.flag(Rule::NelbHandshake, t, format!("NELB control written in PowerDown {} (Tx and Rx off with PCLK on is required)", m.power_down));
                     }
@@ -895,6 +897,9 @@ impl Checker {
         if self.last_dpm_ack_low() {
             self.flag(Rule::DpmPower, t, "PowerDown changed while DeepPMAck# shows the PHY in deep power management".into());
         }
+        if idle_dropped(pm, m) {
+            self.flag(Rule::PwrWait, t, "TxElecIdle deasserted at the edge of a PowerDown change".into());
+        }
         if rate_changed {
             if !self.cfg.simul_rate_power {
                 self.flag(Rule::RateBeforePower, t, "Rate and PowerDown changed at the same edge".into());
@@ -938,7 +943,6 @@ impl Checker {
     fn detect(&mut self, t: Ps, m: &MacPins, pm: &MacPins, open: Option<Kind>) {
         let mode = self.cfg.mode;
         let rising = m.tx_detect_rx && !pm.tx_detect_rx;
-        let idle = m.tx_elec_idle & 1 != 0;
         let detect_state = match mode {
             Mode::Pcie => m.power_down == 2 || m.power_down == 3,
             Mode::Usb => m.power_down == 2 || m.power_down == 3,
@@ -948,9 +952,6 @@ impl Checker {
             if open.is_some() {
                 self.flag(Rule::DetHandshake, t, "detect requested while another request is open".into());
             } else {
-                if !idle {
-                    self.flag(Rule::DetHandshake, t, "receiver detect with TxElecIdle deasserted".into());
-                }
                 self.status_ctx = Some((Kind::Detect, m.power_down == 3));
                 self.req = Some(Req { kind: Kind::Detect, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false });
                 self.detect_done = false;
@@ -1311,9 +1312,9 @@ impl Checker {
                     let pv = pm.tx_elec_idle & used;
                     // leaving electrical idle: all bits at once; entering: monotone
                     if pv != v {
-                        let leaving = v == 0 && pv != used && pv != 0;
-                        let shrinking = v != 0 && (v & pv) != v && pv != used;
-                        if leaving || shrinking {
+                        // leaving electrical idle is one step from every bit set to none; entering only adds bits
+                        let bad = if v == 0 { pv != used } else { (v & pv) != pv };
+                        if bad {
                             self.flag(Rule::SdsElecIdleSeq, t, format!("TxElecIdle {pv:#06b} -> {v:#06b}: not an MSB-first entry or a simultaneous exit"));
                         }
                     }

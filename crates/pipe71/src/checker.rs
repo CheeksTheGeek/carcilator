@@ -174,6 +174,11 @@ pub struct Checker {
     detect_done: bool,
     off_entry_status: Option<u64>,
     status_ctx: Option<(Kind, bool)>,
+    /// PhyStatus pulses / PclkChangeOk assertions the PHY owes for requests the MAC made illegally (a flagged operation is still answered: not a second violation).
+    owed_status: u32,
+    owed_ok: u32,
+    owed_reset_op: bool,
+    reset_ref: (u8, bool, bool, u8),
     ack_after_ok_low: u32,
     rate_status_cycle: Option<u64>,
     entry_ps: [Ps; 16],
@@ -259,6 +264,10 @@ impl Checker {
             detect_done: false,
             off_entry_status: None,
             status_ctx: None,
+            owed_status: 0,
+            owed_ok: 0,
+            owed_reset_op: false,
+            reset_ref: (0, true, false, 0),
             ack_after_ok_low: 0,
             rate_status_cycle: None,
             entry_ps: [0; 16],
@@ -484,6 +493,10 @@ impl Checker {
         self.rx_ready = true;
         self.tx_ready = true;
         self.pd = m.power_down;
+        self.reset_ref = (m.power_down, m.tx_elec_idle & 1 != 0, m.tx_detect_rx, m.rate);
+        self.owed_reset_op = false;
+        self.owed_status = 0;
+        self.owed_ok = 0;
         let idle = m.tx_elec_idle & 1 != 0;
         let pd_ok = match mode {
             Mode::Pcie => m.power_down == 2,
@@ -511,12 +524,15 @@ impl Checker {
         if p.phy_status {
             self.reset_status_high = true;
         }
-        // operation before the PhyStatus of the Reset# deassertion
-        let moved = m.power_down != pm.power_down || (m.tx_detect_rx && !pm.tx_detect_rx) || (m.tx_elec_idle & 1 == 0 && pm.tx_elec_idle & 1 != 0) || m.rate != pm.rate;
-        if moved && pm.reset_n {
+        // operation before the PhyStatus of the Reset# deassertion: anything that differs from what the MAC drove during reset (the PHY still answers a request)
+        let now = (m.power_down, m.tx_elec_idle & 1 != 0, m.tx_detect_rx, m.rate);
+        if now != self.reset_ref {
             self.flag(Rule::RstOperate, t, "operation before the PhyStatus of the Reset# deassertion".into());
-            self.reset_done = true;
-            return;
+            let request = m.power_down != self.reset_ref.0 || m.rate != self.reset_ref.3 || (m.tx_detect_rx && !self.reset_ref.2);
+            if request && !self.owed_reset_op {
+                self.owed_reset_op = true;
+                self.owed_status += 1;
+            }
         }
         if self.reset_status_high && !p.phy_status {
             if e.pclk_hz == 0 {
@@ -822,9 +838,12 @@ impl Checker {
             };
             if pd_changed {
                 self.flag(rule, t, "PowerDown changed before the PhyStatus of the previous request".into());
+                self.owed_status += 1;
             }
             if rate_changed {
                 self.flag(rule, t, "Rate / Width / PCLK Rate changed before the PhyStatus of the previous request".into());
+                self.owed_status += 1;
+                self.owed_ok += 1;
             }
             if idle_exit {
                 self.flag(rule, t, "TxElecIdle deasserted before the PhyStatus of the previous request".into());
@@ -851,7 +870,8 @@ impl Checker {
         // ---- PCLK handshake
         self.pclk_handshake(t, m, p, pm, pp);
         // ---- electrical idle required in low-power states
-        if self.req.map(|r| r.status_seen).unwrap_or(true) && !idle && self.reset_done {
+        let transitioning = matches!(self.req, Some(r) if !r.status_seen && r.kind != Kind::Detect);
+        if !transitioning && !idle && self.reset_done {
             let pd = m.power_down;
             let bad = match mode {
                 Mode::Pcie => pd == 1 || pd == 2,
@@ -962,6 +982,7 @@ impl Checker {
         if rising && detect_state {
             if open.is_some() {
                 self.flag(Rule::DetHandshake, t, "detect requested while another request is open".into());
+                self.owed_status += 1;
             } else {
                 self.status_ctx = Some((Kind::Detect, m.power_down == 3));
                 self.req = Some(Req { kind: Kind::Detect, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false });
@@ -971,7 +992,6 @@ impl Checker {
         if let Some(r) = self.req {
             if r.kind == Kind::Detect && !r.status_seen && !m.tx_detect_rx && pm.tx_detect_rx {
                 self.flag(Rule::DetHandshake, t, "TxDetectRx dropped before PhyStatus".into());
-                self.req = None;
             }
         }
         if self.detect_done && m.tx_detect_rx && (m.power_down != pm.power_down || m.rate != pm.rate) {
@@ -989,7 +1009,11 @@ impl Checker {
         }
         let open_rate = matches!(self.req, Some(Req { kind: Kind::Rate, status_seen: false, .. }));
         if p.pclk_change_ok && !pp.pclk_change_ok && !open_rate {
-            self.flag(Rule::RatePhyHandshake, t, "PclkChangeOk asserted without a Rate / PCLK Rate / Width request".into());
+            if self.owed_ok > 0 {
+                self.owed_ok -= 1;
+            } else {
+                self.flag(Rule::RatePhyHandshake, t, "PclkChangeOk asserted without a Rate / PCLK Rate / Width request".into());
+            }
         }
         if m.pclk_change_ack && !pm.pclk_change_ack && !p.pclk_change_ok {
             self.flag(Rule::RateMacHandshake, t, "PclkChangeAck asserted while PclkChangeOk is low".into());
@@ -1029,7 +1053,11 @@ impl Checker {
 
     fn complete(&mut self, t: Ps, m: &MacPins, p: &PhyPins, e: &Env) {
         let Some(mut r) = self.req.filter(|r| !r.status_seen) else {
-            self.flag(Rule::PwrStatusPulse, t, "PhyStatus without a request".into());
+            if self.owed_status > 0 {
+                self.owed_status -= 1;
+            } else {
+                self.flag(Rule::PwrStatusPulse, t, "PhyStatus without a request".into());
+            }
             return;
         };
         r.status_seen = true;

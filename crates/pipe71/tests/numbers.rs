@@ -67,6 +67,9 @@ fn strobe_rounds_to_the_nearest_integer_up_to_large_n() {
     assert_eq!(strobe_n(Mode::Sata, 1_500_000, 300_150_000, 8), Some(2));
     // a ratio of 1.500 is as far from 1 as from 2
     assert_eq!(strobe_n(Mode::Sata, 1_500_000, 225_000_000, 8), None);
+    // large N: the tolerance (3.5% of N) exceeds half a unit from N = 15, where rounding half up decides (15.500 is 16, 15.499 is 15)
+    assert_eq!(strobe_n(Mode::Sata, 1_500_000, 2_325_000_000, 8), Some(16));
+    assert_eq!(strobe_n(Mode::Sata, 1_500_000, 2_324_850_000, 8), Some(15));
 }
 
 /// A PCLK whose capacity ratio is `target` thousandths, searched from the formula's own output.

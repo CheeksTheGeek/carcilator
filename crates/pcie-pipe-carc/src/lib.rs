@@ -504,6 +504,8 @@ fn p71_checker(max_rate: u8, pclk_input: bool) -> pipe71::checker::Checker {
     cfg.pclk_input = pclk_input;
     cfg.pcie_gen = max_rate + 1;
     cfg.deep_pm = false;
+    // the PHY model's own completion bound (`PIPE-STA-03`: 1024 PCLK at 500 MHz = 2.048 us, rounded up; the specification leaves it to the datasheet)
+    cfg.phy_wait_max = 4_000_000;
     pipe71::checker::Checker::new(cfg)
 }
 

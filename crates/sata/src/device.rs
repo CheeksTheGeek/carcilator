@@ -75,12 +75,14 @@ pub struct DevCfg {
     pub devsleep: bool,
     /// Complete queued commands in a random order and batch status returns.
     pub reorder: bool,
+    /// Dwords the device needs before it answers a command and before it starts the data phase of a queued one (a slow device).
+    pub latency: u32,
     pub link: LinkCfg,
 }
 
 impl DevCfg {
     pub fn new() -> DevCfg {
-        DevCfg { sectors: 8192, packet: false, depth: 32, max_speed: Speed::G3, seed: 1, pm: true, devsleep: true, reorder: true, link: LinkCfg::new(false) }
+        DevCfg { sectors: 8192, packet: false, depth: 32, max_speed: Speed::G3, seed: 1, pm: true, devsleep: true, reorder: true, latency: 0, link: LinkCfg::new(false) }
     }
 }
 
@@ -118,6 +120,7 @@ pub struct DevFaults {
     pub dma_act_missing: bool,
     pub data_without_context: bool,
     pub nz_offset_unasked: bool,
+    pub dma_out_no_irq: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +171,9 @@ pub struct Device {
     pub speed: Speed,
     pkt_sense: u8,
     srst: bool,
+    steps: u64,
+    hold_until: u64,
+    ncq_hold_until: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -216,6 +222,9 @@ impl Device {
             speed: Speed::G1,
             pkt_sense: 0,
             srst: false,
+            steps: 0,
+            hold_until: 0,
+            ncq_hold_until: 0,
         };
         d.build_identify();
         d
@@ -329,6 +338,7 @@ impl Device {
 
     /// Drive one Dword slot.
     pub fn step(&mut self, rx: crate::code::Dword, phyrdy: bool) -> crate::code::Dword {
+        self.steps += 1;
         let tx = self.link.step(rx, phyrdy);
         while let Some(ev) = self.link.events.pop_front() {
             match ev {
@@ -353,10 +363,10 @@ impl Device {
             self.sig_pending = false;
             self.signature();
         }
-        if matches!(self.phase, Phase::Idle) && self.out.is_empty() && !self.inflight && !self.link.tx_busy() {
+        if matches!(self.phase, Phase::Idle) && self.out.is_empty() && !self.inflight && !self.link.tx_busy() && self.steps >= self.ncq_hold_until {
             self.ncq_schedule();
         }
-        if !self.inflight && self.link.st == L::Idle && !self.link.tx_busy() {
+        if !self.inflight && self.link.st == L::Idle && !self.link.tx_busy() && self.steps >= self.hold_until {
             if let Some(f) = self.out.pop_front() {
                 if self.link.send_frame(f) {
                     self.inflight = true;
@@ -392,7 +402,7 @@ impl Device {
             self.link.verdict(Verdict::Unrecognized);
             return;
         };
-        if !check(&fis, Dir::H2D).is_empty() {
+        if check(&fis, Dir::H2D).iter().any(|x| *x != Issue::ReservedNonZero) {
             self.link.verdict(Verdict::Unrecognized);
             return;
         }
@@ -423,6 +433,12 @@ impl Device {
         }
         self.regs = r;
         self.stats.commands += 1;
+        if matches!(r.command, op::READ_FPDMA | op::WRITE_FPDMA) {
+            // a queued command is acknowledged at once; the latency delays its data phase
+            self.ncq_hold_until = self.steps + u64::from(self.cfg.latency);
+        } else {
+            self.hold_until = self.steps + u64::from(self.cfg.latency);
+        }
         let tag = (r.count & 0xFF) as u8 >> 3;
         let queued = matches!(r.command, op::READ_FPDMA | op::WRITE_FPDMA | op::NCQ_NON_DATA | op::SEND_FPDMA | op::RECEIVE_FPDMA);
         if !queued && !self.queue.is_empty() && !matches!(self.phase, Phase::WaitForClear) {
@@ -485,6 +501,9 @@ impl Device {
                 }
                 let irq = !self.faults.dma_in_no_irq;
                 self.regd2h(st::DRDY | st::DSC, 0, irq);
+                if self.faults.data_without_context {
+                    self.send(Fis::Data { pm: 0, data: vec![0; 16] });
+                }
             }
             op::WRITE_DMA_EXT if !packet => {
                 if r.lba + u64::from(n) > self.cfg.sectors {
@@ -499,6 +518,12 @@ impl Device {
             }
             op::FLUSH_CACHE_EXT => {
                 self.stats.non_data += 1;
+                if self.faults.unknown_fis {
+                    self.out.push_back(vec![0xA6, 0, 0, 0, 0]);
+                }
+                if self.faults.wrong_dir_fis {
+                    self.out.push_back(Fis::RegH2D(RegH2D { c: true, command: 0xEA, ..Default::default() }).dwords());
+                }
                 let irq = !self.faults.nondata_no_irq;
                 self.regd2h(st::DRDY | st::DSC, 0, irq);
             }
@@ -679,7 +704,8 @@ impl Device {
                 let left = left.saturating_sub(k);
                 if left == 0 {
                     self.phase = Phase::Idle;
-                    self.regd2h(st::DRDY | st::DSC, 0, true);
+                    let irq = !self.faults.dma_out_no_irq;
+                    self.regd2h(st::DRDY | st::DSC, 0, irq);
                 } else {
                     self.phase = Phase::DmaOut { lba: lba + u64::from(k), left };
                     self.send(Fis::DmaActivate { pm: 0 });

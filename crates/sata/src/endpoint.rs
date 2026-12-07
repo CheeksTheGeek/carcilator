@@ -276,11 +276,13 @@ pub struct Tap {
     burst0: [Ps; 2],
     prev: [Pins; 2],
     started: [bool; 2],
+    /// `(time, direction, what)` of every primitive, when asked for (debugging a fault run).
+    pub trace: Option<Vec<(Ps, usize, String)>>,
 }
 
 impl Tap {
     pub fn new(cfg: CheckCfg) -> Tap {
-        Tap { chk: Checker::new(cfg), burst0: [0; 2], prev: [Pins::default(); 2], started: [false; 2] }
+        Tap { chk: Checker::new(cfg), burst0: [0; 2], prev: [Pins::default(); 2], started: [false; 2], trace: None }
     }
 
     fn one(&mut self, i: usize, dir: Dir, now: Ps, p: &Pins) {
@@ -310,6 +312,16 @@ impl Tap {
             }
         }
         if p.dwv && p.mode == 3 {
+            if let Some(t) = &mut self.trace {
+                let mut d = Dec::default();
+                let (w, _) = d.dword(p.sym);
+                let s = match classify(w) {
+                    Rx::Prim(x) => x.name().to_string(),
+                    Rx::Data(_) => "data".into(),
+                    Rx::Bad => "BAD".into(),
+                };
+                t.push((now, i, s));
+            }
             self.chk.sym(dir, now, p.sym);
         }
         self.prev[i] = *p;
@@ -328,18 +340,24 @@ pub struct Session {
     pub dev: Endpoint,
     pub tap: Tap,
     pub now: Ps,
+    /// A defect of the wire: changes the pins of a direction before the other end and the checker see them.
+    pub wire: Option<crate::faults::Wire>,
     h2d: Pins,
     d2h: Pins,
 }
 
 impl Session {
     pub fn new(host: Endpoint, dev: Endpoint, cfg: CheckCfg) -> Session {
-        Session { host, dev, tap: Tap::new(cfg), now: 0, h2d: Pins::default(), d2h: Pins::default() }
+        Session { host, dev, tap: Tap::new(cfg), now: 0, wire: None, h2d: Pins::default(), d2h: Pins::default() }
     }
 
     pub fn clock(&mut self) {
-        let h = self.host.step(self.now, &self.d2h);
-        let d = self.dev.step(self.now, &self.h2d);
+        let mut h = self.host.step(self.now, &self.d2h);
+        let mut d = self.dev.step(self.now, &self.h2d);
+        if let Some(w) = self.wire {
+            w(self.now, 0, &mut h);
+            w(self.now, 1, &mut d);
+        }
         self.tap.clock(self.now, &h, &d);
         self.h2d = h;
         self.d2h = d;

@@ -1,0 +1,88 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Fault isolation at the pins: every defect of the table in `sata::faults` runs on a full Session (OOB, link, transport, commands) and the checker
+//! must report EXACTLY the rule of the defect and no other; the standard program without a defect must be clean and complete.
+//! `SATA_WRITE_FAULTS=1` writes `tools/sata/faults.tsv`.
+
+use sata::faults::*;
+
+fn run_one(name: &str) {
+    let f = FAULTS.iter().find(|f| f.name == name).unwrap();
+    let mut s = Scn::new();
+    (f.apply)(&mut s);
+    let sess = s.run_traced(std::env::var("SATA_TRACE").as_deref() == Ok(name));
+    if let Some(t) = &sess.tap.trace {
+        for v in sess.tap.chk.violations.iter().take(12) {
+            println!("V {} {} {}", v.t, v.rule.id(), v.msg);
+        }
+        let first = std::env::var("SATA_AT").ok().and_then(|x| x.parse().ok()).unwrap_or_else(|| sess.tap.chk.violations.first().map(|v| v.t).unwrap_or(0));
+        for (tt, i, w) in t.iter().filter(|x| x.0 + 8_000_000 > first && x.0 < first + 2_000_000) {
+            println!("{tt} {} {w}", if *i == 0 { "H2D" } else { "D2H" });
+        }
+    }
+    let v = &sess.tap.chk.violations;
+    let mut ids: Vec<&str> = v.iter().map(|x| x.rule.id()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids, vec![f.rule], "{name}: {:#?}", &v[..v.len().min(6)]);
+}
+
+macro_rules! fault_tests {
+    ($($t:ident => $n:literal),* $(,)?) => { $( #[test] fn $t() { run_one($n); } )* };
+}
+
+fault_tests! {
+    f_burst_long => "BurstLong", f_reset_gap_long => "ResetGapLong", f_wake_gap_long => "WakeGapLong", f_five_bursts => "FiveBursts",
+    f_active_after_reset => "ActiveAfterReset", f_align_too_soon => "AlignTooSoon", f_align_too_late => "AlignTooLate", f_cominit_late => "ComInitLate",
+    f_d102_late => "D102Late", f_align_dwell_short => "AlignDwellShort", f_host_restarts_early => "HostRestartsEarly", f_speed_skipped => "SpeedSkipped",
+    f_invalid_code => "InvalidCode", f_control_in_byte1 => "ControlInByte1", f_bad_crc => "BadCrc", f_frame_too_long => "FrameTooLong",
+    f_single_align => "SingleAlign", f_align_late => "AlignLate", f_cont_after_one => "ContAfterOne", f_cont_at_startup => "ContAtStartup",
+    f_sof_without_rrdy => "SofWithoutRrdy", f_sof_without_xrdy => "SofWithoutXrdy", f_data_in_idle => "DataInIdle", f_hold_not_answered => "HoldNotAnswered",
+    f_no_crc_one_dword_fis => "NoCrcOneDwordFis", f_no_wtrm => "NoWtrm", f_status_always_ok => "StatusAlwaysOk", f_wtrm_after_status => "WtrmAfterStatus",
+    f_escape_ignored => "EscapeIgnored", f_receiver_primitive_in_idle => "ReceiverPrimitiveInIdle", f_three_pmack => "ThreePmack",
+    f_unknown_fis => "UnknownFis", f_short_register_fis => "ShortRegisterFis", f_reserved_bit_set => "ReservedBitSet", f_wrong_direction_fis => "WrongDirectionFis",
+    f_pm_port_set => "PmPortSet", f_data_fis_too_big => "DataFisTooBig", f_offset_not_aligned => "OffsetNotAligned", f_bist_flags_conflict => "BistFlagsConflict",
+    f_auto_activate_unasked => "AutoActivateUnasked", f_offset_unasked => "OffsetUnasked", f_data_without_context => "DataWithoutContext",
+    f_pio_count_wrong => "PioCountWrong", f_fis_in_data_phase => "FisInDataPhase", f_command_while_busy => "CommandWhileBusy",
+    f_crc_error_status_wrong => "CrcErrorStatusWrong", f_non_data_no_interrupt => "NonDataNoInterrupt", f_pio_in_no_interrupt => "PioInNoInterrupt",
+    f_dma_in_no_interrupt => "DmaInNoInterrupt", f_dma_out_no_interrupt => "DmaOutNoInterrupt", f_ncq_ack_interrupt => "NcqAckInterrupt",
+    f_ncq_tag_reused => "NcqTagReused", f_ncq_setup_wrong_buffer => "NcqSetupWrongBuffer", f_ncq_status_stray_tag => "NcqStatusStrayTag",
+    f_ncq_no_log_read => "NcqNoLogRead", f_signature_wrong => "SignatureWrong", f_id_word76_bit0 => "IdWord76Bit0", f_id_queue_depth32 => "IdQueueDepth32",
+    f_id_major_revision => "IdMajorRevision", f_id_udma_modes => "IdUdmaModes", f_id_hardware_config => "IdHardwareConfig",
+    f_id_enabled_not_supported => "IdEnabledNotSupported", f_set_features_bad_count => "SetFeaturesBadCount", f_id_speed_wrong => "IdSpeedWrong",
+}
+
+#[test]
+fn the_fault_table_has_unique_names_and_known_rules() {
+    let mut names: Vec<&str> = FAULTS.iter().map(|f| f.name).collect();
+    names.sort_unstable();
+    let n = names.len();
+    names.dedup();
+    assert_eq!(names.len(), n);
+    let rules: Vec<&str> = sata::rules::Rule::ALL.iter().map(|r| r.id()).collect();
+    for f in FAULTS {
+        assert!(rules.contains(&f.rule), "{} names {}", f.name, f.rule);
+    }
+    // every fault of the table has a test above
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/faults.rs")).unwrap();
+    for f in FAULTS {
+        assert!(src.contains(&format!("\"{}\"", f.name)), "{} has no test", f.name);
+    }
+    if std::env::var_os("SATA_WRITE_FAULTS").is_some() {
+        let mut t = String::from("# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.\n# Generated by crates/sata/tests/faults.rs (SATA_WRITE_FAULTS=1). name <TAB> rule <TAB> side. The partner of the Carcilator runs +SATA_FAULT=<name> and the checker must report exactly <rule>.\n");
+        for f in FAULTS {
+            t.push_str(&format!("{}\t{}\t{}\n", f.name, f.rule, f.side));
+        }
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/sata/faults.tsv"), t).unwrap();
+    }
+}
+
+#[test]
+fn the_standard_program_is_clean_and_complete() {
+    let s = Scn::new().run();
+    assert!(s.tap.chk.violations.is_empty(), "{:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+    let mut s = s;
+    let h = s.host.host_mut().unwrap();
+    assert_eq!(h.stats.completed, 8, "{}", h.debug_state());
+    assert_eq!(h.stats.ncq_completed, 6);
+    assert!(s.tap.chk.frames > 50);
+}

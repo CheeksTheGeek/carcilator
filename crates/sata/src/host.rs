@@ -25,6 +25,8 @@ pub enum Cmd {
     ExecDiag,
     /// READ LOG EXT, log 10h (the NCQ Command Error log)
     ReadLogNcq,
+    /// Any FIS (defects and tests): sent as it is, with no command context.
+    Fis(Vec<u32>),
     /// An ATAPI PACKET command with a command packet and the expected data bytes.
     Packet { cdb: [u8; 12], len: u32 },
     /// Any command FIS (a defect or a command outside the subset).
@@ -119,6 +121,7 @@ pub struct Host {
     log_pending: bool,
     pm_req: Option<bool>,
     pio_expect_estatus: Option<u8>,
+    bypass: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -165,6 +168,7 @@ impl Host {
             log_pending: false,
             pm_req: None,
             pio_expect_estatus: None,
+            bypass: false,
         }
     }
 
@@ -254,9 +258,10 @@ impl Host {
                 }
             }
             // a first-party DMA data phase is not interrupted by anything but data (10.5.9.5)
-            let hold = self.fpdma_phase.is_some() && self.out.front().map(|w| w[0] as u8 != T_DATA).unwrap_or(false);
+            let hold = self.fpdma_phase.is_some() && !self.bypass && self.out.front().map(|w| w[0] as u8 != T_DATA).unwrap_or(false);
             if !hold {
                 if let Some(w) = self.out.pop_front() {
+                    self.bypass = false;
                     if self.link.send_frame(w) {
                         self.inflight = true;
                     }
@@ -280,7 +285,9 @@ impl Host {
             if self.cur.is_some() || (self.busy() && !self.faults.cmd_while_busy) || self.log_pending {
                 return;
             }
-        } else if self.cur.is_some() || self.sactive != 0 || (self.busy() && !self.faults.cmd_while_busy && !matches!(front, Cmd::SoftReset)) {
+        } else if self.faults.cmd_while_busy {
+            // a defective host does not wait for the device
+        } else if self.cur.is_some() || self.sactive != 0 || (self.busy() && !matches!(front, Cmd::SoftReset)) {
             if !(matches!(front, Cmd::Raw(_))) {
                 return;
             }
@@ -347,6 +354,7 @@ impl Host {
                 self.reg(r2);
             }
             Cmd::Raw(r) => self.begin(r),
+            Cmd::Fis(w) => self.send(w),
             Cmd::ReadNcq { mut tag, lba, n, addr } | Cmd::WriteNcq { mut tag, lba, n, addr } => {
                 let read = matches!(front, Cmd::ReadNcq { .. });
                 if self.faults.ncq_dup_tag {
@@ -434,7 +442,7 @@ impl Host {
             self.stats.crc_errors += 1;
             return;
         }
-        let ok = Fis::parse(&fis).is_some() && check(&fis, Dir::D2H).is_empty();
+        let ok = Fis::parse(&fis).is_some() && check(&fis, Dir::D2H).iter().all(|x| *x == Issue::ReservedNonZero);
         if !ok {
             self.link.verdict(Verdict::Unrecognized);
             return;
@@ -523,6 +531,13 @@ impl Host {
                     self.dma_read = Some((addr + n as u64, left - n as u32));
                 } else if let Some((tag, true)) = self.fpdma_phase {
                     let slot = self.ncq[tag as usize].clone();
+                    if slot.is_none() {
+                        let n = bytes.len().min(self.fpdma_left as usize);
+                        self.fpdma_left -= n as u32;
+                        if self.fpdma_left == 0 {
+                            self.fpdma_phase = None;
+                        }
+                    }
                     if let Some(sl) = slot {
                         let n = bytes.len().min(self.fpdma_left as usize);
                         self.mem_write(sl.addr + self.fpdma_off, &bytes[..n]);
@@ -560,6 +575,12 @@ impl Host {
                     self.inflight = false;
                 }
                 let tag = (d.buf_id & 31) as u8;
+                if self.ncq[tag as usize].is_none() {
+                    // a DMA Setup for a buffer the host does not know: the data phase is still not interrupted
+                    self.fpdma_off = 0;
+                    self.fpdma_left = d.count;
+                    self.fpdma_phase = Some((tag, d.d));
+                }
                 if self.ncq[tag as usize].is_some() {
                     self.fpdma_off = u64::from(d.offset);
                     self.fpdma_left = d.count;
@@ -572,6 +593,11 @@ impl Host {
                             self.fpdma_send(tag);
                         }
                     }
+                }
+                if self.faults.fis_in_fpdma && !d.d {
+                    // a defective host sends a Device Control FIS before it sends the data
+                    self.out.push_front(Fis::RegH2D(RegH2D { c: false, control: 0x02, ..Default::default() }).dwords());
+                    self.bypass = true;
                 }
             }
             Fis::Bist(_) | Fis::RegH2D(_) => {}

@@ -136,6 +136,7 @@ struct D {
     status_seen_at: Option<u64>,
     l8_done: bool,
     ctx_open: bool,
+    frames_started: u64,
     hold_open: Option<Ps>,
     escape_at: Option<u64>,
     frame_end_idx: u64,
@@ -177,6 +178,7 @@ impl D {
             status_seen_at: None,
             l8_done: false,
             ctx_open: false,
+            frames_started: 0,
             hold_open: None,
             escape_at: None,
             frame_end_idx: 0,
@@ -236,6 +238,7 @@ pub struct Checker {
     devslp: Option<Ps>,
     host_reset_end: Option<Ps>,
     align_ended: Option<(Ps, Ps, Speed)>,
+    d102_after: Option<Ps>,
     dev_wake_negate: Option<Ps>,
     cominit_deadline: Option<Ps>,
     enc: [Enc; 2],
@@ -261,6 +264,7 @@ impl Checker {
             devslp: None,
             host_reset_end: None,
             align_ended: None,
+            d102_after: None,
             dev_wake_negate: None,
             cominit_deadline: None,
             enc: [Enc::default(), Enc::default()],
@@ -406,6 +410,7 @@ impl Checker {
             (_, Oob::ComWake) => {
                 if dir == Dir::D2H {
                     self.dev_wake_negate = Some(s.last_end + IDLE_AFTER_WAKE);
+                    self.d102_after = Some(s.last_end + IDLE_AFTER_WAKE);
                     // a new COMWAKE is a new negotiation of the speed
                     self.d[1].align_seen_speed = None;
                 }
@@ -463,13 +468,13 @@ impl Checker {
             self.end_pmack(dir, t);
         }
         if dir == Dir::H2D {
-            if let (Tx::D102(_), true) = (sig, prev != sig) {
-                if let Some(w) = self.d[1].last_sig_end {
+            if let (Tx::D102(_) | Tx::Align(_) | Tx::Link(_), true) = (sig, prev != sig) {
+                if let Some(w) = self.d102_after.take() {
                     // HP6 b: the host starts D10.2 no later than 533 ns after COMWAKE is negated (the device COMWAKE ended + 175 ns)
-                    if self.d[1].last_sig_kind == Some(Oob::ComWake) && t >= w {
-                        let lim_t = w + IDLE_AFTER_WAKE + lim("host_d102", HOST_D102_START_MAX as i64) as Ps;
+                    if t >= w {
+                        let lim_t = w + lim("host_d102", HOST_D102_START_MAX as i64) as Ps;
                         if t > lim_t {
-                            viol!(self, Rule::HostD102Start, t, "D10.2 {} ps after COMWAKE negated", t - (w + IDLE_AFTER_WAKE));
+                            viol!(self, Rule::HostD102Start, t, "D10.2 {} ps after COMWAKE negated", t - w);
                         }
                     }
                 }
@@ -757,7 +762,7 @@ impl Checker {
         if let Some(n) = self.d[i].status_seen_at {
             if p == Prim::Sync {
                 self.d[i].status_seen_at = None;
-            } else if self.d[i].idx > n + grace && !matches!(p, Prim::XRdy) && !self.d[i].l8_done {
+            } else if self.d[i].idx > n + grace && matches!(p, Prim::Wtrm | Prim::Eof | Prim::Sof) && !self.d[i].l8_done {
                 viol!(self, Rule::SyncAfterStatus, t, "{dir:?} {:?} after R_OKP / R_ERRP", p);
                 self.d[i].l8_done = true;
             }
@@ -786,6 +791,7 @@ impl Checker {
                 }
                 self.d[i].ph = Ph::Frame;
                 self.d[i].ctx_open = true;
+                self.d[i].frames_started += 1;
                 self.d[i].frame.clear();
                 self.d[i].scr.reset();
                 self.d[i].t_sof = t;
@@ -803,7 +809,7 @@ impl Checker {
                 }
             }
             Prim::ROk | Prim::RErr => {
-                if !self.d[o].ctx_open && self.d[o].idx > self.d[o].frame_end_idx + grace {
+                if !self.d[o].ctx_open && self.d[o].frames_started == 0 && self.d[o].idx > grace {
                     viol!(self, Rule::IdleSync, t, "{dir:?} {:?} while the other end has no frame", p);
                 }
                 if self.d[o].ph == Ph::AfterEof {
@@ -996,6 +1002,10 @@ impl Checker {
             viol!(self, r, t, "{dir:?} FIS {:02X}: {iss:?}", f[0] as u8);
         }
         let Some(fis) = Fis::parse(f) else { return };
+        // the receiver ignores reserved fields (10.5.4) but rejects every other layout defect: no context follows from those
+        if check(f, dir).iter().any(|x| *x != Issue::ReservedNonZero) {
+            return;
+        }
         // 10.5.9.5: nothing but data between a DMA Setup and the end of its transfer count
         // a frame the host had started before the DMA Setup ended is in flight and not held against it
         let sof = self.d[di(dir)].t_sof;

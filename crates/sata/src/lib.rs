@@ -25,6 +25,7 @@ pub mod checker;
 pub mod code;
 pub mod device;
 pub mod endpoint;
+pub mod faults;
 pub mod fis;
 pub mod host;
 pub mod link;

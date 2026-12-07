@@ -98,8 +98,9 @@ pub struct LinkCfg {
 /// Link layer defects: each one makes exactly one rule of the checker speak.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkFaults {
-    /// XOR into the CRC Dword (E3)
+    /// XOR into the CRC Dword (E3), of Data FIS only when `crc_data_only` (T15 runs)
     pub crc_xor: u32,
+    pub crc_data_only: bool,
     /// no X_RDYP before SOFP (L2)
     pub skip_xrdy: bool,
     /// SOFP one Dword after X_RDYP without waiting for R_RDYP (L1)
@@ -138,6 +139,7 @@ impl Default for LinkFaults {
     fn default() -> Self {
         LinkFaults {
             crc_xor: 0,
+            crc_data_only: false,
             skip_xrdy: false,
             no_rrdy_wait: false,
             no_holda: false,
@@ -178,6 +180,8 @@ pub struct Link {
     rx_crc_ok: bool,
     verdict: Option<Verdict>,
     pub escape: bool,
+    skip_crc: bool,
+    crc_xor_now: u32,
     pub rx_abort_dmatp: bool,
     pm_req: Option<bool>,
     pm_wake: bool,
@@ -195,6 +199,7 @@ pub struct Link {
     tx_in_cont: bool,
     stash: Option<Dword>,
     hold_wait: u32,
+    odd_done: bool,
     wait_extra: u32,
     idle_junk: u32,
     idle_n: u64,
@@ -236,6 +241,8 @@ impl Link {
             rx_crc_ok: false,
             verdict: None,
             escape: false,
+            skip_crc: false,
+            crc_xor_now: 0,
             rx_abort_dmatp: false,
             pm_req: None,
             pm_wake: false,
@@ -252,6 +259,7 @@ impl Link {
             tx_in_cont: false,
             stash: None,
             hold_wait: 0,
+            odd_done: false,
             wait_extra: 0,
             idle_junk: 0,
             idle_n: 0,
@@ -373,7 +381,7 @@ impl Link {
                 }
             }
             L::SendHold | L::Hold => Prim::Hold.dword(),
-            L::SendCrc => Dword::data((self.tx_crc ^ self.cfg.f.crc_xor) ^ self.tx_scr.next_dword()),
+            L::SendCrc => Dword::data((self.tx_crc ^ self.crc_xor_now) ^ self.tx_scr.next_dword()),
             L::SendEof => Prim::Eof.dword(),
             L::Wait => Prim::Wtrm.dword(),
             L::RcvChkRdy => Prim::RRdy.dword(),
@@ -509,7 +517,7 @@ impl Link {
                     self.tx_data.clear();
                 } else if !more {
                     // data transmit complete
-                    self.st = L::SendCrc;
+                    self.st = if self.skip_crc { L::SendEof } else { L::SendCrc };
                 } else if self.st == L::SendData {
                     self.st = if is(Prim::Hold) && self.hold_wait < self.cfg.f.holda_delay {
                         self.hold_wait += 1;
@@ -714,6 +722,10 @@ impl Link {
 
     fn start_sof(&mut self) {
         let fis = self.tx_req.clone().unwrap_or_default();
+        // defects of the frame: no CRC on a one Dword FIS (L5), CRC error on every frame or on Data FIS only (E3, T15)
+        self.skip_crc = self.cfg.f.no_crc && fis.len() == 1;
+        let is_data = fis.first().map(|w| *w as u8 == 0x46).unwrap_or(false);
+        self.crc_xor_now = if self.cfg.f.crc_data_only && !is_data { 0 } else { self.cfg.f.crc_xor };
         self.tx_data = fis.into();
         self.tx_scr.reset();
         self.tx_crc = CRC_INIT;
@@ -899,7 +911,9 @@ impl Link {
         self.since_align += 1;
         if self.since_align >= self.cfg.align_interval && !matches!(st0, L::NoComm | L::NoCommErr) {
             self.since_align = 0;
-            self.align_pending = if self.cfg.f.align_odd { 1 } else { 2 };
+            // a single ALIGNP happens once (a defect that recurs would change the Dword balance of both ends for good)
+            self.align_pending = if self.cfg.f.align_odd && !self.odd_done { 1 } else { 2 };
+            self.odd_done |= self.cfg.f.align_odd;
         }
         self.sent(w)
     }

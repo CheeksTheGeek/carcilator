@@ -334,6 +334,7 @@ fn o13_wake_speed() {
         oob(&mut t.c, Dir::H2D, tw, 6, BURST_NOM, WAKE_GAP_NOM);
         let ed = oob(&mut t.c, Dir::D2H, tw + 2_000_000, 6, BURST_NOM, WAKE_GAP_NOM);
         let ta = ed + IDLE_AFTER_WAKE;
+        t.c.tx(Dir::H2D, ta, Tx::D102(Speed::G1));
         t.c.tx(Dir::D2H, ta, Tx::Align(s));
         t.c.tx(Dir::D2H, ta + 5_000_000, Tx::Link(Speed::G3));
         t.c.tx(Dir::H2D, ta + 5_000_000, Tx::Link(Speed::G3));

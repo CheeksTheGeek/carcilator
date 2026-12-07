@@ -117,6 +117,10 @@ pub struct PhyCfg {
     pub rsn: bool,
     /// Asynchronous signal recovery (8.2): the host answers an unsolicited COMINIT with a COMRESET.
     pub asr: bool,
+    /// Defects: the host sends D10.2 right after its COMRESET (O5); the device starts ALIGNP 100 ns after COMWAKE (O6); the device skips a speed (O12).
+    pub junk_after_reset: bool,
+    pub early_align: bool,
+    pub skip_speed: bool,
 }
 
 impl PhyCfg {
@@ -137,6 +141,9 @@ impl PhyCfg {
             exit_devsleep: 15_000_000_000,
             rsn: false,
             asr: true,
+            junk_after_reset: false,
+            early_align: false,
+            skip_speed: false,
         }
     }
 }
@@ -236,6 +243,7 @@ impl HostPhy {
                     self.enter(St::AwaitAlign, now);
                 }
             }
+            St::AwaitAlign if now - self.t_enter < self.cfg.start_delay => {}
             St::AwaitAlign => {
                 if let Some(s) = i.rx_align {
                     if self.cfg.rsn && self.negotiated.is_none() && s < self.cfg.max {
@@ -298,6 +306,7 @@ impl HostPhy {
                     Tx::Idle
                 }
             }
+            St::AwaitCominit if self.cfg.junk_after_reset && now - self.t_enter < 40_000 => Tx::D102(Speed::G1),
             St::AwaitAlign => {
                 if now - self.t_enter >= self.cfg.start_delay {
                     Tx::D102(Speed::G1)
@@ -402,7 +411,7 @@ impl DevPhy {
             }
             St::Comwake => {
                 if self.oob.done(now) {
-                    let go = self.oob.end() + IDLE_AFTER_WAKE + self.cfg.start_delay;
+                    let go = if self.cfg.early_align { self.oob.end() + 100_000 } else { self.oob.end() + IDLE_AFTER_WAKE + self.cfg.start_delay };
                     if now >= go {
                         if self.resume {
                             self.speed = self.negotiated.unwrap_or(self.cfg.max);
@@ -429,6 +438,9 @@ impl DevPhy {
             St::ReduceSpeed => {
                 if now - self.t_enter >= self.cfg.adjust {
                     self.speed = self.speed.lower().unwrap_or(Speed::G1);
+                    if self.cfg.skip_speed {
+                        self.speed = Speed::G1;
+                    }
                     self.enter(St::SendAlign, now);
                 }
             }

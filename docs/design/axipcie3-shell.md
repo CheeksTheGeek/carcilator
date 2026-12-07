@@ -61,7 +61,12 @@ Found by writing the rules against the existing PG195-bridge-mode engine, fixed 
 * Root Port configuration (Tables 20-31: error / interrupt FIFOs, MSI decode, `interrupt_out_msi_vec*`, ECAM) is not modelled; the shell is the Endpoint.
 * Table 52 (supported clock / width / link combinations) is not encoded: its row grouping cannot be recovered from the text extract; the generator accepts the widths and links of the xdma generator.
 * A completion timeout of the slave bridge (A3-SLV-4) is a rule on the pure function; the endpoint core never raises one in the E2E (error code 1001 is decoded in `req.rs`, no program provokes it).
-* The abnormal-condition rules A3-SLV-2..6, A3-MST-5..9, A3-LD-* and A3-ORD-* are verified on the pure functions and by the Rust-level bridge tests, not in an RTL E2E run: the reference user design never answers with an error response and the root-complex engine
-  never returns an error completion. RTL-visible E2E coverage is the pin rules (the monitor list above) plus the bridge host program (translation, byte enables, SLVERR, interrupt decode, MSI).
+* The abnormal-condition rules A3-SLV-2..6 and A3-MST-5/6 run through the engine in the Rust-level tests (`tools/xdma/test.sh`: host programs `a3_master_errors`, `a3_slave_errors`; the model memory answers DECERR / SLVERR in two windows, the host answers UR / CA / poisoned / unexpected completions): completion status, AXI response and Interrupt Decode bits are asserted.
+  A3-MST-7/8, A3-LD-*, A3-ORD-* and A3-SLV-4 (timeout) are verified on the pure functions only; no RTL E2E run provokes an error response (the reference user design never answers one, the root-complex engine never times out).
 * Legacy INTx (A3-INTX-1) and external MSI-X (A3-MSIX-1) are checked on traces and by `+MISUSE=3`-style stimulus only in a configuration with MSI disabled / MSI-X external, which this lane did not run E2E.
 * Faults `RstAxiEarly`, `Cross4k`, `GlobalDisableIgnored` are not observable in the E2E bench (reasons in `tools/axipcie3/run_all.sh`); `tests/faults.rs` catches them.
+
+## Results (final tree, 2026-12-06)
+
+`tools/axipcie3/run_all.sh`: 4 configurations (64 / 128 / 256 / 512 bit) x 11 runs (normal, 8 model-fault runs, 2 user-fault runs) = 44 runs, ALL PASS; every fault run reports exactly its rule on the Rust monitor and nothing but it on the SV monitor.
+`tools/axipcie3/sweep.sh 20`: 80 of 80 runs PASS (4 configurations x 20 seeds, reset release at 20 different phases).

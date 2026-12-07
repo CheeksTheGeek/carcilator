@@ -492,7 +492,8 @@ fn nvddr_busy_cmd() {
 fn nvddr_tckwr_clock_count() {
     for mode in 0..6u32 {
         let per = NVDDR_TCK_PS[mode as usize] + 2;
-        // a W/R_n that rises one clock early also cuts the last DQS edge off (tDQSHZ release before tDQSCK elapsed): documented shadow
+        // a W/R_n that rises one clock early (also before the last CLK falling edge in modes 0..2) is ONFI-N11 and nothing else: the target is
+        // not blamed (ONFI-V10) for the falling-edge DQS item the host cut off
         for d in [-1i64, 0, 1] {
             let mut h = setup(mode, per);
             h.k = Knobs::default().with(Rule::Tckwr, d);
@@ -500,7 +501,7 @@ fn nvddr_tckwr_clock_count() {
             h.settle();
             let got = h.rules_seen();
             if d < 0 {
-                assert!(got.contains(&Rule::Tckwr) && got.iter().all(|r| matches!(r, Rule::Tckwr | Rule::Tdqsck)), "mode {mode}: {got:?}");
+                assert_eq!(got, vec![Rule::Tckwr], "mode {mode}: {:?}", h.sim.chk.violations());
             } else {
                 assert!(got.is_empty(), "mode {mode} delta {d}: {got:?}");
             }

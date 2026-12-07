@@ -142,3 +142,5 @@ crates/onfi-carc/Cargo.toml
 crates/onfi-carc/Cargo.lock
 crates/pipe71-carc/Cargo.toml
 crates/pipe71-carc/Cargo.lock
+crates/pcie-pipe-rev-carc/Cargo.toml
+crates/pcie-pipe-rev-carc/Cargo.lock

@@ -10,7 +10,7 @@
 
 use pcie_flit::node::{FlitNode, NodeConfig};
 use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_phy::port::NodePort;
+use pcie_flit_bind::port::NodePort;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::pipeblk::{PipeToWire, WireToPipe, WordChecker};
 use pcievhost::specphy::train::{Cfg, Role};

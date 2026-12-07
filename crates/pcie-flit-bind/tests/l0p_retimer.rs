@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved.
 //! L0p through a Retimer in Execution mode (PCI Express Base 6.0 4.2.6.7 p.445, 4.3): DSP - Upstream Pseudo Port | Downstream Pseudo Port - USP, every
-//! segment a spec-mode training node pair, the two Pseudo Ports sharing the Flit Mode data path of `pcie_flit_phy::retimer`. The Data Link Layers of the end
+//! segment a spec-mode training node pair, the two Pseudo Ports sharing the Flit Mode data path of `pcie_flit_bind::retimer`. The Data Link Layers of the end
 //! Ports negotiate the width with L0p Request / Ack DLLPs that cross the Retimer, the Retimer sees the Ack and resizes both its segments; TLPs cross all the
 //! time, every one arrives once and in order, and the lane checkers of all four nodes are silent.
 
 use pcie_flit::node::{FlitNode, NodeConfig, NodeEvent};
 use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_phy::port::NodePort;
-use pcie_flit_phy::retimer::{flit_symbols, forward_latency_worst, l0p_round_trip_ns, retimer, sizing_for, sris_extra_symbols};
+use pcie_flit_bind::port::NodePort;
+use pcie_flit_bind::retimer::{flit_symbols, forward_latency_worst, l0p_round_trip_ns, retimer, sizing_for, sris_extra_symbols};
 use pcievhost::specphy::retfwd::{latency_limit, LATENCY_LIMIT_SRIS};
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::train::{Cfg, Role};

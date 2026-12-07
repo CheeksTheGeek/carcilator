@@ -36,7 +36,7 @@ holds several bullets, the attribution of a bullet to one of two neighbouring re
 | 7.1 | Sept 2025 | 2 GHz PCLK rows in Table 3-1, a typo (precursor / cursor), clarifications to Section 8.30 and Table 8-10 (ErrorCount / SampleCount only if supported), BlockAlignControl address in Figure 9-17 |
 
 There is no "flit" in Rev 7.1 (zero occurrences): PCIe 6.0 Flit Mode needs no pin of its own on PIPE. The 64 GT/s and 128 GT/s rows exist only on the SerDes architecture (Table 3-2: `Rate` 5 and 6,
-10 / 20 / 40 / 80 / 160-bit words, `TxElecIdle` one bit per four symbols), the MAC does the 1b/1b framing and the flit; `crates/pcie-flit-phy/tests/flit_over_pipe.rs` carries a flit
+10 / 20 / 40 / 80 / 160-bit words, `TxElecIdle` one bit per four symbols), the MAC does the 1b/1b framing and the flit; `crates/pcie-flit-bind/tests/flit_over_pipe.rs` carries a flit
 stream over the 128b/130b words the original architecture does have.
 
 ## Which revision each piece of this repository implements

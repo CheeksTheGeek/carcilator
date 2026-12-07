@@ -9,7 +9,7 @@ use pcie_flit::dlp::Flit;
 use pcie_flit::node::{FlitNode, NodeConfig};
 use pcie_flit::phy::FlitPhy;
 use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_phy::{SpecPhyEnd, spec_pair};
+use pcie_flit_bind::{SpecPhy as SpecPhyEnd, spec_pair};
 
 struct Rig {
     a: FlitNode,

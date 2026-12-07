@@ -16,4 +16,3 @@ publish = false
 carcilator-rt = { path = "@CARC_RT@" }
 pcie-pipe = { path = "../pcie-pipe" }
 pcievhost = { path = "../pcievhost" }
-pcie-rev = { path = "../pcie-rev" }

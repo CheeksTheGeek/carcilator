@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "pcie-flit-bind"
+description = "Binding of pcie-flit to the spec-correct Gen6 PHY (pcie-flit-phy / pcievhost specphy): FlitPhy, the Flit Mode Port of a training node, the Retimer data path"
+# Proprietary: it links the proprietary pcie-flit. It depends on the GPL-3.0-or-later pcie-flit-phy and pcievhost; they never depend on it.
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie-flit = { path = "../pcie-flit" }
+pcie-flit-phy = { path = "../pcie-flit-phy" }
+pcievhost = { path = "../pcievhost" }

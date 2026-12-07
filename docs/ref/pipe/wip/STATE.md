@@ -86,8 +86,8 @@ section 8.28 in the model (finding 2).
 DONE (committed): item 1 partly. The P71 checker no longer lives in the GPL `pcie-pipe-carc`: new proprietary `crates/pipe71-carc` (foreign module `Pipe71Mon`, pin observer,
 `Cargo.toml.in`), `rtl/pipe_ref/pipe71_mon.sv` (`pipe71_mon_bus`, instantiated in `rtl/pipe_ref/tb.sv`), `tools/pipe/build.sh` builds both crates. `pipe71` dependency removed from
 `pcie-pipe-carc`. `tools/pipe/run_p71.sh pcie`: 23 of 23 exact (rebuilt, OUT_ROOT=/mnt/bulk/carc-scratch-models/pipe2/out). `tools/pipe/license_gate.py [--selftest]` added
-(selftest proves a deliberate GPL->proprietary edge is caught). LICENSE.md list corrected to the manifests (usb3-pipe is proprietary in its manifest and depends on proprietary
-crates, so it was listed wrongly; pcie-pipe-carc and pcievhost-carc are GPL and were missing). usb3-pipe(-carc) are proprietary: no violation there.
+(selftest proves a deliberate GPL->proprietary edge is caught). LICENSE.md list corrected to the manifests (pcie-pipe-carc and pcievhost-carc are GPL and were missing; the removal of usb3-pipe from the list is REVERTED in
+round 3: the owner decides on that crate). usb3-pipe(-carc) are proprietary in their manifests: no violation there.
 
 STILL FAILING the gate (pre-existing, not from round 1; each needs an owner decision or a split):
 * `pcie-pipe-carc` -> `pcie-rev` (normal dep, `pcie_rev::applies_index` for +PIPE_SPEC_REV): move the revision filter to a proprietary observer or inject it via a generic closure/plusarg.
@@ -98,3 +98,28 @@ Then: add `python3 -I tools/pipe/license_gate.py` to tools/usb3/test.sh or a pip
 NOT STARTED: items 2 (Gen 2 cadence), 3 (exact fault sets), 4-9. See the Resume list above (still valid) and the task list: exact-set run_faults.sh, PCIe SerDes E2E, USB4/SATA/DP (no link models in crates: usb4*, dp exist; no sata*),
 PHY behaviours, PCIe seed knob, audit of the nine `extracted` rows, gates (mutation <= 8 workers, run_p71.sh, run_faults.sh, usb3 test.sh/run_all, cargo test, clippy).
 Note: finding 7 above (GPL links proprietary pipe71) is now resolved for pipe71.
+
+
+## Round 3 (licgate lane): the licence boundary is clean
+
+`python3 -I tools/pipe/license_gate.py` reports 0 violations; `tools/license/test.sh` runs it and `--selftest`. The three violations were removed by moving the proprietary-using part into a
+proprietary crate that depends on the GPL crate (no licence field edited):
+1. `pcie-pipe-carc` -> `pcie-rev`: `PipePhyCore::with_applies(init, applies)` (generic `pcievhost::specrev::Applies`; the `Foreign::new` of the GPL crate applies every rule) + new proprietary
+   `crates/pcie-pipe-rev-carc` (`PipePhyRev`, `Cargo.toml.in`) = `PipePhyCore` built with `pcie_rev::applies_index`. `gen_shell.py` now declares `pcie_pipe_rev_carc::PipePhyRev`;
+   `build.sh`, `build_blk.sh`, `test_shells.sh` generate its Cargo.toml and pass `--rust-dep pcie-pipe-rev-carc` (it pulls `pcie-pipe-carc` in by path). Behaviour with `+PIPE_SPEC_REV` unchanged.
+2. `pcie-flit-phy` -> `pcie-flit`: the GPL `pcie-flit-phy` keeps the pcievhost-only half (`SpecPhyEnd`: `send_body` / `recv_body`, `spec_pair`, fault hook, counters); new proprietary
+   `crates/pcie-flit-bind` holds `SpecPhy` (newtype, `FlitPhy` impl, `Deref` to `SpecPhyEnd`), `port.rs` (NodePort), `retimer.rs` and all six integration tests (moved, `git mv`).
+   NOTE for the owner: the moved `port.rs` / `retimer.rs` / tests still carry `SPDX-License-Identifier: GPL-3.0-or-later` headers (not edited: no relicensing); they now live in a proprietary crate.
+3. `pcievhost` dev-dependency on `pcie-rev`: the unit-test helpers `only` / `only64` no longer consult `pcie_rev`; they check the exact rule set and the `RevFilter` plumbing with a stand-in table
+   (`specrev::test_applies`, cfg(test)). The real table against its oracle is judged for every rule ID of `checker::RULES`, `retfwd::RULES`, `retltssm::RULES`, `l0plink::RULES` (127 IDs, 6 revisions)
+   by the new proprietary test `crates/pcie-rev/tests/rule_tables_pcievhost.rs`. All 92 IDs the `only()` calls use are in those tables. `neg_phy_wid_01_x12_and_x32_by_spec_rev` uses an apply-all filter
+   (it tests the rebuilt checker, not the table).
+The gate: `usb3-pipe` listed in LICENSE.md but proprietary in its manifest is a NOTE, not a failure (`OWNER_PENDING`); any other mismatch fails. LICENSE.md: usb3-pipe restored, pcie-pipe-carc and pcievhost-carc kept.
+Gates (licgate lane): `tools/license/test.sh` PASS (126 crates, 7 GPL, 0 violations; selftest: injected edge caught, LICENSE.md missing-GPL and extra-proprietary variants reported, usb3-pipe tolerated);
+`cargo test --release -p pcie-flit-phy -p pcie-flit-bind -p pcievhost -p pcie-rev`: 555 passed, 0 failed (pcievhost lib 320, pcie-flit-bind 6 test binaries, rule_tables_pcievhost 1);
+clippy `-D warnings --all-targets` clean on those four and on `pcie-pipe-carc`, `pcie-pipe-rev-carc`; `tools/pipe/run_p71.sh pcie`: 23 of 23 exact; `tools/pipe/run_spec_rev.sh`: ALL PASS (17 runs, through PipePhyRev);
+`tools/pipe/check_ports.py` ok; oracle/g3.sh over the 45 fork scenarios: 44 PASS, `usercodeSiEq` equal for 778,553 of 778,554 compared edges, the single divergence is the oracle golden's own truncated last record
+(the golden was killed at the 900 s cap; no pcievhost non-test code changed). Not run: `tools/pipe/test_shells.sh` (only its Cargo / --rust-dep lines changed, same as build.sh).
+No `tools/pcie-flit` / flit-phy `test.sh` or `run_all.sh` exists: the crates' verification is the cargo tests above.
+
+Remaining (not this lane): items 2-9 of Round 2 as listed above; `README.md` line 85 still lists usb3-pipe as GPL (owner decision).

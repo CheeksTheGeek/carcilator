@@ -6,5 +6,4 @@ edition.workspace = true
 version.workspace = true
 
 [dev-dependencies]
-pcie-rev = { path = "../pcie-rev" }
 pcievhost-cref = { path = "../pcievhost-cref" }

@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The PIPE PHY foreign module (GPL-3.0-or-later crate pcie-pipe-carc) with the Base Specification revision rule table of pcie-rev: `+PIPE_SPEC_REV=` drops the
+# violations whose rule ID does not exist at that revision. This proprietary crate depends on the GPL crate; the GPL crate never depends on a proprietary one.
+# Cargo.toml is GENERATED from this template by the build scripts: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree. Not a workspace member.
+[package]
+name = "pcie-pipe-rev-carc"
+description = "PIPE PHY foreign module with the pcie-rev revision rule table"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+pcie-pipe-carc = { path = "../pcie-pipe-carc" }
+pcie-rev = { path = "../pcie-rev" }

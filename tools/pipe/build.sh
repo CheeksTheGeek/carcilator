@@ -15,6 +15,7 @@ CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-2-3}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-carc/Cargo.toml"
+sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-rev-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-rev-carc/Cargo.toml"
 # the PIPE 7.1 checker is a separate proprietary foreign module that only observes the pins (rtl/pipe_ref/pipe71_mon.sv); no GPL crate links it
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pipe71-carc/Cargo.toml.in" > "$HERE/crates/pipe71-carc/Cargo.toml"
 mkdir -p "$OUT"
@@ -30,4 +31,4 @@ cd "$OUT"
 # shellcheck disable=SC2086
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb $DEFS "$@" \
   "$OUT/pipe_phy.sv" "$HERE/rtl/pipe_ref/pipe_width_adapter.sv" "$HERE/rtl/pipe_ref/pipe_mac.sv" "$HERE/rtl/pipe_ref/pipe71_mon.sv" "$HERE/rtl/pipe_ref/tb.sv" \
-  --rust-dep pcie-pipe-carc="$HERE/crates/pcie-pipe-carc" --rust-dep pipe71-carc="$HERE/crates/pipe71-carc"
+  --rust-dep pcie-pipe-rev-carc="$HERE/crates/pcie-pipe-rev-carc" --rust-dep pipe71-carc="$HERE/crates/pipe71-carc"

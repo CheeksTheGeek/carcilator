@@ -2,15 +2,15 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved.
 //! `PHY-RTF-15` / `PHY-RTF-16` on the Flit Mode data path of a Retimer (PCI Express Base 6.0 4.3.8 pp.592-593): "the time from when the last bit of a Symbol is received at the input pins of
 //! one Pseudo Port to when the equivalent bit is transmitted on the output pins of the other" (4.3.8.1), "less than" 64, 128, 256, 512 Symbol Times at 8.0 .. 64.0 GT/s (Table 4-66) and
-//! the Table 4-67 limits with SRIS. The Retimer of `pcie_flit_phy::retimer` forwards a flit a Block of 16 Symbols a Lane at a time as it arrives, so the limits are met at every width, which a
+//! the Table 4-67 limits with SRIS. The Retimer of `pcie_flit_bind::retimer` forwards a flit a Block of 16 Symbols a Lane at a time as it arrives, so the limits are met at every width, which a
 //! store of whole flits is not (x1 at 32.0 GT/s: one flit is 256 Symbol Times). Every Block is timed from its first Symbol on the pins of the Pseudo Port that received it to its first Symbol on
 //! the pins of the Pseudo Port that sends it (what a Symbol is waited for is the same), and the first Symbol of a Block that is sent is looked for on the pins.
 
 use pcie_flit::node::FlitNode;
 use pcie_flit::node::NodeConfig;
 use pcie_flit::tlp::FmTlp;
-use pcie_flit_phy::port::NodePort;
-use pcie_flit_phy::retimer::{forward_latency_worst, retimer, sizing_for};
+use pcie_flit_bind::port::NodePort;
+use pcie_flit_bind::retimer::{forward_latency_worst, retimer, sizing_for};
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::retfwd::{check_latency, latency_limit, LATENCY_LIMIT_SRIS};
 use pcievhost::specphy::train::{Cfg, Role};

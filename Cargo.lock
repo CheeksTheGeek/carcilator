@@ -183,10 +183,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "pcie-flit-phy"
+name = "pcie-flit-bind"
 version = "0.1.0"
 dependencies = [
  "pcie-flit",
+ "pcie-flit-phy",
+ "pcievhost",
+]
+
+[[package]]
+name = "pcie-flit-phy"
+version = "0.1.0"
+dependencies = [
  "pcievhost",
 ]
 
@@ -222,7 +230,6 @@ dependencies = [
 name = "pcievhost"
 version = "0.1.0"
 dependencies = [
- "pcie-rev",
  "pcievhost-cref",
 ]
 

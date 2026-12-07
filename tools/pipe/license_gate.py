@@ -17,6 +17,8 @@ import sys
 import tomllib
 
 GPL = 'GPL-3.0-or-later'
+# Listed in LICENSE.md as GPL although its manifest says proprietary: the owner has not decided on that crate yet, so the listing is reported as a NOTE and does not fail the gate.
+OWNER_PENDING = {'usb3-pipe'}
 
 
 def load(root):
@@ -71,8 +73,7 @@ def check(crates):
     return bad
 
 
-def license_md(root, crates):
-    txt = open(os.path.join(root, 'LICENSE.md')).read()
+def license_md_text(txt, crates):
     sec = txt.split('## 2.')[0]
     listed = set(re.findall(r'^- `crates/([^`]+)`', sec, re.M))
     gpl = {n for n, c in crates.items() if is_gpl(c)}
@@ -80,8 +81,15 @@ def license_md(root, crates):
     for n in sorted(gpl - listed):
         out.append(f'VIOLATION: LICENSE.md does not list GPL crate {n}')
     for n in sorted(listed - gpl):
+        if n in OWNER_PENDING:
+            print(f"NOTE: LICENSE.md lists {n} as GPL but its manifest says {crates.get(n, {}).get('license')} (owner decision pending; not a failure)")
+            continue
         out.append(f"VIOLATION: LICENSE.md lists {n} as GPL but its manifest says {crates.get(n, {}).get('license')}")
     return out
+
+
+def license_md(root, crates):
+    return license_md_text(open(os.path.join(root, 'LICENSE.md')).read(), crates)
 
 
 def main():
@@ -104,8 +112,27 @@ def main():
         injected = check(crates)
         ok = any(victim in b and target in b for b in injected)
         print(f"selftest: injected {victim} -> {target}: {'caught' if ok else 'NOT CAUGHT'}")
+        crates[victim]['deps'].pop()
         if not ok:
             rc = 1
+        # and so must a LICENSE.md that disagrees with the manifests (the real file is clean; usb3-pipe's pending entry is tolerated)
+        txt = open(os.path.join(root, 'LICENSE.md')).read()
+        other = next(n for n, c in crates.items() if not is_gpl(c) and n not in OWNER_PENDING)
+        cases = [
+            ('a GPL crate missing from the list', txt.replace(f'- `crates/{victim}`\n', '', 1), f'does not list GPL crate {victim}', True),
+            ('a proprietary crate listed as GPL', txt.replace('- any other file', f'- `crates/{other}`\n- any other file', 1), f'lists {other} as GPL', True),
+            ('the pending usb3-pipe entry', txt if 'crates/usb3-pipe`' in txt else txt.replace('- any other file', '- `crates/usb3-pipe`\n- any other file', 1), 'usb3-pipe', False),
+        ]
+        for what, t, needle, must in cases:
+            if t == txt and must:
+                print(f'selftest: could not build the case {what}')
+                rc = 1
+                continue
+            got = [b for b in license_md_text(t, crates) if needle in b]
+            good = bool(got) == must
+            print(f"selftest: LICENSE.md with {what}: {'reported' if got else 'not reported'}: {'ok' if good else 'WRONG'}")
+            if not good:
+                rc = 1
     return rc
 
 

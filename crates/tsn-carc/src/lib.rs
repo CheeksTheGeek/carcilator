@@ -12,6 +12,8 @@
 #![allow(clippy::collapsible_if, clippy::too_many_arguments)]
 
 pub mod common;
+pub mod gptp;
 pub mod port;
 
+pub use gptp::TsnGptpMon;
 pub use port::TsnPortMon;

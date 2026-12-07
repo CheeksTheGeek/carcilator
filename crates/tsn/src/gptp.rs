@@ -456,6 +456,9 @@ impl GptpChecker {
             }
             PDELAY_RESP => {
                 let Some(e) = self.ex.as_mut() else { return };
+                if h.seq != e.seq {
+                    return; // the response to an earlier request that arrived late: not part of this exchange
+                }
                 e.responses += 1;
                 let req = body_port(&m);
                 let ok_seq = h.seq == e.seq;

@@ -28,6 +28,8 @@ CONFIGS=(
   "prio|tb_port|-G SCN=1"
   "cbs|tb_port|-G SCN=2"
   "cbsgate|tb_port|-G SCN=3"
+  "gptp|tb_gptp|-G LINK=100"
+  "gptpfar|tb_gptp|-G LINK=160"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated) | extra grep -E pattern
@@ -52,9 +54,29 @@ RUNS=(
   "cbsgate|PASS||frames>=10,enq>=12"
   "cbsgate|FAIL:TSN-C1|+FAULT=10"
   "cbsgate|FAIL:TSN-C1|+FAULT=11"
+  "gptp|PASS||sync>=6,followup>=6,pdelay_req>=6,pdelay_resp>=6,resp_fu>=6,announce>=6,exchanges>=6,reports>=4,asc>=1"
+  "gptp|FAIL:TSN-A1|+FAULT=20"
+  "gptp|FAIL:TSN-A2|+FAULT=21"
+  "gptp|FAIL:TSN-A3|+FAULT=22"
+  "gptp|FAIL:TSN-A4|+FAULT=23"
+  "gptp|FAIL:TSN-A5|+FAULT=24"
+  "gptp|FAIL:TSN-A6|+FAULT=25"
+  "gptp|FAIL:TSN-A7|+FAULT=26"
+  "gptp|FAIL:TSN-A8|+FAULT=27"
+  "gptp|FAIL:TSN-A9|+FAULT=28"
+  "gptp|FAIL:TSN-A10|+FAULT=29"
+  "gptp|FAIL:TSN-A11|+FAULT=30"
+  "gptp|FAIL:TSN-A12|+FAULT=31"
+  "gptp|FAIL:TSN-A13|+FAULT=32"
+  "gptp|FAIL:TSN-A14|+FAULT=33"
+  "gptp|FAIL:TSN-A15|+FAULT=34"
+  "gptp|FAIL:TSN-A18|+FAULT=36"
+  "gptpfar|PASS||pdelay_req>=6,exchanges>=6,reports>=4|sync=0 followup=0"
+  "gptpfar|FAIL:TSN-A16|+FAULT=35"
 )
 
-NOSEED=""
+# the gPTP benches have a deterministic stimulus: the seed run 1 counts
+NOSEED="gptp gptpfar"
 
 want=("$@")
 selected() {

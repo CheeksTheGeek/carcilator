@@ -18,6 +18,9 @@ MODULES = {
     'tsn_port_mon': ('TsnPortMon', 'clk', {'SCN': 0, 'COOL': 100, 'CLK_PS': 6400, 'MAXC': 200000},
         [('input', 'clk', 1), ('input', 'd', 64), ('input', 'c', 8), ('input', 'gate', 8), ('input', 'ovr', 16), ('input', 'ccerr', 16),
          ('input', 'enq_v', 1), ('input', 'enq_prio', 3), ('input', 'enq_len', 16), ('input', 'enq_id', 16), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'tsn_gptp_mon': ('TsnGptpMon', 'clk', {'LINK_PS': 640000, 'PEER_PPT': 0, 'RUN_COLS': 2000000, 'CLK_PS': 6400, 'LOGI': -10},
+        [('input', 'clk', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('input', 'mld', 64), ('input', 'nrr', 64), ('input', 'm_v', 1),
+         ('output', 'viol', 32), ('output', 'done', 1)]),
 }
 
 

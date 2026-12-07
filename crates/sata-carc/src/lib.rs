@@ -100,7 +100,17 @@ impl Common {
             for (i, b) in host.mem.iter_mut().take(1 << 16).enumerate() {
                 *b = (i as u32).wrapping_mul(97).wrapping_add(i as u32 >> 8) as u8;
             }
-            let program = if fault.is_some() || prog == 1 { scn.program() } else { basic_program() };
+            let basic = init.test_plusarg("SATA_BASIC") || (fault.is_none() && prog != 1);
+            let program = if scn.cmds.is_none() && basic { basic_program() } else { scn.program() };
+            if init.test_plusarg("SATA_STALL") {
+                // random HOLD / FIFO pressure on the host link (the seed varies the pattern)
+                host.link.cfg.tx_stall = 24;
+                host.link.cfg.rx_stall = 24;
+                host.link.cfg.fifo_busy = 32;
+            }
+            if init.test_plusarg("SATA_CONT") {
+                host.link.cfg.cont = true;
+            }
             for c in program {
                 host.issue(c);
             }

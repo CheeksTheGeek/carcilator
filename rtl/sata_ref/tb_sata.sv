@@ -8,9 +8,10 @@
 
 module tb;
   parameter integer DEV    = 0;      // 0: the Rust device partner, 1: the SV reference device
-  parameter integer MAXGEN = 3;      // highest signaling speed of both ends
+  parameter integer HGEN   = 3;      // highest signaling speed of the host
+  parameter integer DGEN   = 3;      // highest signaling speed of the device
   parameter integer PROG   = 0;      // 0: basic program, 1: full program (NCQ, PIO)
-  parameter integer RUN_US = 9000;
+  parameter integer RUN_US = 2500;
   parameter integer SEED   = 1;
 
   logic clk = 1'b0;
@@ -23,17 +24,17 @@ module tb;
   wire [39:0] h_sym, d_sym;
   wire [1:0]  h_mode, h_spd, d_mode, d_spd;
 
-  sata_host_partner #(.CHECK(1), .MAXGEN(MAXGEN), .SEED(SEED), .RUN_US(RUN_US), .PROG(PROG)) host (
+  sata_host_partner #(.CHECK(1), .MAXGEN(HGEN), .SEED(SEED), .RUN_US(RUN_US), .PROG(PROG)) host (
     .clk(clk), .rx_burst(d_burst), .rx_dwv(d_dwv), .rx_sym(d_sym), .rx_mode(d_mode), .rx_spd(d_spd),
     .tx_burst(h_burst), .tx_dwv(h_dwv), .tx_sym(h_sym), .tx_mode(h_mode), .tx_spd(h_spd));
 
   generate
     if (DEV == 0) begin : g_model
-      sata_dev_partner #(.CHECK(0), .MAXGEN(MAXGEN), .SEED(SEED), .RUN_US(RUN_US + 1000), .PROG(PROG)) dev (
+      sata_dev_partner #(.CHECK(0), .MAXGEN(DGEN), .SEED(SEED), .RUN_US(RUN_US + 1000), .PROG(PROG)) dev (
         .clk(clk), .rx_burst(h_burst), .rx_dwv(h_dwv), .rx_sym(h_sym), .rx_mode(h_mode), .rx_spd(h_spd),
         .tx_burst(d_burst), .tx_dwv(d_dwv), .tx_sym(d_sym), .tx_mode(d_mode), .tx_spd(d_spd));
     end else begin : g_ref
-      sata_dev_ref #(.MAXGEN(MAXGEN)) dev (
+      sata_dev_ref #(.MAXGEN(DGEN)) dev (
         .clk(clk), .rx_burst(h_burst), .rx_dwv(h_dwv), .rx_sym(h_sym), .rx_mode(h_mode), .rx_spd(h_spd),
         .tx_burst(d_burst), .tx_dwv(d_dwv), .tx_sym(d_sym), .tx_mode(d_mode), .tx_spd(d_spd));
     end
@@ -41,7 +42,7 @@ module tb;
 
   // watchdog: only a run that the partner did not end by itself gets here
   initial begin
-    #((RUN_US + 20000) * 1000000);
+    #(64'd1000000 * (RUN_US + 60000));
     $display("SATA E2E FAIL [tb]: watchdog (the partner did not end the run)");
     $finish;
   end

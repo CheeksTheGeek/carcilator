@@ -33,5 +33,5 @@ mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/sata_dev_ref.sv" "$RTL/tb_sata.sv" \
+  "$OUT/shell.sv" "$RTL/sata_8b10b.sv" "$RTL/sata_dev_ref.sv" "$RTL/tb_sata.sv" \
   --rust-dep sata-carc="$HERE/crates/sata-carc"

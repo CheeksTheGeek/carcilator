@@ -306,3 +306,60 @@ fn equation_11_5_and_the_rate_ratio() {
     assert!((n - r).abs() < 10, "{n}");
     assert_eq!(neighbor_rate_ratio_ppt(0, 0, 5, 0), None);
 }
+
+/// Sync + Follow_Up pairs separated by the given gaps (the first at 1 us).
+fn syncs_gaps(gaps: &[Ps]) -> Vec<Ev> {
+    let mut v = Vec::new();
+    let mut at = 1_000_000;
+    for (i, g) in std::iter::once(&0).chain(gaps.iter()).enumerate() {
+        at += g;
+        v.push(tx(at, &sync(me(), i as u16, 0, -3)));
+        v.push(tx(at + 1000, &follow_up(me(), i as u16, 0, -3, Timestamp::default(), 0)));
+    }
+    v.push(Ev::Fin(100 * PI));
+    v
+}
+
+#[test]
+fn a8_the_ninety_percent_and_the_thirty_percent_edges() {
+    let nom = SI;
+    let mut c = |gaps: Vec<Ps>| run(cfg(), &syncs_gaps(&gaps));
+    // nine of ten intervals within 30 %: at the limit; eight of ten: over
+    assert!(c([vec![nom; 9], vec![nom * 135 / 100]].concat()).is_empty());
+    assert_eq!(c([vec![nom; 8], vec![nom * 135 / 100; 2]].concat()), vec!["TSN-A8"]);
+    assert_eq!(c([vec![nom; 8], vec![nom * 65 / 100; 2]].concat()), vec!["TSN-A8"]);
+    // an interval of exactly 0.7 and of exactly 1.3 nominal counts as within
+    assert!(c([vec![nom; 8], vec![nom * 7 / 10, nom * 13 / 10]].concat()).is_empty());
+    assert_eq!(c([vec![nom; 8], vec![nom * 7 / 10 - 1, nom * 13 / 10 + 1]].concat()), vec!["TSN-A8"]);
+}
+
+#[test]
+fn a16_allowed_lost_responses_and_allowed_faults() {
+    let good = |k: u16| exchange(k, 1_000_000_000 + u64::from(k) * 1_000_000_000_000, 500_000, 100_000_000, 0, 0);
+    let slow = |k: u16| exchange(k, 1_000_000_000 + u64::from(k) * 1_000_000_000_000, 900_000, 100_000_000, 0, 0); // meanLinkDelay 900 ns > 800 ns
+    let sync_at = |k: u64| tx(1_000_000_000 + k * 1_000_000_000_000 + 500_000_000_000, &sync(me(), 0, 0, -3));
+    // capable after two good exchanges; then n faulty exchanges: allowedFaults = 9: up to 10 faults still capable, the 11th makes the port not capable
+    let faults = |n: u16| {
+        let mut ev = [good(0), good(1)].concat();
+        for k in 0..n {
+            ev.extend(slow(2 + k));
+        }
+        ev.push(sync_at(u64::from(2 + n)));
+        run(cfg(), &ev)
+    };
+    assert_eq!(faults(1), Vec::<&str>::new());
+    assert!(faults(10).is_empty(), "at limit: ten faults");
+    assert_eq!(faults(11), vec!["TSN-A16"], "exact: the eleventh");
+    // lost responses: requests without a response; allowedLostResponses = 9
+    let lost = |n: u16| {
+        let mut ev = [good(0), good(1)].concat();
+        for k in 0..n {
+            ev.push(tx(10_000_000_000_000 + u64::from(k) * 1_000_000_000_000, &pdelay_req(me(), 2 + k, 0)));
+        }
+        ev.push(tx(10_000_000_000_000 + u64::from(n) * 1_000_000_000_000, &sync(me(), 0, 0, -3)));
+        run(cfg(), &ev)
+    };
+    assert!(lost(5).is_empty());
+    assert!(lost(11).is_empty(), "at limit: ten requests lost (the eleventh Pdelay_Req finds ten missing)");
+    assert_eq!(lost(12), vec!["TSN-A16"], "exact: one more");
+}

@@ -5,39 +5,39 @@ Generated from `tsn::history` by `tests/catalogue.rs` (`TSN_WRITE_CATALOGUE=1`).
 
 | Rule | Revision | What |
 |------|----------|------|
-| TSN-G1 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G1 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G2 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G2 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G3 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G3 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G3 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G4 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G4 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G5 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G5 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G5 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G6 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G6 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G6 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G6 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
+| TSN-G6 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
 | TSN-G6 | 802.1Qcw-2023 | the YANG constraints admin-cycle-time denominator 1..4294967295, supported-list-max and time-interval-value <= supported-interval-max are stated here |
-| TSN-G7 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G7 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G7 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G7 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
+| TSN-G7 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
 | TSN-G7 | 802.1Qcw-2023 | the YANG constraints admin-cycle-time denominator 1..4294967295, supported-list-max and time-interval-value <= supported-interval-max are stated here |
-| TSN-G8 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G8 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G8 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G8 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
+| TSN-G8 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
 | TSN-G8 | 802.1Qcw-2023 | the YANG constraints admin-cycle-time denominator 1..4294967295, supported-list-max and time-interval-value <= supported-interval-max are stated here |
-| TSN-G9 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G9 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G9 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G9 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-G10 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-G9 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-G10 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-G10 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-G10 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
+| TSN-G10 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
 | TSN-S1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-S1 | earlier revisions | not in the specification set |
 | TSN-S2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
@@ -46,22 +46,22 @@ Generated from `tsn::history` by `tests/catalogue.rs` (`TSN_WRITE_CATALOGUE=1`).
 | TSN-S3 | earlier revisions | not in the specification set |
 | TSN-S4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-S4 | earlier revisions | not in the specification set |
-| TSN-C1 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C1 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-C2 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C2 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-C2 | 802.1Qdx-2024 | YANG model of the credit-based shaper (ieee802-dot1q-cbsa 2024-08-07): admin-idle-slope uint64 bits/second, oper-idle-slope read-only; no change of the behaviour |
-| TSN-C3 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C2 | 802.1Qdx-2024 | YANG model of the credit-based shaper (ieee802-dot1q-cbsa 2024-08-07): admin-idle-slope uint64 bits/second, oper-idle-slope read-only; the editing instructions (insert 48.2.13 .. 48.6.25, PICS rows A.5, A.47, A.55, B.5, B.21) contain no behavioural text |
+| TSN-C3 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C3 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-C3 | 802.1Qdx-2024 | YANG model of the credit-based shaper (ieee802-dot1q-cbsa 2024-08-07): admin-idle-slope uint64 bits/second, oper-idle-slope read-only; no change of the behaviour |
-| TSN-C4 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C3 | 802.1Qdx-2024 | YANG model of the credit-based shaper (ieee802-dot1q-cbsa 2024-08-07): admin-idle-slope uint64 bits/second, oper-idle-slope read-only; the editing instructions (insert 48.2.13 .. 48.6.25, PICS rows A.5, A.47, A.55, B.5, B.21) contain no behavioural text |
+| TSN-C4 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-C5 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C5 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C5 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-C6 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C6 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C6 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-C6 | 802.1Qbv-2015 | the idleSlope of a queue with a gate control list is scaled by OperCycleTime / GateOpenTime (8.6.8.2 d): interaction with scheduled traffic |
-| TSN-C7 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-C7 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-C7 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-V1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-V1 | 802.1Qcw-2023 | dot1q-types pcp-selection-type 8P0D, 7P1D, 6P2D, 5P3D and the default priority maps of the YANG model; no change of the tables |
@@ -78,69 +78,69 @@ Generated from `tsn::history` by `tests/catalogue.rs` (`TSN_WRITE_CATALOGUE=1`).
 | TSN-V5 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-V5 | 802.1Qcw-2023 | dot1q-types pcp-selection-type 8P0D, 7P1D, 6P2D, 5P3D and the default priority maps of the YANG model; no change of the tables |
 | TSN-V5 | earlier revisions | not in the specification set |
-| TSN-P1 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated in 802.1Q-2022 |
-| TSN-P1 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-P1 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-P1 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-P1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-P1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-P2 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated in 802.1Q-2022 |
-| TSN-P2 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-P1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-P2 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-P2 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-P2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-P2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-P3 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated in 802.1Q-2022 |
-| TSN-P3 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-P2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-P3 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-P3 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-P3 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-P3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-P4 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated in 802.1Q-2022 |
-| TSN-P4 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-P3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-P4 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-P4 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-P4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-P4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-P5 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated in 802.1Q-2022 |
-| TSN-P5 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (provenance table of 802.1Q-2022, IEEE8021-ST-MIB); incorporated in 802.1Q-2022 |
+| TSN-P4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-P5 | 802.1Qbu-2016 | Frame preemption: 6.7.2, 8.6.8, 12.30 (IEEE8021-Preemption-MIB); the MAC part is 802.3br, Clause 99 of 802.3-2022; incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-P5 | 802.1Qbv-2015 | Enhancements for scheduled traffic: 8.6.8.4, 8.6.9, 12.29 (MIB provenance table of 802.1Q-2022: IEEE8021-ST-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-P5 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-P5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F1 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F1 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-P5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F1 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F1 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F2 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F2 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F1 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F2 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F2 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F3 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F3 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F2 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F3 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F3 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F3 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F4 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F4 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F3 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F4 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F4 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F5 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F5 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F4 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F5 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F5 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F5 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F6 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F6 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F5 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F6 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F6 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F6 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F6 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F7 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F7 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F6 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F7 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F7 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F7 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F7 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-F8 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
-| TSN-F8 | 802.1Qcr-2020 | ATS shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated in 802.1Q-2022 |
+| TSN-F7 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-F8 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
+| TSN-F8 | 802.1Qcr-2020 | ATS Asynchronous Traffic Shaping shares the stream filter, stream gate and max SDU elements with PSFP (8.6.5.2, 8.6.5.3); incorporated by the 2022 revision into 802.1Q-2018 (front matter) |
 | TSN-F8 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-F8 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): configuration ranges and defaults only, no change of the behaviour |
-| TSN-BR1 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
+| TSN-F8 | 802.1Qcw-2023 | YANG models for scheduled traffic, frame preemption and PSFP (sched, preemption and psfp modules, revisions 2018-03-07 .. 2023-10-22): a YANG data model (abstract of the amendment): configuration ranges and defaults; only the YANG text of the gate, preemption and psfp groupings was read, the editing instructions of the amendment were not reviewed for behavioural text |
+| TSN-BR1 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-BR1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-BR2 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated in 802.1Q-2022 |
+| TSN-BR2 | 802.1Qci-2017 | Per-Stream Filtering and Policing: 8.6.5.2 .. 8.6.5.5, 8.6.10, 12.31 (IEEE8021-PSFP-MIB); incorporated by the 2018 revision into 802.1Q-2014 (front matter of 802.1Q-2022) |
 | TSN-BR2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-E1 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-E1 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-E1 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-E2 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-E2 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-E2 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-E3 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-E3 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-E3 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
-| TSN-E4 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated in 802.1Q-2022 |
+| TSN-E4 | 802.1Qav-2009 | Forwarding and Queuing Enhancements for Time-Sensitive Streams: Clause 34 and the credit-based shaper 8.6.8.2 (IEEE8021-FQTSS-MIB); incorporated by the 2011 revision into 802.1Q-2005 (front matter of 802.1Q-2022) |
 | TSN-E4 | 802.1Q-2022 | specified as in the text of the extract (the consolidated revision) |
 | TSN-A1 | 802.1AS-2020, 802.1AS-2011 | the extract of 802.1AS-2025 names the editions (2011 with Cor 1-2013 and Cor 2-2015, 2020 with Cor 1-2021, the 2025 roll-up of the 2020 edition with its corrigendum and the amendments 802.1ASdr-2024, 802.1ASdn-2024 and 802.1ASdm-2024) but does not give the clause-by-clause differences; backward compatibility with 2011 and 2020 is stated to be maintained |
 | TSN-A1 | 802.1AS-2020 | the extract: majorSdoId was named transportSpecific in 2011 (its value 0x1 from Corrigendum 1), minorSdoId did not exist in 2011 (a reserved field transmitted as 0); the sdoId of a domain is majorSdoId and minorSdoId (8.1) |

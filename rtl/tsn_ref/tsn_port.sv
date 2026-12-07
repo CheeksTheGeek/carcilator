@@ -11,7 +11,7 @@
 //
 //   +FAULT=n  1 TSN-G1  class 0 ignores its gate       2 TSN-G2 guard band without the 12 octet gap     3 TSN-G3 queueMaxSDU not enforced     4 TSN-G4 gate side band one column late
 //             5 TSN-G5  overrun counter counts one extra       6 TSN-S1 lowest class first    7 TSN-S2 five columns of selection delay    8 TSN-S3 second frame of class 5 first
-//             9 TSN-S4  priority 5 transmitted as priority 4      10 TSN-C1 credit ignored    11 TSN-C1 credit accrues while the gate is closed
+//             9 TSN-S4  priority 5 transmitted as priority 4    12 TSN-U1 the gate side band is X for one idle column      10 TSN-C1 credit ignored    11 TSN-C1 credit accrues while the gate is closed
 `timescale 1ps/1ps
 
 module tsn_port #(
@@ -202,7 +202,7 @@ module tsn_port #(
         end
       end
       tx_d <= d; tx_c <= c;
-      gate_q <= (fault == 8'd4) ? gate_prev : gate;
+      gate_q <= (fault == 8'd12 && cyc == 199) ? 8'bxxxxxxxx : ((fault == 8'd4) ? gate_prev : gate);
       gate_prev = gate;
       ovr_q <= ovr;
       done <= (sent >= expect_sent && nxt >= e_n && !busy);

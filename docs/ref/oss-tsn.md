@@ -24,14 +24,16 @@ gate control list of `crates/tsn`.
 
 ## Check of `list_config` against the standard
 
-The testbench writes three configurations (8.6.9.3.1 cases a), b), c)). `tools/oss/tsn_vcd.py` reads the VCD, takes at every edge with ConfigChange the values the state machine samples
-(AdminBaseTime and AdminCycleTime of element `[!ControlListPointer]`, CurrentTime before the edge) and compares the `ConfigChangeTime` the design shows 8 edges later with the value the rule text
-gives (computed in the script, independently of `crates/tsn`). Result at the pin:
+The testbench writes three configurations (8.6.9.3.1 cases a), b), c)). `tools/oss/tsn_vcd.py` reads the VCD. The design is pipelined (CalcStart / CalcNCycle): ConfigPending rises five clock edges after the
+first ConfigChange, by which time CurrentTime (7 before that edge, 8 after) is already past the AdminBaseTime of 6 the testbench wrote (CurrentTime + 4 at the instant of the request). The script therefore evaluates the rule with the
+CurrentTime of the instant ConfigPending rises and the AdminBaseTime / AdminCycleTime sampled at the request, and compares with `ConfigChangeTime` (computed in the script, independently of `crates/tsn`).
+Result at the pin:
 
-* case a) AdminBaseTime 6 >= CurrentTime 2: the standard gives ConfigChangeTime = AdminBaseTime = 6; the design shows 143 = 6 + 137 (base plus one cycle).
-* case b) AdminBaseTime 5 < CurrentTime 7, GateEnabled FALSE, cycle 3: the standard gives 8; the design still shows 143: a second ConfigChange while ConfigPending is TRUE does not recompute the time.
-* case c): the testbench writes the cycle time to the other element of the double-buffered array, so the selected AdminCycleTime is 0: not judged.
+* first request (the testbench's case a): base 6, cycle 137, CurrentTime 8 when the result is produced: base < CurrentTime, so the rule gives 6 + 137 = 143; the design shows 143: consistent. Because of the
+  pipeline the design never evaluated this request as case a), but the testbench's intent (case a) is not observable at this base offset: a base further ahead would show it.
+* the second request (case b) arrives while the first is still in the pipeline (ConfigPending rises at the same instant for the first request) and is not judged (the design keeps 143; the standard's List Config state machine recomputes on every ConfigChange, but whether an implementation
+  may drop a request while pending is not stated in the clause read, so no verdict is given).
+* the third request writes the cycle time to the other element of the double-buffered array (AdminCycleTime 0 in the selected element): not judged.
 
-These are observations of the design at its pin made by an independent reading of the rule; the design's author may have intended a different (documented-elsewhere) behaviour. They were not reported
-upstream and no file of the clone was changed. `docs/ref/tsn/README.md` lists the corresponding behaviour of this library's `GateMachine`, which implements the state machines literally (tests/gcl.rs
-compares it with a one-nanosecond tick execution of Figures 8-19 .. 8-21 on 200 random schedules).
+No difference from 8.6.9.3.1 was found; no file of the clone was changed. `docs/ref/tsn/README.md` lists how this library's `GateMachine` treats a re-configuration that has not taken effect yet (it is overwritten,
+checked against a literal tick execution of Figures 8-19 .. 8-21 in tests/gcl.rs).

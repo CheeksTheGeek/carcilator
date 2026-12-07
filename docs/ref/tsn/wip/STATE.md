@@ -4,10 +4,9 @@ Done (committed): crates/tsn (gcl, cbs, port judge, vlan, psfp, preempt, gptp, b
 mutation (147/147), tools/tsn (build, run_all, sweep, mutate, test, gen_shell, gen_mutation_targets), rtl/tsn_ref (tsn_gcl, tsn_port, tsn_gptp, tb_port, tb_gptp), crates/tsn-carc (TsnPortMon, TsnGptpMon),
 tools/oss/tsn.sh + tsn_vcd.py + docs/ref/oss-tsn.md, README / compliance docs.
 
-Remaining / to verify at the end: final fresh builds of all six E2E configs and `tools/tsn/run_all.sh` (SKIP_BUILD=1 with the same OUT_ROOT), `tools/tsn/sweep.sh 20`, `tools/tsn/test.sh`,
-`tools/tsn/mutate.sh` once more on the final tree.
-
-Not done (honest list): end-to-end runs for PSFP, frame preemption, BMCA, Bridge/Talker composition (unit tests only); MEF 10.3 meter algorithm not verified against its source; A17 not end-to-end.
+Resume list (nothing else is half done): E2E + SV reference for PSFP / BridgePort (add an ingress stage with an rx_* side band to tsn_port.sv, judge with BridgePort inside TsnPortMon), end station (a tb_port scenario with
+per-stream shaping, TalkerChecker), BMCA (Announce vectors in tsn_gptp.sv, check_announce in TsnGptpMon), frame preemption (mPacket transmit in the port, eth::merge MergeChecker + PreChecker in a monitor),
+reconfiguration in tsn_gcl.sv (G10), seed variation (jitter, lengths, peer ppm / turnaround), MEF 10.3 meter algorithm check. Final gates were run on the committed tree (see the lane report).
 
 Spec extracts: /mnt/ssd/carc-models-specs/ethernet/IEEE-802.1{Q-2022,AS-2025,Qcw-2023,Qdj-2024,Qdx-2024,Qdy-2025}.txt (pdftotext -layout)
-Scratch: /mnt/bulk/carc-scratch-models/tsn (rd.sh prints a filtered line range of an extract), builds /mnt/bulk/carc-scratch-models/tsn/out/<config>, targets /mnt/bulk/carc-target/tsn*
+Scratch: /mnt/bulk/carc-scratch-models/tsn (rd.sh prints a filtered line range of an extract), builds /mnt/bulk/carc-scratch-models/tsn/out*/<config>, targets /mnt/bulk/carc-target/tsn*

@@ -41,7 +41,7 @@ earlier and is attributed to that instant. The PTP time of the end-to-end runs i
 * queueMaxSDU: SDU = frame octets - 22 (DA, SA, EtherType, one C-tag, FCS).
 * Flow meter (F6): MEF 10.3 is not in the specification set; the committed / excess buckets with coupling flag and color modes are written from the description in 8.6.5.5 and the general structure of a two-bucket profile; the meter
   length is DA .. FCS. This is the one rule family whose algorithm is not verified against a primary source.
-* Table 11-1 prints the threshold as `80010` in the extract (800 ns plus a footnote mark; the 2011 edition value is 800 ns): 800 ns is used.
+* Table 11-1 prints the meanLinkDelayThresh of 100BASE-TX / 1000BASE-T as `80010` in the pdftotext extract; the figure is read as 800 ns followed by the note marker 10 (the page image was not inspected): 800 ns is used and the value is a configuration field of `GptpCfg`.
 * A9 judges every interval between Pdelay_Req messages (the MDPdelayReq state machine, 11.2.19.4), which implies the 0.9 x mean of 11.5.2.2; A12 (10 ms turnaround) and the residence time are "should" and marked so.
 * The extra FTM / 802.11, CMLDS, one-step, multi-domain, external port configuration and Signaling TLV parts of 802.1AS are not modelled; the amendment 802.1ASed-2026 (fault-tolerant timing) is not modelled.
 
@@ -73,10 +73,26 @@ the configuration rules (G6 .. G9, C2 .. C6) and A17 (time error, needs a time r
 
 ## Mutation
 
-`tools/tsn/mutate.sh` (every `lim()` / `within!` limit +-1, every rule id switched off, against all test binaries with `--features mutation`): `docs/ref/tsn/mutation-results/mutation.tsv`. Final result: see the report of
-the lane (147 targets, 147 killed, 0 survivors, 0 not reached). Survivors found on the way and the tests added: A14 tolerance (a one ps deviation), A8 / A18 mean limit (a mean over the limit with 90 % of intervals inside),
-C1 credit threshold (a credit of exactly one unit below zero), C6 rate (one b/s over), TSN-U1 (the pin rule reports).
+`tools/tsn/mutate.sh` (every `lim()` / `within!` limit +-1, every rule id switched off, against all test binaries with `--features mutation`): `docs/ref/tsn/mutation-results/mutation.tsv`: 165 targets, 165 killed, 0 survivors,
+0 not reached. Only the limits read through `lim()` are mutated; the limits that were not wrapped are the configuration inputs (`GptpCfg` fields other than the ones listed here, `PortCfg.lat`, `PreCfg`), which
+the tests drive directly. Survivors found on the way and the tests added: A14 tolerance (a one ps deviation), A8 / A18 mean and 90 % / 30 % edges, A16 threshold, allowedFaults and allowedLostResponses, C1 credit
+threshold (a credit of exactly one unit below zero), C6 rate (one b/s over). TSN-U1 is killed by a unit test that reports the rule and by the end-to-end X fault run (gcl and cbs +FAULT=12); the monitors
+(`crates/tsn-carc`) are not mutated.
+
+The `coverage` tests of `tests/port.rs` and `tests/gptp.rs` check that every rule has a negative, at-limit and exact case; in `bmca`, `psfp`, `preempt` and `bridge` the per-rule cases are written out in the tests
+and the `coverage` test only checks the rule count.
 
 ## Seeds
 
-`tools/tsn/sweep.sh 20`: every run of run_all.sh once per seed 1 .. 20.
+`tools/tsn/sweep.sh 20`: every run of run_all.sh once per seed 1 .. 20 (459 runs, all matched; `mutation-results/sweep-20-seeds.txt`). What a seed varies is limited and should be read as such: the whole port scenario is
+shifted by 5 x (seed mod 7) columns (seven distinct phases against the gate cycle, equal relative timing of all frames) and the payload octets change. The gPTP benches are deterministic and are not repeated per seed.
+A sweep that varies enqueue jitter, frame lengths and the peer's ppm / offset / turnaround is not done.
+
+## What is not done (the lane does not meet the full bar for these)
+
+* No SystemVerilog reference and no Carcilator end-to-end run for: per-stream filtering and policing (F1 .. F8), frame preemption (P1 .. P5), the BMCA (B1 .. B5, no Announce vector exchange in `tsn_gptp.sv`), the Bridge
+  Port composition (BR1, BR2) and the Talker (E1 .. E4). Their models, checkers, negative / at-limit / exact tests, mutation and version history exist.
+* `tsn_gcl.sv` has a static list (no reconfiguration), so TSN-G10 (ConfigChangeError) and the STAGE_WAIT behaviour have no independent RTL reference; they are checked against the literal tick execution in `tests/gcl.rs`.
+* The flow meter algorithm (F6) is not verified against MEF 10.3 (not in the specification set; not fetched).
+* A17 (time error) is not end-to-end: no reference time receiver.
+* Of the amendments only the YANG groupings and Qdx's editing instructions were read in detail (`history.md`).

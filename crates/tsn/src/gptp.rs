@@ -202,7 +202,7 @@ impl IntervalStat {
             self.n += 1;
             self.sum += u128::from(d);
             // within +-30% of the nominal interval: 10 d in [7 nominal, 13 nominal]
-            if 10 * u128::from(d) >= 7 * u128::from(nominal) && 10 * u128::from(d) <= 13 * u128::from(nominal) {
+            if 10 * u128::from(d) >= (lim("A8.lo", 7) as u128) * u128::from(nominal) && 10 * u128::from(d) <= (lim("A8.hi", 13) as u128) * u128::from(nominal) {
                 self.within += 1;
             }
             self.min = Some(self.min.map_or(d, |m| m.min(d)));
@@ -391,7 +391,7 @@ impl GptpChecker {
                 // the previous exchange had no (complete) response: lostResponses (Figure 11-9)
                 if let Some(e) = &self.ex {
                     if !e.done {
-                        if self.lost <= self.cfg.allowed_lost {
+                        if i64::from(self.lost) <= lim("A16.lost", i64::from(self.cfg.allowed_lost)) {
                             self.lost += 1;
                         } else {
                             self.as_capable = false;
@@ -503,12 +503,12 @@ impl GptpChecker {
         let rate = self.nrr_ppt.unwrap_or(0);
         let d = mean_link_delay(rate, t1, t2, t3, t4);
         self.mean_delay = Some(d);
-        let ok = d <= i128::from(self.cfg.thresh_ns) * 1000 && valid;
+        let ok = d <= i128::from(lim("A16.thresh_ns", self.cfg.thresh_ns)) * 1000 && valid;
         if ok {
             self.as_capable = true;
             self.faults = 0;
         } else if valid {
-            if self.faults <= self.cfg.allowed_faults {
+            if i64::from(self.faults) <= lim("A16.faults", i64::from(self.cfg.allowed_faults)) {
                 self.faults += 1;
             } else {
                 self.as_capable = false;
@@ -559,8 +559,8 @@ impl GptpChecker {
         if s.n >= 4 {
             let n = u128::from(s.n);
             // mean within +-30% of the nominal: 10 sum in [7 n nom, 13 n nom]; at least 90% of the intervals within +-30%
-            let mean_bad = 10 * s.sum < 7 * n * nom || 10 * s.sum > (lim("A8.mean", 13) as u128) * n * nom;
-            let frac_bad = 10 * u128::from(s.within) < 9 * n;
+            let mean_bad = 10 * s.sum < (lim("A8.meanlo", 7) as u128) * n * nom || 10 * s.sum > (lim("A8.mean", 13) as u128) * n * nom;
+            let frac_bad = 10 * u128::from(s.within) < (lim("A8.frac", 9) as u128) * n;
             if mean_bad || frac_bad {
                 self.log.report(GptpRule::SyncRate, t, format!("{} Sync intervals: mean {} ps for nominal {} ps, {} within 30%", s.n, s.sum / n, nom, s.within));
             }
@@ -569,7 +569,7 @@ impl GptpChecker {
         let a = &self.ann;
         if a.n >= 4 {
             let n = u128::from(a.n);
-            if 10 * a.sum < 7 * n * na || 10 * a.sum > (lim("A18.mean", 13) as u128) * n * na || 10 * u128::from(a.within) < 9 * n {
+            if 10 * a.sum < (lim("A18.meanlo", 7) as u128) * n * na || 10 * a.sum > (lim("A18.mean", 13) as u128) * n * na || 10 * u128::from(a.within) < (lim("A18.frac", 9) as u128) * n {
                 self.log.report(GptpRule::AnnounceRate, t, format!("{} Announce intervals: mean {} ps for nominal {} ps, {} within 30%", a.n, a.sum / n, na, a.within));
             }
         }

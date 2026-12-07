@@ -898,3 +898,118 @@ fn the_cxl_parameter_exchange_order_and_values() {
     assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(1, "AdvCap.CXL", 0, cxl); c.inject(0, "FinCap.CXL", 0, cxl | 1 << 12); }), vec!["UC-CX2"], "an extra bit");
     assert!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl | 1 << 12); c.inject(1, "AdvCap.CXL", 0, cxl | 1 << 12); c.inject(0, "FinCap.CXL", 0, cxl); }).is_empty(), "bits outside the four protocol bits are not part of the resolution");
 }
+
+// ---- flit headers without Retry (chk.rs 2453, 2488, 2509, 2518 .. 2529) --------------------------------------------------------------------------------
+
+/// A pair with Format 3 (256B, Standard End Header) negotiated, with or without Retry, in ACTIVE.
+fn fmt3_chk(retry: bool) -> Checker {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    let adv = d2d::ADV_STREAM | d2d::ADV_STACK0 | d2d::FIN_STD_END | if retry { d2d::ADV_RETRY } else { 0 };
+    for i in 0..2 {
+        c.inject(i, "AdvCap.Adapter", 0, adv);
+        c.assume_state(i, S_ACTIVE);
+    }
+    c
+}
+
+/// A Format 3 NOP flit with header bytes `b0`, `b1` (sealed, so the CRC is right).
+fn fmt3_flit(b0: u8, b1: u8) -> [u8; d2d::FLIT] {
+    let l = flit256::layout(3, Class::Stream).unwrap();
+    let mut f = l.put_payload(&vec![0u8; l.payload_len()]);
+    l.set_header(&mut f, b0, b1);
+    l.seal(&mut f);
+    f
+}
+
+/// 3.3.2, Table 3-2 (UC-AD17): with no Retry negotiated the flit header drives byte 0 bits 3:0 and byte 1 bits 5:0 as reserved zeros; every one of those bits set in a Format 3 flit is
+/// reported, and the same bits are the sequence number and Ack / Nak of a header with Retry (no UC-AD17 there).
+#[test]
+fn a_reserved_header_bit_without_retry_is_ad17_at_each_of_its_bits() {
+    let quiet = |c: &mut Checker| c.feed_flit(0, &fmt3_flit(0, 0));
+    for (byte, bits) in [(0usize, 0..4u32), (1, 0..6)] {
+        for b in bits {
+            let mut c = fmt3_chk(false);
+            quiet(&mut c);
+            assert!(!c.rule_ids().contains(&"UC-AD17"), "bit {b} of byte {byte}: the clean header");
+            let (b0, b1) = if byte == 0 { (1u8 << b, 0) } else { (0, 1u8 << b) };
+            c.feed_flit(0, &fmt3_flit(b0, b1));
+            assert!(c.rule_ids().contains(&"UC-AD17"), "byte {byte} bit {b} set without Retry: {:?}", c.rule_ids());
+            // with Retry the same bits are legal header fields: not UC-AD17
+            let mut c = fmt3_chk(true);
+            c.feed_flit(0, &fmt3_flit(b0, b1));
+            assert!(!c.rule_ids().contains(&"UC-AD17"), "byte {byte} bit {b} with Retry: {:?}", c.rule_ids());
+        }
+    }
+}
+
+/// Table 3-1 / 3-4 (UC-AD2): a flit header with Retry that has the reserved Ack / Nak encoding 11b, the reserved flit type 11b, or (Streaming) the DLP bit of byte 0 set is reported
+/// whichever single field it is; a Test flit outside the Test mode too (`chk.rs:2529`).
+#[test]
+fn each_reserved_header_field_is_ad2_alone() {
+    let ad2 = |b0: u8, b1: u8| {
+        let mut c = fmt3_chk(true);
+        c.feed_flit(0, &fmt3_flit(b0, b1));
+        c.rule_ids().contains(&"UC-AD2")
+    };
+    assert!(!ad2(0, 0), "a plain header");
+    assert!(!ad2(0, 1 << 4), "Ack");
+    assert!(!ad2(0, 2 << 4), "Nak");
+    assert!(ad2(0, 3 << 4), "Ack / Nak 11b");
+    assert!(ad2(0, 3 << 6), "flit type 11b");
+    assert!(ad2(1 << 4, 0), "the DLP bit in a Streaming flit");
+    assert!(ad2(0, 1 << 6), "a Test flit when no Test mode was set");
+}
+
+/// A pair with CXL 256B negotiated (Format 4 with Retry), in ACTIVE.
+fn cxl_flit_chk() -> Checker {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    let adv = d2d::ADV_CXL256 | d2d::ADV_RETRY;
+    for i in 0..2 {
+        c.inject(i, "AdvCap.Adapter", 0, adv);
+        c.assume_state(i, S_ACTIVE);
+    }
+    c
+}
+
+/// A CXL flit of protocol identifier `pid` and sequence number `seq`; byte 0 bit 4 is `dlp_bit`; a CXL.io flit carries the DLP stub of `dlp_seq`.
+fn cxl_flit(pid: u8, seq: u8, dlp_bit: u8, dlp_seq: u8, an: u8) -> [u8; d2d::FLIT] {
+    let fmt = d2d::fmt_of(d2d::resolve(d2d::ADV_CXL256 | d2d::ADV_RETRY, d2d::ADV_CXL256 | d2d::ADV_RETRY));
+    let l = flit256::layout(fmt, if pid == 1 { Class::Io } else { Class::Stream }).unwrap();
+    let mut f = l.put_payload(&vec![0u8; l.payload_len()]);
+    if pid == 1 {
+        l.put_dlp(&mut f, dlp_seq);
+    }
+    l.set_header(&mut f, pid << 6 | dlp_bit << 4 | seq >> 4, an << 4 | (seq & 0xf));
+    l.seal(&mut f);
+    f
+}
+
+/// 3.3.3 / 3.3.4, Tables 3-4 / 3-5 (UC-CX3, counters of the harness): a CXL.io flit has the DLP bytes of its sequence number; the DLP bit of byte 0 (bit 4) is only for CXL.io flits (a
+/// CXL.cachemem or ARB/MUX flit with it set is reported); explicit payload flits are counted per protocol identifier (`chk.rs:2518 .. 2526`).
+#[test]
+fn cxl_flits_are_counted_per_protocol_and_their_dlp_rules_hold() {
+    let cx3 = |c: &Checker| c.rule_ids().contains(&"UC-CX3");
+    for pid in 1u8..=3 {
+        let mut c = cxl_flit_chk();
+        c.feed_flit(0, &cxl_flit(pid, 1, 0, 1, d2d::AN_EXPLICIT));
+        c.feed_flit(0, &cxl_flit(pid, 2, 0, 2, d2d::AN_EXPLICIT));
+        let mut want = [0u64; 3];
+        want[usize::from(pid) - 1] = 2;
+        assert_eq!(c.cxl_flits, want, "pid {pid}");
+        assert!(!cx3(&c), "pid {pid}: a legal flit");
+        // Ack flits and protocol identifier 0 are not payload flits
+        c.feed_flit(0, &cxl_flit(pid, 3, 0, 3, d2d::AN_ACK));
+        assert_eq!(c.cxl_flits, want, "pid {pid}: an Ack flit is not counted");
+    }
+    let mut c = cxl_flit_chk();
+    c.feed_flit(0, &cxl_flit(1, 1, 0, 9, d2d::AN_EXPLICIT));
+    assert!(cx3(&c), "CXL.io with the DLP bytes of another sequence number");
+    for pid in [2u8, 3] {
+        let mut c = cxl_flit_chk();
+        c.feed_flit(0, &cxl_flit(pid, 1, 1, 1, d2d::AN_EXPLICIT));
+        assert!(cx3(&c), "pid {pid} with the DLP bit set");
+    }
+    let mut c = cxl_flit_chk();
+    c.feed_flit(0, &cxl_flit(1, 1, 1, 1, d2d::AN_EXPLICIT));
+    assert!(!cx3(&c), "the DLP bit is legal in a CXL.io flit");
+}

@@ -227,9 +227,9 @@ fn power_state_write_back_before_the_completion() {
     for (addr, d, completed, bad) in [(0x44u32, 1u32, false, true), (0x44, 2, false, true), (0x44, 3, false, true), (0x44, 0, false, false), (0x44, 4, false, false), (0x44, 8, false, false), (0x45, 3, false, false), (0x48, 3, false, false), (0x44, 3, true, false)] {
         let (mut s, cfg) = bp_up_baseline();
         s[250].bp_arrivals.push(bp_arr(&cfg_wr));
-        place(&mut s, 252, true, &[cfg_wr.clone()], M);
+        place(&mut s, 252, true, std::slice::from_ref(&cfg_wr), M);
         if completed {
-            place(&mut s, 270, false, &[cpl.clone()], M);
+            place(&mut s, 270, false, std::slice::from_ref(&cpl), M);
         }
         s[300].rc_wr = Some((addr, d as u8));
         assert_eq!(fired(&run(&s, cfg), "FT-BP-09"), bad, "write-back {addr:#x} = {d:#x}, completion first {completed}");

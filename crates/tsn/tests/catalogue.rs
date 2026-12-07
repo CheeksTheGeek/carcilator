@@ -25,6 +25,8 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("VLAN priority", "Priority Code Point encoding / decoding, priority regeneration, Traffic Class Table (`tsn::rules::VlanRule`, `tsn::vlan`).", rows!(VlanRule)),
         ("Per-stream filtering and policing", "Stream filters, maximum SDU, stream gates, flow meters, counters (`tsn::rules::PsfpRule`, `tsn::psfp`).", rows!(PsfpRule)),
         ("Frame preemption", "Frame preemption status table, hold and release, express latency (`tsn::rules::PreRule`, `tsn::preempt`).", rows!(PreRule)),
+        ("Bridge Port", "Per-stream classification to queue (`tsn::rules::BridgeRule`, `tsn::bridge`).", rows!(BridgeRule)),
+        ("End station", "Talker: Tspec, per-stream shaper, SR class priorities (`tsn::rules::EndRule`, `tsn::endstation`).", rows!(EndRule)),
         ("gPTP", "IEEE 802.1AS-2025 messages, intervals, peer delay, neighborRateRatio, asCapable, time accuracy (`tsn::rules::GptpRule`, `tsn::gptp`).", rows!(GptpRule)),
         ("Best timeTransmitter clock algorithm", "IEEE 802.1AS-2025 10.3 (`tsn::rules::BmcaRule`, `tsn::bmca`).", rows!(BmcaRule)),
         ("Pins", "Four-state pin check shared by every monitor (`tsn::rules::PinRule`).", rows!(PinRule)),
@@ -65,6 +67,15 @@ fn catalogue_matches_the_rule_enums() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), n, "duplicate rule ids");
+    for id in &ids {
+        assert!(!tsn::history::history(id).is_empty(), "{id} has no version history");
+    }
+    let hpath = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/tsn/history.md");
+    let hwant = tsn::history::render();
+    if std::env::var_os("TSN_WRITE_CATALOGUE").is_some() {
+        std::fs::write(hpath, &hwant).expect("write docs/ref/tsn/history.md");
+    }
+    assert_eq!(std::fs::read_to_string(hpath).expect("docs/ref/tsn/history.md"), hwant, "docs/ref/tsn/history.md is out of date");
     println!("catalogue: {n} rules");
 }
 

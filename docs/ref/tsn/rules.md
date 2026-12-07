@@ -85,6 +85,26 @@ Frame preemption status table, hold and release, express latency (`tsn::rules::P
 | TSN-P4 | ExpressDelay | 99.3.5 (minimum mData), 8.6.8, defined here (bound) | an express frame is delayed behind a preemptable frame only until the next preemption point: at most the time of a minimum fragment, its mCRC and the interpacket gap |
 | TSN-P5 | Advance | Table 8-7, 12.30.1.2, 12.30.1.3, 12.30.1.5 | holdRequest hold is issued at least holdAdvance, and release at least releaseAdvance, before the gate operation it belongs to |
 
+## Bridge Port
+
+Per-stream classification to queue (`tsn::rules::BridgeRule`, `tsn::bridge`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| TSN-BR1 | Queue | 8.6.6 c), d), e) | a frame that passes the stream filters is queued in the traffic class the Traffic Class Table gives for its IPV when the stream gate assigned one, otherwise for its priority |
+| TSN-BR2 | KeepsPriority | 8.6.6 (the IPV is used only to determine the traffic class) | the IPV selects the queue only: the frame is transmitted with the priority it was received with |
+
+## End station
+
+Talker: Tspec, per-stream shaper, SR class priorities (`tsn::rules::EndRule`, `tsn::endstation`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| TSN-E1 | SrExclusive | 34.6.1.1 | a Talker uses the priorities associated with the SR classes exclusively for the frames of its registered streams |
+| TSN-E2 | Tspec | 34.4, 34.6.1.1, Equations (34-1), (34-2) | a Talker places no frame longer than MaxFrameSize into a stream's queue (the at most MaxIntervalFrames frames per classMeasurementInterval follow from the per-stream shaper of TSN-E3, which paces the stream at its bandwidth) |
+| TSN-E3 | StreamShaper | 34.6.1.1, Figure 34-1, 8.6.8.2 | the per-stream queue of a Talker uses the credit-based shaper algorithm with idleSlope the stream's bandwidth (Equation (34-3)): a frame is released only with credit zero or positive |
+| TSN-E4 | ClassSlope | 34.6.1.1, 34.4 Equation (34-3) | the idleSlope of the outbound queue of a priority is the sum of the idleSlope values of all streams using that priority on the Port |
+
 ## gPTP
 
 IEEE 802.1AS-2025 messages, intervals, peer delay, neighborRateRatio, asCapable, time accuracy (`tsn::rules::GptpRule`, `tsn::gptp`).

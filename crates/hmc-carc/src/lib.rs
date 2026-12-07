@@ -84,6 +84,7 @@ pub struct HmcHostMon {
     done: bool,
     link_failed_seen: bool,
     trace: u32,
+    last_act: u64,
 }
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -96,6 +97,11 @@ fn idx_out(init: &Init<'_>, n: &str) -> usize {
 
 fn param(init: &Init<'_>, n: &str, d: i64) -> i64 {
     init.param_int(n).unwrap_or(d)
+}
+
+/// a parameter that a plusarg of the same name overrides (one build serves many runs)
+fn pp(init: &Init<'_>, n: &str, d: i64) -> i64 {
+    plus(init, &format!("{n}=")).map_or_else(|| param(init, n, d), |v| v as i64)
 }
 
 fn plus(init: &Init<'_>, n: &str) -> Option<u64> {
@@ -116,7 +122,7 @@ impl Foreign for HmcHostMon {
         cc.link.rx_tokens = param(init, "RXTOK", 128) as u32;
         let mut hc = HostCfg::new(rev);
         hc.seed = seed.wrapping_add(1);
-        hc.total = param(init, "TOTAL", 300) as usize;
+        hc.total = pp(init, "TOTAL", 300) as usize;
         hc.window = param(init, "WINDOW", 16) as usize;
         hc.cub = cc.cube_id;
         hc.density = cc.density;
@@ -151,14 +157,14 @@ impl Foreign for HmcHostMon {
             chk: Checker::new(k),
             host,
             ph: Ph::Reset,
-            pwr: param(init, "PWR", 0) as u32,
+            pwr: pp(init, "PWR", 0) as u32,
             pulse_done: false,
             op_done: false,
             sleep_done: false,
             clk,
-            lrp: clocks(param(init, "LRP_NS", 160)),
-            sleep: clocks(param(init, "SLEEP_NS", 1_100_000)),
-            op: clocks(param(init, "OP_NS", 1_100_000)),
+            lrp: clocks(pp(init, "LRP_NS", 160)),
+            sleep: clocks(pp(init, "SLEEP_NS", 1_100_000)),
+            op: clocks(pp(init, "OP_NS", 1_100_000)),
             maxc: param(init, "MAXC", 8_000_000) as u64,
             cyc: 0,
             seed,
@@ -177,6 +183,7 @@ impl Foreign for HmcHostMon {
             trains: 0,
             done: false,
             link_failed_seen: false,
+            last_act: 0,
             trace: plus(init, "HMC_TRACE=").unwrap_or(0) as u32,
         }
     }
@@ -242,6 +249,9 @@ impl Foreign for HmcHostMon {
         if self.trace > 0 && ck == 3 && cf != 0 {
             self.trace -= 1;
             io.print(&format!("HMC TRACE C2H t={tc} {cf:032x}\n"));
+        }
+        if ck == 3 && cf != 0 {
+            self.last_act = self.cyc;
         }
         self.chk.beat(tc, C2H, ck, cf);
         // the receiver sees the wire (possibly corrupted); the checker the transmitter's FLIT
@@ -358,7 +368,15 @@ impl Foreign for HmcHostMon {
             self.trace -= 1;
             io.print(&format!("HMC TRACE H2C t={t} {hf:032x}\n"));
         }
+        if hk == 3 && hf != 0 {
+            self.last_act = self.cyc;
+        }
         self.chk.beat(t, H2C, hk, hf);
+        // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
+        if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
+            self.finish(io, t, None);
+            return;
+        }
         self.drive(io, hk, wire);
         if self.cyc >= self.maxc && !self.done {
             let why = format!("watchdog: {} clocks without the run finishing (phase {:?}, {} of {} requests completed)", self.cyc, self.ph, self.host.completed, self.host.cfg.total);
@@ -426,6 +444,9 @@ impl HmcHostMon {
             "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={}",
             self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc
         );
+        if why.is_empty() && !self.host.done() {
+            why.push(format!("stalled: {} of {} requests completed", self.host.completed + self.host.errors, self.host.issued));
+        }
         if why.is_empty() && !ids.is_empty() {
             io.print(&format!("HMC E2E FAIL [{}]: rule violations ({counters})\n", self.name));
         } else if why.is_empty() {

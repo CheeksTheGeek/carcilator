@@ -5,6 +5,7 @@
 //
 //   +FAULT=n   cube-side fault (hmc_cube.sv header): 1 PK6  2 PK7  3 PK8  4 TX1  5 TX2  6 TX3  7 TX4  8 TX6  9 TX7  13 PW1  14 PW6  15 PW8
 //   -G LFAULT=n  link-layer fault of the cube's link end (hmc_link.sv: 1 LK5  2 LK8  3 LK6  4 LK4)
+//   +RST_PS=n  width of P_RST_N low;  +PWR / +TOTAL / +LRP_NS / +SLEEP_NS / +OP_NS: see crates/hmc-carc/src/lib.rs
 //   +SEED=n, +FLIPH=c, +FLIPC=c, +HQ=n: see crates/hmc-carc/src/lib.rs
 `timescale 1ps/1ps
 
@@ -29,7 +30,12 @@ module tb;
   logic clk = 1'b1;
   always #(CLK_PS/2) clk = ~clk;
   logic rst_n = 1'b0;
-  initial #(RST_PS) rst_n = 1'b1;
+  integer rp;
+  initial begin
+    rp = RST_PS;
+    if ($value$plusargs("RST_PS=%d", rp)) rp = rp;
+    #(rp) rst_n = 1'b1;
+  end
 
   logic [7:0] fault;
   integer fv;

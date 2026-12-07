@@ -4,7 +4,7 @@
 // written independently of crates/hmc. One beat per clock per direction: k = 0 idle, 1 PRBS, 2 TS1, 3 FLIT (d = 128-bit FLIT, zero = NULL FLIT).
 //
 // FAULT (input): cube-side fault injection, one per run:
-//    1 first response carries a tag nobody waits for (PK6)       2 first read response has DINV = 1 with ERRSTAT 0 (PK7)
+//    1 an orphan WR_RS with a tag no request carries (PK6)       2 first read response has DINV = 1 with ERRSTAT 0 (PK7)
 //    3 an unsolicited ERROR response with TAG 0x55 (PK8)         4 first WR_RS is answered with MD_WR_RS (TX1)
 //    5 the 5th response is dropped (TX2)                         6 first read response data is wrong (TX3)
 //    7 first atomic response has the atomic flag flipped (TX4)   8 first write response carries ERRSTAT 0x7F (TX6)
@@ -200,7 +200,6 @@ module hmc_cube #(
     begin
       nresp = nresp + 1;
       // response-level faults (applied before the CRC is generated)
-      if (fault == 8'd1 && nresp == 1) rsp_tag = rsp_tag ^ 11'h400;
       if (fault == 8'd2 && rsp_cmd == 7'h38 && rsp_err == 0 && !flt_done && !rsp_atomic) begin rsp_dinv = 1'b1; flt_done = 1'b1; end
       if (fault == 8'd4 && rsp_cmd == 7'h39 && !flt_done) begin rsp_cmd = 7'h3B; flt_done = 1'b1; end
       if (fault == 8'd6 && rsp_cmd == 7'h38 && rdat_n > 0 && !rsp_atomic && rsp_err == 0 && !flt_done) begin rdat[0][5] = ~rdat[0][5]; flt_done = 1'b1; end
@@ -447,6 +446,10 @@ module hmc_cube #(
           end
           rcv_n = 0;
         end
+      end
+      // orphan WR_RS: a response whose tag no request carries (fault 1)
+      if (fault == 8'd1 && cyc == 3000) begin
+        rsp_cmd = 7'h39; rsp_tag = 11'h7F0; rsp_err = 8'h00; rdat_n = 0; rsp_vault = 0; rsp_af = 1'b0; rsp_dinv = 1'b0; push_response;
       end
       // unsolicited ERROR response (fault 3)
       if (fault == 8'd3 && cyc == 3000) begin

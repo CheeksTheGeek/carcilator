@@ -24,3 +24,10 @@ Scratch/targets of this lane: /mnt/bulk/carc-scratch-models/hmc2, /mnt/bulk/carc
 
 ## Log
 (see bottom; updated at the end of the lane)
+
+## Log (end of hmc2 lane, 2026-12-07)
+- Done: merge + clippy clean (hmc: 109 tests pass). New: crates/hmc-carc (HmcHostMon foreign module: trains, Rust Host traffic, retrain pulse, sleep, wire flips, host quirks, stall detection, Checker on both directions), rtl/hmc_ref/tb_hmc.sv, tools/hmc/{build.sh,gen_shell.py,run_all.sh,probe.sh}.
+- SV reference bugs fixed: hmc_link transmitted during training (cube TRETs were lost, first packet became PRET: IN2); added `hold` port. SV fault 1 changed to an orphan WR_RS (a wrong-tag response leaves the request open = PK6 + TX2).
+- Verified by hand (base build, PWR=3): clean run PASS (300 requests, 70 atomics, 179 reads checked, 3 trainings, no violations). Faults 2,3,4,6,7,8,9 each gave exactly PK7,PK8,TX1,TX3,TX4,TX6,TX7. Fault 13/14 with the pulse gave IN4 (+watchdog): re-run with +PWR=2 (in run_all).
+- NOT verified: the full tools/hmc/run_all.sh matrix (33 runs, 7 builds) was still running when the lane ended; its log is /mnt/bulk/carc-scratch-models/hmc2/out/run_all.log and summary.txt. Fault 1 (new orphan), 5 (stall path), 15, PW2/4/5/7, LK*, HQ*, lag runs are untested; expectations in the RUNS table are guesses until run. 20-seed sweep not run.
+- Next: run `tools/hmc/run_all.sh` (TMPDIR=/mnt/bulk/carc-scratch-models/hmc2/tmp), fix mismatches (note SV faults 13/14 interplay, HQ expectations), then SEED sweeps, then mutate.sh, then the PHY layer (scrambling, run-length).

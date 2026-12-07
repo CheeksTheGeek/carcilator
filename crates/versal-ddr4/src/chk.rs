@@ -437,7 +437,7 @@ impl Monitor {
                     adopt = Some(p);
                 }
             }
-            if verdict.is_none() && w.poison.is_none() && rresp == 0 {
+            if verdict.is_none() && rresp == 0 {
                 // the word as a FIXED- or reserved-burst-literal slave would hold it
                 for k in 0..2 {
                     let (d, kn) = self.alt[k].get(&alt_addr[k]).copied().unwrap_or(([0; 64], 0));
@@ -457,6 +457,8 @@ impl Monitor {
             match verdict {
                 Some("") => {}
                 Some(id) => self.flag(id, format!("word {word_addr:#x}: resp {rresp}, data as the {id} behaviour")),
+                // a response the rule does not allow: not OKAY on a word with nothing to report, or neither OKAY nor SLVERR
+                None if rresp != 0 && (w.poison.is_none() || rresp != 2) => self.flag("V4-AXI-2", format!("word {word_addr:#x}: rresp {rresp}")),
                 None if w.poison.is_none() && rresp == 0 => {
                     let i = (st..hi).find(|&i| known(i) && rdata[i] != w.data[i]).unwrap_or(st);
                     self.flag("V4-DATA-1", format!("word {word_addr:#x} byte {i} (window {st}..{hi}): read {:#x}, written {:#x}, known {:#x}", rdata[i], w.data[i], w.known))

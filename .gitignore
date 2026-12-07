@@ -144,3 +144,5 @@ crates/tsn-carc/Cargo.toml
 crates/tsn-carc/Cargo.lock
 tools/tsn/__pycache__/
 crates/hdmi2-carc/Cargo.toml
+crates/ddr5-mc-carc/Cargo.toml
+crates/ddr5-mc-carc/Cargo.lock

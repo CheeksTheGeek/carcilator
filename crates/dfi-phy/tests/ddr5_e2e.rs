@@ -2,7 +2,7 @@
 //! DDR5 behind DFI 6.0.1: a DFI controller (this file) drives `Ddr5Phy`, which drives the JESD79-5 device model at the pins. Both checkers run: the
 //! generic DFI checker on the DFI bundle and the device checker at the pins. A fault run counts only when its own DFI rule is reported.
 
-use ddr5::command::{BankAddr, enc_act, enc_prepb, enc_rd, enc_refab, enc_wr};
+use ddr5::command::{BankAddr, First, decode_first, enc_act, enc_prepb, enc_rd, enc_refab, enc_wr};
 use ddr5::{Config, Width};
 use dfi::Checker;
 use dfi_phy::ddr5::{Ddr5Phy, INIT_CYCLES, classify};
@@ -121,7 +121,10 @@ fn run(fault: Fault) -> Report {
         mc.cmd1(m, enc_prepb(bank));
         m += trp + 6;
         if i % 4 == 3 {
-            mc.cmd1(m, enc_refab(false, false));
+            // REFab is CA9 = H (rm = true); rm = false is RFMab, which a device without MR58 OP[0] merely treats as a REF
+            let w = enc_refab(false, true);
+            assert!(matches!(decode_first(w), First::RefAb { .. }), "the refresh command word decodes as {:?}, not as a REFab", decode_first(w));
+            mc.cmd1(m, w);
             m += trfc + 8;
         }
     }
@@ -232,4 +235,11 @@ fn ddr5_one_step_dfi_faults_are_caught_by_exactly_their_rule() {
         assert_eq!(r.dfi, rules, "{f:?}");
         println!("FAULT {f:?}: DFI {:?}, device violations {}, data mismatches {}", r.dfi, r.dev, r.mismatches);
     }
+}
+
+#[test]
+fn the_refresh_word_of_the_run_is_a_refab_and_the_rfm_word_is_not() {
+    // `enc_refab(rir, rm)`: CA9 = H (rm = true) is REFab; rm = false encodes RFMab. The run above must send the former.
+    assert!(matches!(decode_first(enc_refab(false, true)), First::RefAb { .. }));
+    assert_eq!(decode_first(enc_refab(false, false)), First::RfmAb);
 }

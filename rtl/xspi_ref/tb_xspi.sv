@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // E2E-xSPI testbench: controller -> xSPI bus <- target, plus the checker.
+//   SCRIPT 4 = Profile 2.0 with write latency and the DS write mask (-G P2_WLAT=1 -G LAT=6; with -G P2_DBL=1 -G LAT=12)
 //   DUT = 0  Rust controller script + Rust flash model          (the model against its own scoreboard and checker)
 //   DUT = 1  Rust controller script + SV target reference       (rtl/xspi_ref/xspi_target_ref.sv is the device under test)
 //   DUT = 2  SV controller reference + Rust flash model         (rtl/xspi_ref/xspi_ctrl_ref.sv is the device under test)
@@ -13,7 +14,7 @@
 module tb;
   parameter int DUT = 0;
   parameter int GRADE = 0;
-  parameter int SCRIPT = 0;            // 0 8D-8D-8D Profile 1.0, 1 4S-4D-4D, 2 Profile 2.0, 3 reduced Profile 1.0 script (SV references)
+  parameter int SCRIPT = 0;            // 0 8D-8D-8D Profile 1.0, 1 4S-4D-4D, 2 Profile 2.0, 3 reduced Profile 1.0 script (SV references), 4 Profile 2.0 with write latency
   parameter int N = 10;
   parameter int SIZE_LOG2 = 20;
   parameter int P2_DBL = 0;
@@ -56,7 +57,7 @@ module tb;
     assign s_dso = 1'b0;
     assign s_dsoe = 1'b0;
   end else begin : g_dmodel
-    xspi_dev #(.GRADE(GRADE), .PROFILE(SCRIPT == 2 ? 2 : 1), .SIZE_LOG2(SIZE_LOG2), .X4(SCRIPT == 1), .P2_DBL(P2_DBL), .P2_WLAT(P2_WLAT))
+    xspi_dev #(.GRADE(GRADE), .PROFILE((SCRIPT == 2 || SCRIPT == 4) ? 2 : 1), .SIZE_LOG2(SIZE_LOG2), .X4(SCRIPT == 1), .P2_DBL(P2_DBL), .P2_WLAT(P2_WLAT))
       flash (.wake(wake), .cs_n(cs_n), .ck(ck), .io(io), .ds(ds), .io_o(s_o), .io_oe(s_oe), .ds_o(s_dso), .ds_oe(s_dsoe));
     assign r_o = 8'b0;
     assign r_oe = 8'b0;
@@ -64,7 +65,7 @@ module tb;
     assign r_dsoe = 1'b0;
   end
 
-  xspi_mon #(.GRADE(GRADE), .MODE(0), .PROFILE(SCRIPT == 2 ? 2 : 1), .X4(SCRIPT == 1))
+  xspi_mon #(.GRADE(GRADE), .MODE(0), .PROFILE((SCRIPT == 2 || SCRIPT == 4) ? 2 : 1), .X4(SCRIPT == 1))
     mon (.wake(wake), .cs_n(cs_n), .ck(ck), .io(io), .c_oe(c_oe), .t_oe(t_oe), .ds(ds), .c_ds_oe(c_dsoe), .t_ds_oe(t_dsoe), .viol(viol));
 
   initial begin

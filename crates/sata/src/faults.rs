@@ -382,7 +382,7 @@ pub const FAULTS: &[Fault] = &[
     Fault { name: "HostWakeInDevslp", rule: "SATA-P7", side: "phy", apply: |s| {
         s.hphy.wake_in_devslp = true;
         s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 40_000_000_000;
+        s.devslp_tail = 30_000_000_000;
         s.cmds = Some(vec![Cmd::Flush]);
         s.run_ps = 6_000_000_000;
     } },

@@ -119,7 +119,7 @@ fn the_defect_free_twins_of_the_new_faults_are_clean_and_complete() {
     cdb[4] = 36;
     let twins: Vec<(&str, Scn, u64)> = vec![
         ("DevslpTooShort", { let mut s = Scn::new(); s.devslp = Some(10_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
-        ("HostWakeInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
+        ("HostWakeInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 30_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
         ("ContAfterPmnak", { let mut s = Scn::new(); s.dev.link.pm_enabled = false; s.dev.link.cont = true; s.pm = true; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
         ("PioOutFirstIrq", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::WritePio { lba: 0, data: vec![0x5A; 1024] }]); s }, 1),
         ("SignatureBeforeClear", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::Flush, Cmd::SoftReset, Cmd::Flush]); s }, 2),

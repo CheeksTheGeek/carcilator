@@ -25,7 +25,7 @@ coverage `compliance-map.md`, the mutation report `mutation-report.md`, the open
 | `fis.rs` | 10.5 | all FIS types (27h 34h 39h 41h 46h 58h 5Fh A1h), layouts, reserved fields, direction, BIST modes |
 | `device.rs`, `host.rs` | 10.6, 10.7, 11.2 - 11.12, 11.15, 12.2, 13.2, 13.3, 13.6 | device and host transport + command layer: non-data, PIO in / out, DMA in / out, FPDMA QUEUED (NCQ read / write, out-of-order, auto-activate, the NCQ error log), SRST, signature, IDENTIFY, SET FEATURES, ATAPI PACKET (INQUIRY, TEST UNIT READY, READ CAPACITY, READ (10)) |
 | `rules.rs`, `checker.rs` | all | the 75 cited rules and the passive checker on the cable |
-| `endpoint.rs`, `bench.rs`, `sim.rs`, `faults.rs` | | the pin-level endpoint (one OOB unit interval = 667 ps per clock) and tap, the Dword bench, the Phy pair, the fault table (69 defects) |
+| `endpoint.rs`, `bench.rs`, `sim.rs`, `faults.rs` | | the pin-level endpoint (one OOB unit interval = 667 ps per clock) and tap, the Dword bench, the Phy pair, the fault table (75 defects) |
 
 ## What the checker looks at
 

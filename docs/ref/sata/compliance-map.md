@@ -15,7 +15,7 @@ specification itself to the rules (`rules.md`), the models and the tests, with w
 | 8.2 | asynchronous signal recovery | O8 | `phy.rs` (`asr`) | modelled in the host Phy; no rule beyond O8 |
 | 8.4.2, 8.4.3 | host and device Phy initialization state machines | O8 - O13 | `phy.rs` (HP1 - HP11, DP1 - DP11) | modelled |
 | 8.4.4 | speed negotiation, wake from Partial / Slumber | O10 - O13 | `phy.rs`, `sim.rs`, `session.rs` | modelled for every pair of Gen1 / 2 / 3 |
-| 8.5 | DEVSLP | P6, P7 | `phy.rs` (`St::DevSleep`), `checker.rs` | the DEVSLP signal timing and host silence are checked; device entry conditions are not (a device that stays awake is allowed) |
+| 8.5 | DEVSLP | P6, P7 | `phy.rs` (`St::DevSleep`), `checker.rs` | the DEVSLP signal timing and host silence are checked, also at the pins of a Session / Carcilator run (host Phy powers down, device enters DevSleep after DMDT and is ready DETO after the negation, resumes in DR_Reset; the host answers the unsolicited COMINIT with a COMRESET); device entry conditions are not (a device that stays awake is allowed) and the Device Sleep feature enable (SET FEATURES, IDENTIFY words 78 / 79) is not modelled |
 | 9.2 | 8b/10b | E1, E2 | `code.rs`, `tables.rs` | modelled from Tables 87 / 88 |
 | 9.3 | transmission overview, ALIGNP | E5, E6 | `link.rs` | modelled |
 | 9.4 | primitives, CONTP, DMATP, flow control latency | E7 - E9, L4 | `code.rs`, `link.rs` | modelled; DMATP is received (advisory, 9.4.6) and sent only through the Transport request |

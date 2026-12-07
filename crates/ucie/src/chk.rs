@@ -174,6 +174,10 @@ struct Side {
     rlt_log_pending: u64,
     rlt_ce: bool,
     rlt_nak: bool,
+    /// Bits a host wrote 1 to (write-1-to-clear) in the Correctable Error Status (0x1c): a hardware-driven bit that then reads 1 although the model expects 0 is the write's doing (UC-RG3).
+    w1_ce: u32,
+    /// Same for the Error and Link Testing Control (0x30, Nak bit 9).
+    w1_ctl: u32,
     /// Tick at which this module's Adapter must have taken the Link to TRAINERROR: a flit CRC error without Retry (UC-AD18, declared by `declare_flit_error`) or a parameter exchange
     /// without a common format (UC-AD19).
     crc_uie_t: Option<u64>,
@@ -338,6 +342,8 @@ impl Side {
             rlt_log_pending: 0,
             rlt_ce: false,
             rlt_nak: false,
+            w1_ce: 0,
+            w1_ctl: 0,
             crc_uie_t: None,
             line_flit: false,
             nf_t: None,
@@ -1524,6 +1530,12 @@ impl Checker {
             let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
             let flr_before = self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
+            if blk == 1 && off == 0x1c {
+                self.s[i].w1_ce |= wdata;
+            }
+            if blk == 1 && off == 0x30 {
+                self.s[i].w1_ctl |= wdata;
+            }
             if blk == 2 && off == d2d::CI_ACM && flr_before == 0 && self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1 != 0 && self.s[i].st != S_TRAINERROR {
                 self.s[i].flr_t = Some(self.t);
             }
@@ -1569,7 +1581,16 @@ impl Checker {
             }
             if diff & hw_mask != 0 {
                 // the Runtime Link Testing registers are UC-RL3, the others UC-RG5
-                let rule = if blk == 1 && matches!(off, 0x34 | 0x38 | 0x1c | 0x30) { Rule::RlLog } else { Rule::RgHw };
+                let w1 = if off == 0x1c { self.s[i].w1_ce } else if off == 0x30 { self.s[i].w1_ctl } else { 0 };
+                let set_by_write = blk == 1 && w1 != 0 && diff & hw_mask & !(got & !expect & w1) == 0;
+                let w1_set = set_by_write;
+                let rule = if w1_set {
+                    Rule::RgW1c
+                } else if blk == 1 && matches!(off, 0x34 | 0x38 | 0x1c | 0x30) {
+                    Rule::RlLog
+                } else {
+                    Rule::RgHw
+                };
                 self.report(rule, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
                 diff &= !hw_mask;
             }

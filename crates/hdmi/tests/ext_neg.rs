@@ -889,6 +889,12 @@ fn emp_continuation_packets_are_judged_on_their_own() {
     feed(&mut c, &p);
     c.end_mtw(1);
     assert!(c.rules().is_empty(), "a Sync = 0 data set outside the FAPA: {:?}", c.violations);
+    let mut c = emp_checker();
+    c.packet(0, blank(), &p[0]);
+    c.packet(0, Pos { in_active: false, lines_to_next_active: 21 }, &p[1]);
+    c.packet(0, blank(), &p[2]);
+    c.end_mtw(1);
+    assert!(c.rules().is_empty(), "a Sync = 0 continuation outside the FAPA: {:?}", c.violations);
     let p = set_pkts(2, 5, 1, 60, |d| d.sync = true);
     let mut c = emp_checker();
     c.packet(0, blank(), &p[0]);

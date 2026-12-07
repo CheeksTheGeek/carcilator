@@ -375,6 +375,16 @@ fn a_sub_frame_without_a_preamble_and_a_format_change_in_channel_status_bit_0() 
     let end = play(&mut c, &cl, 1_000, |_| T, nominal_fall);
     flush(&mut c, end + T);
     assert!(c.rules().contains(&DmacRule::DmPreamble), "{:?}", c.rules());
+    // the same at the end of the stream, where no later preamble can report the lost sub-frame: only "no preamble where a sub-frame starts" can
+    let mut c = DmacChecker::new(Rev::V21);
+    let mut cl = cells(&sfs, false, None);
+    let last = cl.len() - 64;
+    for k in last..last + 8 {
+        cl[k] = false;
+    }
+    let end = play(&mut c, &cl, 1_000, |_| T, nominal_fall);
+    flush(&mut c, end + T);
+    assert!(c.rules().contains(&DmacRule::DmPreamble), "{:?}", c.rules());
     // channel status bit 0 (consumer / professional) is part of the audio format: changing it in a continuous stream is a format change like any other
     let mut c = DmacChecker::new(Rev::V21);
     let mut pro = cs_lpcm2(false);

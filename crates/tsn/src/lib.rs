@@ -9,11 +9,15 @@
 //!
 //! Time is picoseconds ([`Ps`]).
 
+pub mod bmca;
 pub mod cbs;
 pub mod gcl;
+pub mod gptp;
 pub mod mutation;
 pub mod port;
 pub mod rules;
 pub mod rules2;
+pub mod sched;
+pub mod vlan;
 
 pub use periph::Ps;

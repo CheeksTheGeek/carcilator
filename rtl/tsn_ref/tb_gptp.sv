@@ -37,7 +37,7 @@ module tb;
 
   wire [31:0] viol;
   wire done;
-  tsn_gptp_mon #(.LINK_PS(LINK * 6400), .PEER_PPT(PEER_PPM * 1000000), .RUN_COLS(RUN_COLS)) mon (.clk(clk), .a_d(a_tx_d), .a_c(a_tx_c), .b_d(b_tx_d), .b_c(b_tx_c), .mld(mld), .nrr(nrr), .m_v(m_v), .viol(viol), .done(done));
+  tsn_gptp_mon #(.LINK_PS(LINK * 6400), .PEER_PPT(PEER_PPM * 1000000), .RUN_COLS(RUN_COLS)) mon (.clk(clk), .a_d(a_tx_d), .a_c(a_tx_c), .b_d(b_tx_d), .b_c(b_tx_c), .mld(mld), .nrr(nrr), .m_v(m_v), .bm_v(1'b0), .bm_state(3'd0), .bm_p1(8'd0), .bm_cid(64'd0), .bm_steps(16'd0), .bm_to(1'b0), .te_v(1'b0), .te_err(64'd0), .viol(viol), .done(done));
 
   initial begin
     #(WATCH_US * 1000000);

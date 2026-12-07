@@ -24,10 +24,10 @@ fn ids(c: &PreChecker) -> Vec<&'static str> {
 }
 
 fn pre(frag: &[(Ps, Ps)], avail: Ps) -> TxFrame {
-    TxFrame { prio: 0, express: false, fragments: frag.to_vec(), available: avail, line_free: 0 }
+    TxFrame { prio: 0, express: false, fragments: frag.to_vec(), available: avail, line_free: 0, express_busy_until: 0 }
 }
 fn exp(start: Ps, avail: Ps) -> TxFrame {
-    TxFrame { prio: 7, express: true, fragments: vec![(start, start + 100_000)], available: avail, line_free: 0 }
+    TxFrame { prio: 7, express: true, fragments: vec![(start, start + 100_000)], available: avail, line_free: 0, express_busy_until: 0 }
 }
 
 #[test]
@@ -48,13 +48,13 @@ fn p1_status_table() {
     c.frame(&exp(1_000_000, 1_000_000));
     assert!(ids(&c).is_empty());
     let mut c = chk();
-    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "negative: an express priority sent preemptable");
     let mut c = chk();
-    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(0, 40_000), (50_000, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(0, 40_000), (50_000, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "exact: an express frame in two fragments");
     let mut c = chk();
-    c.frame(&TxFrame { prio: 0, express: true, fragments: vec![(0, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 0, express: true, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "a preemptable priority sent as express");
 }
 
@@ -110,6 +110,33 @@ fn p4_express_delay() {
 }
 
 #[test]
+fn p4_waits_behind_express_in_full_and_behind_preemptable_only_one_fragment() {
+    // behind an express packet that occupies the line until 2 500 000 ps the express frame waits legitimately
+    let mut c = chk();
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(2_500_000, 2_600_000)], available: 2_000_000, line_free: 2_500_000, express_busy_until: 2_500_000 });
+    assert!(ids(&c).is_empty());
+    // behind a preemptable mPacket that ended at 2 500 000 ps (line_free) the wait counts from the availability
+    let mut c = chk();
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(2_500_000, 2_600_000)], available: 2_000_000, line_free: 2_500_000, express_busy_until: 0 });
+    assert_eq!(ids(&c), vec!["TSN-P4"]);
+}
+
+#[test]
+fn p3_a_frame_available_within_hold_advance_before_a_hold_waits_for_the_release() {
+    // the window is 400 .. 600 ns, holdAdvance 100 ns and the selection latency 12 800 ps: a frame available from 287 200 ps on may be deferred to the release (a Port that
+    // evaluates its queues once per clock sees a frame that became ready a clock earlier inside the lead), one that became ready a ps earlier is not
+    let mut c = chk();
+    c.frame(&pre(&[(600_000, 700_000)], 287_200));
+    assert!(ids(&c).is_empty(), "available exactly holdAdvance + latency before the hold: deferred to the release");
+    let mut c = chk();
+    c.frame(&pre(&[(287_199 + 12_801, 380_000)], 287_199));
+    assert_eq!(ids(&c), vec!["TSN-P3"], "one ps earlier it is not deferred and starting later than the latency is late");
+    let mut c = chk();
+    c.frame(&pre(&[(287_199 + 12_800, 380_000)], 287_199));
+    assert!(ids(&c).is_empty(), "at the latency it starts in time");
+}
+
+#[test]
 fn p5_advance() {
     // holdAdvance 100 ns, releaseAdvance 50 ns: the window is 400 .. 600 ns
     let mut c = chk();
@@ -139,9 +166,9 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
         ids(&c)
     };
     let lim4 = 80 * 800 + 12_800;
-    let express = |prio: u8, frags: Vec<(Ps, Ps)>| TxFrame { prio, express: true, fragments: frags, available: 0, line_free: 0 };
+    let express = |prio: u8, frags: Vec<(Ps, Ps)>| TxFrame { prio, express: true, fragments: frags, available: 0, line_free: 0, express_busy_until: 0 };
     vec![
-        ("TSN-P1", "neg", on(TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0 })),
+        ("TSN-P1", "neg", on(TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 })),
         ("TSN-P1", "limit", on(pre(&[(0, 100_000), (150_000, 250_000)], 0))),
         ("TSN-P1", "exact", on(express(7, vec![(0, 40_000), (50_000, 90_000)]))),
         ("TSN-P2", "neg", on(pre(&[(450_000, 550_000)], 450_000))),

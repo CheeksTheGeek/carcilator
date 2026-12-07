@@ -39,7 +39,8 @@ module tsn_gcl #(
   reg started;
 
   initial begin
-    scn_load(SCN);
+    if (!$value$plusargs("SEED=%d", seed)) seed = 0;
+    scn_load(scn_index(SCN, seed));
     if (!$value$plusargs("SEED=%d", seed)) seed = 0;
     shift = 5 * (seed % 7);
     base_ps = (ORIGIN + shift) * PERIOD;

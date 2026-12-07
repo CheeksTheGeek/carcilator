@@ -60,6 +60,8 @@ pub struct Params {
     /// DFI timing of the PHY (data clocks).
     pub tphy_wrlat: i64,
     pub trddata_en: i64,
+    /// Longest DFI clocks from `dfi_phyupd_req` to `dfi_phyupd_ack`.
+    pub tphyupd_resp: u64,
 }
 
 impl Params {
@@ -118,6 +120,7 @@ impl Params {
             x4,
             tphy_wrlat: link.timing.tphy_wrlat as i64,
             trddata_en: link.timing.trddata_en as i64,
+            tphyupd_resp: link.timing.tphyupd_resp as u64,
         }
     }
 

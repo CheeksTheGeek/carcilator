@@ -31,11 +31,12 @@ pub struct Spec {
     pub refresh: RefreshMode,
     pub fault: Fault,
     pub max_postpone: u32,
+    pub rfm: bool,
 }
 
 impl Default for Spec {
     fn default() -> Spec {
-        Spec { width: Width::X8, density: 16, grade: 4800, bin: 'B', refresh: RefreshMode::AllBank, fault: Fault::None, max_postpone: 2 }
+        Spec { width: Width::X8, density: 16, grade: 4800, bin: 'B', refresh: RefreshMode::AllBank, fault: Fault::None, max_postpone: 2, rfm: true }
     }
 }
 
@@ -48,6 +49,7 @@ impl Rig {
         mcfg.refresh = s.refresh;
         mcfg.fault = s.fault;
         mcfg.max_postpone = s.max_postpone;
+        mcfg.rfm = s.rfm;
         let mc = Ddr5Mc::new(mcfg, &link);
         let chk = Checker::new(link, Box::new(classify)).unwrap();
         Rig { phy, mc, chk, last: DfiOut::default(), steps: 0, reads_ok: 0, reads_bad: 0, expect: HashMap::new(), write_acks: 0 }
@@ -127,6 +129,8 @@ pub struct Traffic {
     pub ba: u32,
     /// restrict traffic to this bank group when Some
     pub only_bg: Option<u8>,
+    /// DFI clocks to wait after each accepted request (0 = as fast as the queues take them)
+    pub gap: u64,
 }
 
 impl Traffic {
@@ -144,6 +148,7 @@ impl Traffic {
             bg: g.bank_groups,
             ba: g.banks_per_group,
             only_bg: None,
+            gap: 0,
         }
     }
 
@@ -193,6 +198,9 @@ pub fn run_traffic(rig: &mut Rig, tr: &mut Traffic, n_ops: usize, max_steps: u64
                     rig.expect_read(r.id, d);
                 }
                 sent += 1;
+                for _ in 0..tr.gap {
+                    rig.step();
+                }
             }
             Err(r) => pending = Some((r, e)),
         }

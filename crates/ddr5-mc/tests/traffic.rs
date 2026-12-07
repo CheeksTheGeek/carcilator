@@ -79,3 +79,76 @@ fn random_traffic_is_clean_20_seeds_same_bank_refresh() {
     eprintln!("20 seeds: {total_sb} REFsb");
     assert!(total_sb >= 80);
 }
+
+/// Row thrash on a few banks: every access is a row conflict, so the RAA counts climb past RAAIMT within a refresh interval and the controller has to
+/// issue RFM (JESD79-5 4.41) to keep every bank below RAAMMT.
+#[test]
+fn row_thrash_needs_rfm_and_the_controller_issues_it() {
+    for rf in [RefreshMode::AllBank, RefreshMode::SameBank] {
+        let spec = Spec { refresh: rf, ..Spec::default() };
+        let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+        let mut rig = Rig::new(&spec);
+        let mut tr = Traffic::new(0xa11, spec.width, &cfg);
+        tr.only_bg = Some(0);
+        tr.rows = 40;
+        tr.cols = 2;
+        run_traffic(&mut rig, &mut tr, 6000, 8_000_000);
+        check_clean(&rig, &format!("thrash {rf:?}"));
+        let s = rig.mc.stats;
+        eprintln!("{rf:?}: {s:?}");
+        assert!(s.rfmabs + s.rfmsbs > 0, "{rf:?}: no RFM issued");
+    }
+}
+
+#[test]
+fn without_rfm_management_the_thrash_exceeds_raammt() {
+    let spec = Spec { rfm: false, ..Spec::default() };
+    let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+    let mut rig = Rig::new(&spec);
+    let mut tr = Traffic::new(0xa11, spec.width, &cfg);
+    tr.only_bg = Some(0);
+    tr.rows = 40;
+    tr.cols = 2;
+    run_traffic(&mut rig, &mut tr, 6000, 8_000_000);
+    assert_eq!(rig.device_rules().into_iter().collect::<Vec<_>>(), vec!["RAAMMT".to_string()]);
+}
+
+#[test]
+fn long_run_many_refreshes_x4_x16_and_other_grades() {
+    for (w, g, b) in [(ddr5::Width::X4, 3200u32, 'A'), (ddr5::Width::X16, 5600, 'B'), (ddr5::Width::X8, 6400, 'C')] {
+        let spec = Spec { width: w, grade: g, bin: b, ..Spec::default() };
+        let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+        let mut rig = Rig::new(&spec);
+        let mut tr = Traffic::new(g as u64, spec.width, &cfg);
+        tr.write_pct = 40;
+        run_traffic(&mut rig, &mut tr, 20_000, 20_000_000);
+        check_clean(&rig, &format!("{w:?} {g}{b}"));
+        assert!(rig.mc.stats.refabs >= 10, "{w:?} {g}: only {} refreshes", rig.mc.stats.refabs);
+    }
+}
+
+#[test]
+fn phy_initiated_update_pauses_the_command_stream_without_a_violation() {
+    let spec = Spec::default();
+    let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+    let mut rig = Rig::new(&spec);
+    let mut tr = Traffic::new(5, spec.width, &cfg);
+    rig.phy.phyupd_at = Some(3000);
+    let mut sent = 0;
+    let mut pending = None;
+    while sent < 1500 {
+        let (r, e) = pending.take().unwrap_or_else(|| tr.next());
+        match rig.mc.submit(r) {
+            Ok(()) => {
+                if let Some(d) = e {
+                    rig.expect_read(r.id, d);
+                }
+                sent += 1;
+            }
+            Err(r) => pending = Some((r, e)),
+        }
+        rig.step();
+    }
+    rig.drain(200_000);
+    check_clean(&rig, "phyupd");
+}

@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use ddr5::command::{BankAddr, enc_act, enc_mpc, enc_mrr, enc_mrw, enc_preab, enc_prepb, enc_presb, enc_rd, enc_refab, enc_refsb, enc_wr, mpc};
+use ddr5::command::{BankAddr, enc_act, enc_mpc, enc_mrr, enc_mrw, enc_preab, enc_prepb, enc_presb, enc_rd, enc_refab, enc_refsb, enc_rfmab, enc_rfmsb, enc_wr, mpc};
 use ddr5::{Config, Width};
 use dfi::LinkCfg;
 use dfi_phy::{DfiIn, DfiOut};
@@ -41,12 +41,16 @@ pub struct McConfig {
     pub queue_depth: usize,
     /// A row is closed after it has been open this many tREFI1 (the device limit is 5, tRAS(max)).
     pub max_open_trefi: i64,
+    /// Refresh management (JESD79-5 4.41): track the rolling accumulated ACT count (RAA) of every bank and issue RFM before it passes RAAMMT.
+    /// The thresholds are the device's defaults (MR58 = 0x69, MR59 = 0: RAAIMT 32 / 16 in fine granularity mode, RAAMMT 96, a REF decrements by
+    /// RAAIMT; "defined here": a controller on real silicon reads MR58 / MR59 by MRR).
+    pub rfm: bool,
     pub fault: Fault,
 }
 
 impl McConfig {
     pub fn new(cfg: Config) -> McConfig {
-        McConfig { cfg, refresh: RefreshMode::AllBank, max_postpone: 2, queue_depth: 8, max_open_trefi: 2, fault: Fault::None }
+        McConfig { cfg, refresh: RefreshMode::AllBank, max_postpone: 2, queue_depth: 8, max_open_trefi: 2, rfm: true, fault: Fault::None }
     }
 }
 
@@ -115,6 +119,8 @@ pub struct Stats {
     pub presbs: u64,
     pub refabs: u64,
     pub refsbs: u64,
+    pub rfmabs: u64,
+    pub rfmsbs: u64,
     pub mode_cmds: u64,
 }
 
@@ -136,6 +142,8 @@ enum Cmd {
     PreSb(u8),
     RefAb,
     RefSb(u8),
+    RfmAb,
+    RfmSb(u8),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -176,6 +184,8 @@ pub struct Ddr5Mc {
     last_refab: i64,
     refab_busy: i64,
     last_refsb: Vec<i64>,
+    /// The last same-bank command of this bank address was an RFMsb (the device then reports tRFM, not tRFCsb).
+    refsb_rfm: Vec<bool>,
     refsb_any: i64,
     last_col_write: Option<bool>,
     last_col_bg: Option<u8>,
@@ -186,6 +196,12 @@ pub struct Ddr5Mc {
     latched: bool,
     refs_done: u32,
     rr_ba: u8,
+    // refresh management
+    raa: Vec<u32>,
+    raa_imt: u32,
+    raa_mmt: u32,
+    rfm_latched: bool,
+    rfm_ba: u8,
     // data
     slots: VecDeque<Slot>,
     slot_base: i64,
@@ -200,6 +216,7 @@ pub struct Ddr5Mc {
     pub init_done: bool,
     // phy update
     pu_ack: bool,
+    pu_since: Option<u64>,
     pub stats: Stats,
     now: i64,
     /// Every command issued, with its memory clock, when `Some` (set it to `Some(Vec::new())` to record).
@@ -240,6 +257,7 @@ impl Ddr5Mc {
             last_refab: NONE,
             refab_busy: 0,
             last_refsb: vec![NONE; p.banks_per_group as usize],
+            refsb_rfm: vec![false; p.banks_per_group as usize],
             refsb_any: NONE,
             last_col_write: None,
             last_col_bg: None,
@@ -249,6 +267,11 @@ impl Ddr5Mc {
             latched: false,
             refs_done: 0,
             rr_ba: 0,
+            raa: vec![0; nb],
+            raa_imt: if fgr { 16 } else { 32 },
+            raa_mmt: 96,
+            rfm_latched: false,
+            rfm_ba: 0,
             slots: VecDeque::new(),
             slot_base: 0,
             cmd2: None,
@@ -260,6 +283,7 @@ impl Ddr5Mc {
             init_next: NONE,
             init_done: false,
             pu_ack: false,
+            pu_since: None,
             stats: Stats::default(),
             now: 0,
             trace: None,
@@ -295,7 +319,7 @@ impl Ddr5Mc {
     /// Offer a request to the user interface. `Err` returns it when the bank's queue is full (back pressure) or the address is out of range.
     pub fn submit(&mut self, r: Request) -> Result<(), Request> {
         let g = self.mc.cfg.geometry();
-        if r.bg as u32 >= g.bank_groups || r.ba as u32 >= g.banks_per_group || r.row >= (1 << g.row_bits) || r.col >= g.cols || r.col % 16 != 0 {
+        if r.bg as u32 >= g.bank_groups || r.ba as u32 >= g.banks_per_group || r.row >= (1 << g.row_bits) || r.col >= g.cols || !r.col.is_multiple_of(16) {
             return Err(r);
         }
         let bi = self.bank_idx(r.bg, r.ba);
@@ -352,6 +376,11 @@ impl Ddr5Mc {
         }
     }
 
+    /// tRFCsb after the last same-bank command of bank address `ba`: the fault knob changes it for a REFsb only (an RFMsb has its own rule).
+    fn trfcsb_of(&self, ba: usize) -> i64 {
+        if self.refsb_rfm[ba] { self.p.trfcsb } else { self.lim(Lim::Trfcsb) }
+    }
+
     // ------------------------------------------------------------------ earliest legal clock of each command
     fn e_act(&self, bi: usize) -> i64 {
         let b = &self.banks[bi];
@@ -365,7 +394,7 @@ impl Ddr5Mc {
             t = t.max(self.faw[self.faw.len() - 4] + self.lim(Lim::Tfaw));
         }
         t = t.max(self.last_refab + self.refab_busy);
-        t = t.max(self.last_refsb[ba] + self.lim(Lim::Trfcsb));
+        t = t.max(self.last_refsb[ba] + self.trfcsb_of(ba));
         t.max(self.refsb_any + self.lim(Lim::Trefsbrd))
     }
 
@@ -408,7 +437,7 @@ impl Ddr5Mc {
         }
         (tp + self.lim(Lim::Trp))
             .max(self.last_refab + self.refab_busy)
-            .max(self.last_refsb[ba as usize] + self.lim(Lim::Trfcsb))
+            .max(self.last_refsb[ba as usize] + self.trfcsb_of(ba as usize))
             .max(self.refsb_any + self.lim(Lim::Trefsbrd))
     }
 
@@ -421,13 +450,33 @@ impl Ddr5Mc {
         if self.latched {
             return;
         }
-        if let Fault::RefSkip { after } = self.mc.fault {
-            if self.refs_done >= after {
-                return;
-            }
+        if let Fault::RefSkip { after } = self.mc.fault
+            && self.refs_done >= after
+        {
+            return;
         }
         if self.debt >= 1 && (self.debt > self.mc.max_postpone || self.queued() == 0) {
             self.latched = true;
+        }
+    }
+
+    fn rfm_tick(&mut self) {
+        if !self.mc.rfm || self.rfm_latched {
+            return;
+        }
+        let bpg = self.p.banks_per_group as usize;
+        if let Some((bi, _)) = self.raa.iter().enumerate().filter(|&(_, &c)| c >= self.raa_imt).max_by_key(|&(_, &c)| c) {
+            self.rfm_latched = true;
+            self.rfm_ba = (bi % bpg) as u8;
+        }
+    }
+
+    fn raa_sub(&mut self, ba: Option<u8>, dec: u32) {
+        let bpg = self.p.banks_per_group as usize;
+        for (i, c) in self.raa.iter_mut().enumerate() {
+            if ba.is_none_or(|b| i % bpg == b as usize) {
+                *c = c.saturating_sub(dec);
+            }
         }
     }
 
@@ -439,18 +488,20 @@ impl Ddr5Mc {
         self.debt = self.debt.saturating_sub(1);
         self.refs_done += 1;
         self.latched = false;
-        if let Fault::RefBurst { at, extra } = self.mc.fault {
-            if self.refs_done == at {
-                self.debt += extra;
-            }
+        if let Fault::RefBurst { at, extra } = self.mc.fault
+            && self.refs_done == at
+        {
+            self.debt += extra;
         }
     }
 
     // ------------------------------------------------------------------ the scheduler
     fn pick(&mut self, m: i64) -> Option<Cmd> {
         self.refresh_tick(m);
+        self.rfm_tick();
         let mut blocked_ba: Option<u8> = None;
-        if self.latched {
+        if self.latched || self.rfm_latched {
+            let rfm = !self.latched;
             match self.mc.refresh {
                 RefreshMode::AllBank => {
                     let open: Vec<usize> = (0..self.banks.len()).filter(|&i| self.banks[i].open.is_some()).collect();
@@ -458,10 +509,10 @@ impl Ddr5Mc {
                         let e = open.iter().map(|&i| self.e_pre(i)).max().unwrap();
                         return (e <= m).then_some(Cmd::PreAb);
                     }
-                    return (self.e_refab() <= m).then_some(Cmd::RefAb);
+                    return (self.e_refab() <= m).then_some(if rfm { Cmd::RfmAb } else { Cmd::RefAb });
                 }
                 RefreshMode::SameBank => {
-                    let ba = self.rr_ba;
+                    let ba = if rfm { self.rfm_ba } else { self.rr_ba };
                     blocked_ba = Some(ba);
                     if self.open_in_ba(ba) {
                         let e = (0..self.p.bank_groups as usize)
@@ -474,7 +525,7 @@ impl Ddr5Mc {
                             return Some(Cmd::PreSb(ba));
                         }
                     } else if self.e_refsb(ba) <= m {
-                        return Some(Cmd::RefSb(ba));
+                        return Some(if rfm { Cmd::RfmSb(ba) } else { Cmd::RefSb(ba) });
                     }
                 }
             }
@@ -495,13 +546,13 @@ impl Ddr5Mc {
                     (self.e_col(bi, h.req.write) <= m).then(|| ((1, (self.last_col_write != Some(h.req.write)) as u8, (self.last_col_bg == Some(bg)) as u8, h.seq), Cmd::Col(bi)))
                 }
                 (Some(_), Some(h)) => (self.e_pre(bi) <= m).then_some(((3, 0, 0, h.seq), Cmd::Pre(bi))),
-                (None, Some(h)) => (self.e_act(bi) <= m).then(|| ((2, (self.last_act_bg_idx == Some(bg)) as u8, 0, h.seq), Cmd::Act(bi, h.req.row))),
+                (None, Some(h)) => ((!self.mc.rfm || self.raa[bi] < self.raa_mmt) && self.e_act(bi) <= m).then(|| ((2, (self.last_act_bg_idx == Some(bg)) as u8, 0, h.seq), Cmd::Act(bi, h.req.row))),
                 _ => None,
             };
-            if let Some(c) = cand {
-                if best.as_ref().is_none_or(|b| c.0 < b.0) {
-                    best = Some(c);
-                }
+            if let Some(c) = cand
+                && best.as_ref().is_none_or(|b| c.0 < b.0)
+            {
+                best = Some(c);
             }
         }
         best.map(|b| b.1)
@@ -533,6 +584,7 @@ impl Ddr5Mc {
                 if self.faw.len() > 8 {
                     self.faw.pop_front();
                 }
+                self.raa[bi] += 1;
                 self.stats.acts += 1;
                 let (a, b2) = enc_act(bank, row);
                 (a, Some(b2))
@@ -605,16 +657,39 @@ impl Ddr5Mc {
                     b.t_pre = NONE;
                 }
                 self.stats.refabs += 1;
+                self.raa_sub(None, self.raa_imt);
                 self.refresh_done();
                 (enc_refab(false, true), None)
             }
             Cmd::RefSb(ba) => {
                 self.last_refsb[ba as usize] = m;
+                self.refsb_rfm[ba as usize] = false;
                 self.refsb_any = m;
                 self.rr_ba = (ba + 1) % self.p.banks_per_group as u8;
                 self.stats.refsbs += 1;
+                self.raa_sub(Some(ba), self.raa_imt);
                 self.refresh_done();
                 (enc_refsb(ba, false, true), None)
+            }
+            Cmd::RfmAb => {
+                self.last_refab = m;
+                self.refab_busy = if self.mc.refresh == RefreshMode::SameBank { self.p.trfc2 } else { self.p.trfc1 };
+                for b in self.banks.iter_mut() {
+                    b.t_pre = NONE;
+                }
+                self.stats.rfmabs += 1;
+                self.raa_sub(None, self.raa_imt);
+                self.rfm_latched = false;
+                (enc_rfmab(), None)
+            }
+            Cmd::RfmSb(ba) => {
+                self.last_refsb[ba as usize] = m;
+                self.refsb_rfm[ba as usize] = true;
+                self.refsb_any = m;
+                self.stats.rfmsbs += 1;
+                self.raa_sub(Some(ba), self.raa_imt);
+                self.rfm_latched = false;
+                (enc_rfmsb(ba), None)
             }
         }
     }
@@ -675,23 +750,32 @@ impl Ddr5Mc {
         out.mc.init_start = !self.init_seen;
         // read data words in arrival order
         for q in 0..2 {
-            if phy.phy.rddata_valid[q] {
-                if let Some(f) = self.inflight.front_mut() {
-                    f.1.push(phy.rddata[q]);
-                    if f.1.len() == BURST_CLOCKS as usize {
-                        let (id, w) = self.inflight.pop_front().unwrap();
-                        let mut d = [0u16; BURST_UIS];
-                        for (k, x) in w.iter().enumerate() {
-                            d[2 * k] = x[0];
-                            d[2 * k + 1] = x[1];
-                        }
-                        self.responses.push_back(Response { id, write: false, data: d, at: self.now });
+            if phy.phy.rddata_valid[q]
+                && let Some(f) = self.inflight.front_mut()
+            {
+                f.1.push(phy.rddata[q]);
+                if f.1.len() == BURST_CLOCKS as usize {
+                    let (id, w) = self.inflight.pop_front().unwrap();
+                    let mut d = [0u16; BURST_UIS];
+                    for (k, x) in w.iter().enumerate() {
+                        d[2 * k] = x[0];
+                        d[2 * k + 1] = x[1];
                     }
+                    self.responses.push_back(Response { id, write: false, data: d, at: self.now });
                 }
             }
         }
         // PHY initiated update: stop issuing commands from the request until the PHY lowers it again
-        self.pu_ack = phy.phy.phyupd_req;
+        // PHY initiated update (DFI 6.0.1 s3.6.3): no new command from the request on; the acknowledge waits until every data enable already
+        // scheduled has gone out (no command or data enable may overlap the acknowledge, DFI6-UPD-6) but is never later than tphyupd_resp
+        if phy.phy.phyupd_req {
+            let since = *self.pu_since.get_or_insert(n);
+            let drained = self.slots.iter().all(|s| !s.wren && !s.rden) && self.cmd2.is_none();
+            self.pu_ack = self.pu_ack || drained || n - since + 2 >= self.p.tphyupd_resp;
+        } else {
+            self.pu_ack = false;
+            self.pu_since = None;
+        }
         out.mc.phyupd_ack = self.pu_ack;
         let blocked = self.pu_ack || phy.phy.phyupd_req;
         for p in 0..2usize {

@@ -302,14 +302,15 @@ impl Bench {
         // static preamble events that fall inside the previous burst's toggling. Bursts that start before the previous one has ended (a command
         // interval below tCCD) are driven as they always were.
         let mut keep_from = i64::MIN;
-        if let Some((e, seqs)) = self.wr_tail.take() {
-            if start >= e && t0 - ui <= e + 2 * ui {
-                keep_from = e;
-                let first_dqs = std::iter::once(t0 - ui).chain((0..pat.len() as i64).map(|j| t0 + j * ui)).filter(|&t| t >= e).chain(std::iter::once(start)).min().unwrap();
-                let first_dq = start - ui / 2;
-                let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 * ui * i as i64 >= first_dqs } else { e >= first_dq }).map(|(_, &q)| q).collect();
-                self.ev.retain(|x| !drop.contains(&x.1));
-            }
+        if let Some((e, seqs)) = self.wr_tail.take()
+            && start >= e
+            && t0 - ui <= e + 2 * ui
+        {
+            keep_from = e;
+            let first_dqs = std::iter::once(t0 - ui).chain((0..pat.len() as i64).map(|j| t0 + j * ui)).filter(|&t| t >= e).chain(std::iter::once(start)).min().unwrap();
+            let first_dq = start - ui / 2;
+            let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 * ui * i as i64 >= first_dqs } else { e >= first_dq }).map(|(_, &q)| q).collect();
+            self.ev.retain(|x| !drop.contains(&x.1));
         }
         if t0 - ui >= keep_from {
             self.sched(t0 - ui, Ev::Dqs(Some(false)));

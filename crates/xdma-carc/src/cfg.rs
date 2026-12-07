@@ -20,6 +20,8 @@ pub mod param {
     pub const DSC_BYP_WR: &str = "DSC_BYP_WR";
     /// 1 = AXI Bridge functional mode (PG194 / Vivado `functional_mode AXI_Bridge`): no DMA channels, no DMA BAR.
     pub const BRIDGE: &str = "BRIDGE";
+    /// 1 = the AXI Bridge for PCI Express Gen3 core (`axi_pcie3`, PG194): `s_axi_ctl_*` / `intx_msi_*` ports, a read completion timeout is SLVERR.
+    pub const GEN3: &str = "GEN3";
     /// Number of AXI BARs (AXI to PCIe windows) and, per window n: AXIBAR_n / AXIBAR_HIGH_n (AXI aperture), AXIBAR2PCIEBAR_n (the
     /// PCIe address the window starts at); PCIEBAR2AXIBAR_n: the AXI address PCIe BAR n starts at.
     pub const AXIBAR_NUM: &str = "AXIBAR_NUM";
@@ -51,6 +53,8 @@ pub struct BridgeCfg {
     /// PCIe BAR n -> AXI base address (`C_PCIEBAR2AXIBAR_n`): an access at offset `o` of BAR n becomes AXI address `pcie2axi[n] + o`.
     pub pcie2axi: [u64; 6],
     pub axibars: Vec<AxiBar>,
+    /// The AXI Bridge for PCI Express Gen3 core rather than the DMA/Bridge Subsystem in Bridge mode.
+    pub gen3: bool,
 }
 
 /// Offset of the MSI-X table and PBA inside the DMA BAR (PG195 MSI-X vector table and PBA at 0x8000 / 0x8FE0 of the DMA BAR).
@@ -83,7 +87,7 @@ impl XdmaCfg {
             if v == 255 { None } else { Some(v as usize) }
         };
         let bridge = (g(param::BRIDGE, 0) != 0).then(|| {
-            let mut b = BridgeCfg::default();
+            let mut b = BridgeCfg { gen3: g(param::GEN3, 0) != 0, ..Default::default() };
             for n in 0..6 {
                 b.pcie2axi[n] = g(&param::pciebar2axibar(n), 0) as u64;
             }

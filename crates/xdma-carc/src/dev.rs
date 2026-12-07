@@ -2,7 +2,8 @@
 //! The xdma device: the DMA application on the endpoint core's CQ/CC/RQ/RC interfaces plus the user-side AXI ports.
 //! `Xdma::tick(&UserIn) -> UserOut` is called once per `axi_aclk` rising edge and has no simulator dependency.
 
-use crate::bridge::{Bridge, LinkInfo, INT_MST_DECERR, INT_MST_SLVERR};
+use crate::bridge::{Bridge, LinkInfo};
+use axipcie3::resp as a3resp;
 use crate::cfg::{XdmaCfg, MSIX_PBA_OFF, MSIX_TABLE_OFF, MSIX_VECTORS};
 use crate::engine::*;
 use crate::io::*;
@@ -38,6 +39,8 @@ struct Job {
     expect: usize,
     results: Vec<(u32, u8)>,
     err: bool,
+    /// Completion Status of an errored read (1 UR for a DECERR, 4 CA for a SLVERR; PG194 Table 56).
+    cpl: u8,
     /// AXI Bridge: the read bursts still to come back and what has.
     br: Option<BrJob>,
 }
@@ -47,6 +50,15 @@ struct BrJob {
     chunks: VecDeque<(usize, usize)>,
     cur: Vec<u8>,
     rbytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct G3Int {
+    prev_req: bool,
+    prev_msix: bool,
+    gap: bool,
+    msi_q: VecDeque<u32>,
+    msix_q: VecDeque<(u64, u32)>,
 }
 
 #[derive(Default)]
@@ -85,6 +97,9 @@ pub struct Xdma {
     lite: LiteMaster,
     job: Option<Job>,
     next_user_req: u32,
+    g3: G3Int,
+    /// Gen3 core: `axi_aclk` edges since `sys_rst_n` was released (A3-RST-1).
+    rst_edges: u32,
     irq: IrqBlock,
     msix_tbl: Vec<u32>,
     flr_done: bool,
@@ -141,6 +156,8 @@ impl Xdma {
             lite: LiteMaster::default(),
             job: None,
             next_user_req: 0,
+            g3: G3Int::default(),
+            rst_edges: 0,
             irq: IrqBlock::default(),
             msix_tbl: vec![0; MSIX_VECTORS as usize * 4],
             flr_done: false,
@@ -159,6 +176,7 @@ impl Xdma {
         }
         if let Some(b) = x.cfg.bridge.clone() {
             x.br = Some(Bridge::new(b, x.cfg.beat_bytes()));
+            x.req.tolerate_unexpected = true;
             // the bridge has no IRQ block: the one user interrupt is always enabled and goes to vector 0
             x.irq.user_en = !0;
         }
@@ -209,7 +227,7 @@ impl Xdma {
     /// Bridge-mode register read (the AXI4-Lite control port): the bridge registers of PG194 Table 19.
     fn br_read(&self, off: u32) -> u32 {
         let c = &self.cfg.core;
-        let link = LinkInfo { up: self.core_out.lnk_up, speed: c.link_gen, width: c.link_width, bus: self.core_out.bus_number };
+        let link = LinkInfo { up: self.core_out.lnk_up, speed: c.link_gen, width: c.link_width, bus: self.core_out.bus_number, device: 0, ltssm: if self.core_out.lnk_up { 0x10 } else { 0 } };
         let ids = (u32::from(c.device_id) << 16 | u32::from(c.vendor_id), c.class_code << 8 | u32::from(c.revision_id));
         self.br.as_ref().map_or(0, |b| b.reg_read(off, link, ids))
     }
@@ -495,9 +513,20 @@ impl Xdma {
             }
             Some("bridge") => {
                 let it = self.cq_q.pop_front().expect("cq item");
+                // A3-MST-7: a memory write with EP set is discarded (MEP strobes: no Interrupt Decode bit exists for it)
+                if is_write && it.desc[2] >> 15 & 1 != 0 && a3resp::master_discards_poisoned() {
+                    return;
+                }
+                // A3-MST-8: Length 1, FirstBE 0, LastBE 0: a read completes Successful without an AXI read, a write has no effect
+                if a3resp::zero_length(dc, it.first_be, it.last_be) {
+                    if !is_write {
+                        self.complete(rid, tag, tc, attr, off, dc, it.first_be, it.last_be, vec![0]);
+                    }
+                    return;
+                }
                 let br = self.br.as_ref().expect("bridge");
                 let mr = br.master_request(bar, off, is_write, dc, it.first_be, it.last_be, &it.payload);
-                let mut job = Job { lite: false, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, br: None };
+                let mut job = Job { lite: false, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, cpl: 4, br: None };
                 job.br = Some(BrJob { chunks: mr.chunks, cur: Vec::new(), rbytes: Vec::new() });
                 if is_write {
                     job.expect = mr.writes.len();
@@ -516,7 +545,7 @@ impl Xdma {
                 let it = self.cq_q.pop_front().expect("cq item");
                 let lite = r == "lite";
                 let beat = self.cfg.beat_bytes();
-                let mut job = Job { lite, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, br: None };
+                let mut job = Job { lite, write: is_write, dc, fbe: it.first_be, lbe: it.last_be, rid, tag, tc, attr, addr: off, expect: 0, results: Vec::new(), err: false, cpl: 4, br: None };
                 for k in 0..dc {
                     let be = Self::be_of(&it, k, dc);
                     let a = off + 4 * k as u64;
@@ -559,7 +588,7 @@ impl Xdma {
             let data: Vec<u32> = (0..j.dc).map(|k| if j.err { 0xffff_ffff } else { j.results.get(k).map_or(0, |r| r.0) }).collect();
             let be = |k: usize| if k == 0 { j.fbe } else if k + 1 == j.dc { j.lbe } else { 0xf };
             let _ = be;
-            self.complete_status(j.rid, j.tag, j.tc, j.attr, j.addr, j.dc, j.fbe, j.lbe, data, if j.err { 4 } else { 0 });
+            self.complete_status(j.rid, j.tag, j.tc, j.attr, j.addr, j.dc, j.fbe, j.lbe, data, if j.err { j.cpl } else { 0 });
         }
     }
 
@@ -727,6 +756,38 @@ impl Xdma {
         (msi_int, msix_int, addr, data, intx)
     }
 
+    /// The AXI Bridge for PCIe Gen3 interrupt interface (PG194 Tables 7, 8): `intx_msi_request` / `msi_vector_num` and the external MSI-X
+    /// interface. An MSI request is edge detected and goes out after the posted writes queued before it; legacy is a level (Assert_INTx on the
+    /// rise, Deassert_INTx on the fall, one grant each); MSI-X sends the user's address / data.
+    fn gen3_interrupts(&mut self, u: &UserIn) -> (u32, bool, u64, u32, u8) {
+        let (msix, msi) = (self.core_out.msix_enable, self.core_out.msi_enable);
+        let nv = 1u32 << self.core_out.msi_mmenable.min(5);
+        let rise = u.intx_msi_req && !self.g3.prev_req;
+        self.g3.prev_req = u.intx_msi_req;
+        let msix_rise = u.msix_int && !self.g3.prev_msix;
+        self.g3.prev_msix = u.msix_int;
+        if msi && !msix && rise {
+            self.g3.msi_q.push_back(u32::from(u.msi_vector) % nv);
+        }
+        if msix_rise && msix {
+            self.g3.msix_q.push_back((u.msix_addr, u.msix_data));
+        }
+        let (mut msi_int, mut msix_int, mut addr, mut data) = (0u32, false, 0u64, 0u32);
+        if self.g3.gap {
+            self.g3.gap = false;
+        } else if self.req.tx.is_empty() {
+            if let Some((a, d)) = self.g3.msix_q.pop_front() {
+                (msix_int, addr, data) = (true, a, d);
+                self.g3.gap = true;
+            } else if let Some(v) = self.g3.msi_q.pop_front() {
+                msi_int = 1 << v;
+                self.g3.gap = true;
+            }
+        }
+        let intx = if !msix && !msi && u.intx_msi_req { 1u8 << (self.cfg.core.intx_pin.max(1) - 1) } else { 0 };
+        (msi_int, msix_int, addr, data, intx)
+    }
+
     // ------------------------------------------------------------------ the clock edge
 
     pub fn tick(&mut self, u: &UserIn) -> UserOut {
@@ -773,8 +834,8 @@ impl Xdma {
                 // AXI Bridge write: one B per burst
                 while let Some(resp) = self.byp.b[0].pop_front() {
                     j.err |= resp != 0;
-                    if resp != 0 {
-                        flags |= if resp == 3 { INT_MST_DECERR } else { INT_MST_SLVERR };
+                    if let (Some(c), _) = a3resp::master_response(resp, false) {
+                        flags |= c.bit();
                     }
                     j.results.push((0, resp));
                 }
@@ -782,9 +843,12 @@ impl Xdma {
             } else if let Some(brj) = j.br.as_mut() {
                 // AXI Bridge read: R beats of each burst, whole bus width, cut to the wanted bytes
                 while let Some((data, resp, last)) = self.byp.r[0].pop_front() {
-                    if resp != 0 {
+                    if let (Some(c), Some(st)) = a3resp::master_response(resp, true) {
+                        if !j.err {
+                            j.cpl = st.code();
+                        }
                         j.err = true;
-                        flags |= if resp == 3 { INT_MST_DECERR } else { INT_MST_SLVERR };
+                        flags |= c.bit();
                     }
                     brj.cur.extend_from_slice(&data);
                     if last {
@@ -825,7 +889,7 @@ impl Xdma {
         }
         if flags != 0
             && let Some(b) = self.br.as_mut() {
-                b.flag(flags);
+                b.regs.decode |= flags;
             }
         if finished {
             self.finish_job();
@@ -863,13 +927,20 @@ impl Xdma {
                 }
             }
             let _ = ncfg;
-            if let Some(b) = self.br.as_mut() {
-                axi_s = b.tick_slave(&u.axi_s, &mut self.req);
-            }
             self.req.pump();
         }
+        if let Some(b) = self.br.as_mut() {
+            b.regs.tick();
+            // AXI writes of the PCIe -> AXI direction still waiting for their bresp (A3-ORD-3)
+            let unacked = self.job.as_ref().filter(|j| j.write && j.br.is_some()).map_or(0, |j| j.expect.saturating_sub(j.results.len()));
+            axi_s = b.tick_slave(&u.axi_s, &mut self.req, lnk, unacked);
+            if run {
+                self.req.pump();
+            }
+        }
         // ---- interrupts
-        let (msi_int, msix_int, msix_addr, msix_data, intx) = if run { self.interrupts() } else { (0, false, 0, 0, 0) };
+        let gen3 = self.cfg.bridge.as_ref().is_some_and(|b| b.gen3);
+        let (msi_int, msix_int, msix_addr, msix_data, intx) = if !run { (0, false, 0, 0, 0) } else if gen3 { self.gen3_interrupts(u) } else { self.interrupts() };
         let ack = std::mem::take(&mut self.irq.ack);
         // ---- inputs for the next core edge
         let rq_beat = self.req.tx.front();
@@ -918,6 +989,18 @@ impl Xdma {
         o.mgmt_rdata = self.mgmt_rdata;
         o.axi_s = axi_s;
         o.interrupt_out = self.br.as_ref().is_some_and(|b| b.interrupt_out());
+        if gen3 {
+            o.intx_msi_grant = (self.core_out.msi_sent && !self.core_out.msix_enable) || self.core_out.intx_sent;
+            o.msix_sent = self.core_out.msi_sent && self.core_out.msix_enable;
+            o.msix_fail = self.core_out.msi_fail && self.core_out.msix_enable;
+            o.msix_mask = self.core_out.msix_mask;
+            // A3-RST-1: axi_ctl_aresetn follows sys_rst_n by two axi_aclk cycles, independent of the link; A3-RST-2: axi_aresetn waits for it
+            self.rst_edges = if u.sys_reset_n { self.rst_edges.saturating_add(1) } else { 0 };
+            o.ctl_aresetn = self.rst_edges >= axipcie3::shell::ctl_reset_edge();
+            if axipcie3::shell::axi_reset_waits_for_ctl() {
+                o.aresetn &= o.ctl_aresetn;
+            }
+        }
         o.mm = self.mm.drive().clone();
         o.bypass = self.byp.drive().clone();
         o.lite_m = self.lite.drive().clone();

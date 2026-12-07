@@ -193,6 +193,12 @@ pub struct UserIn {
     /// AXI Bridge mode: the user's AXI4 master on `s_axib_*`.
     pub axi_s: AxiSIn,
     pub mgmt: MgmtIn,
+    /// AXI Bridge for PCIe Gen3: `intx_msi_request`, `msi_vector_num`, and the external MSI-X interface (`cfg_interrupt_msix_*`).
+    pub intx_msi_req: bool,
+    pub msi_vector: u8,
+    pub msix_int: bool,
+    pub msix_addr: u64,
+    pub msix_data: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -218,6 +224,13 @@ pub struct UserOut {
     /// AXI Bridge mode: the AXI4 slave port `s_axib_*` and `interrupt_out`.
     pub axi_s: AxiSOut,
     pub interrupt_out: bool,
+    /// AXI Bridge for PCIe Gen3: `intx_msi_grant`, `cfg_interrupt_msix_sent` / `_fail` / `_mask`.
+    pub intx_msi_grant: bool,
+    pub msix_sent: bool,
+    pub msix_fail: bool,
+    pub msix_mask: bool,
+    /// `axi_ctl_aresetn` (Gen3 core): deasserts two `axi_aclk` cycles after `sys_rst_n` (A3-RST-1).
+    pub ctl_aresetn: bool,
     pub mgmt_rdata: u32,
     pub mgmt_done: bool,
     /// Lines to print and the run's end (host program ended) / failure.

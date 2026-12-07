@@ -162,7 +162,7 @@ impl UserModel {
         um.aw_ready = aw_ready;
         um.w_ready = w_ready;
         if let (Some(a), true) = (&mo.aw, aw_ready) {
-            assert!(a.burst == 1 && 1usize << a.size == self.beat, "AW size/burst {a:?}");
+            assert!(a.burst == 1 && (1usize << a.size == self.beat || (self.bridge && a.len == 0 && a.size == 2)), "AW size/burst {a:?}");
             let base = a.addr & !(self.beat as u64 - 1);
             let end = base + (u64::from(a.len) + 1) * self.beat as u64;
             assert!(base / 4096 == (end - 1) / 4096, "AW burst crosses 4 KB: {a:?}");
@@ -209,7 +209,7 @@ impl UserModel {
         let ar_ready = self.ar.len() < 4 && self.ok();
         um.ar_ready = ar_ready;
         if let (Some(a), true) = (&mo.ar, ar_ready) {
-            assert!(a.burst <= 1 && 1usize << a.size == self.beat, "AR size/burst {a:?}");
+            assert!(a.burst <= 1 && (1usize << a.size == self.beat || (self.bridge && a.len == 0 && a.size == 2)), "AR size/burst {a:?}");
             assert!(a.burst == 1 || a.len < 16, "FIXED burst of more than 16 beats: {a:?}");
             self.ar.push_back(a.clone());
         }

@@ -14,6 +14,12 @@ pub struct RdResult {
     pub data: Vec<u8>,
     /// Completion with a non-success status or an error code (the read did not return data).
     pub err: bool,
+    /// The completion's Completion Status code (0 Successful, 1 UR, 2 CRS, 4 CA) of the terminating completion.
+    pub status: u8,
+    /// A completion of the read had EP set (error code 0001).
+    pub poisoned: bool,
+    /// The request ended in a completion timeout (error code 1001).
+    pub timeout: bool,
 }
 
 struct Pend {
@@ -21,6 +27,9 @@ struct Pend {
     len: usize,
     buf: Vec<u8>,
     err: bool,
+    status: u8,
+    poisoned: bool,
+    timeout: bool,
 }
 
 pub struct Requester {
@@ -36,6 +45,9 @@ pub struct Requester {
     pub mrrs: usize,
     pub reads: u64,
     pub writes: u64,
+    /// Completions that matched no outstanding request (error code 0110, or a tag with no read pending): counted, not an error, when `tolerate_unexpected`.
+    pub unexpected: u64,
+    pub tolerate_unexpected: bool,
 }
 
 fn byte_enables(addr: u64, len: usize) -> (usize, u8, u8) {
@@ -61,6 +73,8 @@ impl Requester {
             mrrs: 128,
             reads: 0,
             writes: 0,
+            unexpected: 0,
+            tolerate_unexpected: false,
         }
     }
 
@@ -158,7 +172,7 @@ impl Requester {
             let desc = rq_descriptor_from_tlp(&hd, false, false).expect("MRd descriptor");
             let beats = self.pk.pack(&RqItem { desc, payload: vec![], first_be: fbe, last_be: lbe, ..Default::default() }).expect("MRd beats");
             self.tx.extend(beats);
-            self.pend.insert(tag, Pend { handle: h, len, buf: Vec::new(), err: false });
+            self.pend.insert(tag, Pend { handle: h, len, buf: Vec::new(), err: false, status: 0, poisoned: false, timeout: false });
             self.reads += 1;
             // the first byte's offset within its DW is the engine's to skip: the data returns DW aligned
             let _ = lbe;
@@ -169,10 +183,17 @@ impl Requester {
     pub fn completion(&mut self, it: &RcItem) -> Result<(), String> {
         let d = RcDesc::unpack(&it.desc);
         let Some(p) = self.pend.get_mut(&d.tag) else {
+            if self.tolerate_unexpected {
+                self.unexpected += 1;
+                return Ok(());
+            }
             return Err(format!("xdma: completion for tag {:#x} with no read outstanding", d.tag));
         };
         if d.error_code != 0 || d.status != 0 {
             p.err = true;
+            p.status = d.status;
+            p.poisoned |= d.error_code == 1 || d.poisoned;
+            p.timeout |= d.error_code == 9;
         } else {
             let n = usize::from(d.dword_count) * 4;
             let bytes: Vec<u8> = it.payload.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -184,7 +205,7 @@ impl Requester {
             let mut data = p.buf;
             let err = p.err || data.len() < p.len;
             data.resize(p.len, 0);
-            self.done.insert(p.handle, RdResult { data, err });
+            self.done.insert(p.handle, RdResult { data, err, status: p.status, poisoned: p.poisoned, timeout: p.timeout });
         }
         Ok(())
     }

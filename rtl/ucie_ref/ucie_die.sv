@@ -179,6 +179,17 @@ module ucie_die #(
   // flit formats without Retry (3.3.2, 3.3.3, Tables 3-2 / 3-4): the Retry bit was not in both {AdvCap.Adapter}; and the parameter exchange that finds no common format (UC-AD19)
   reg nrt; reg nf_seen, nf_down, f208, f209; integer nf_n, nf_dn;
   initial begin nf_n = 0; nf_dn = 0; end
+  // Runtime Link Testing using Parity (3.9, UC-RL1 .. UC-RL3): the Error and Link Testing Control register is rgs1[12] (offset 30h), the Parity Log rgs1[13] / rgs1[14], the Correctable
+  // Error Status rgs1[7]. +UCIE_RLT_SV=<hex> writes the control register before the Link trains, +UCIE_RLT=<n> makes n more flits run after the Retrain of the run (the Rust die requests it).
+  reg rlt_set; reg [31:0] rlt_v; integer RLTN;
+  initial begin rlt_set = $value$plusargs("UCIE_RLT_SV=%h", rlt_v); if (!$value$plusargs("UCIE_RLT=%d", RLTN)) RLTN = 0; end
+  reg rlt_neg_q, rlt_arm_tx, rlt_arm_rx, rlt_hold, rlt_req_out, rlt_peer_req, rlt_rsp_v, rlt_rsp_ok, rlt_act_q, rlt_tx_on, rlt_rx_on, rlt_par, f210, f211, f212;
+  integer rlt_req_t, rlt_peer_t, rlt_n, rlt_tx_cnt, rlt_tx_out, rlt_rx_cnt, rlt_rx_out, rlt_rx_got;
+  reg [255:0] rlt_tx_acc, rlt_rx_acc; reg [63:0] rlt_log_v;
+  integer rlt_ins_n, rlt_chk_n, rlt_err_n, rlt_req_n, rlt_nakrx_n;
+  initial begin rlt_ins_n = 0; rlt_chk_n = 0; rlt_err_n = 0; rlt_req_n = 0; rlt_nakrx_n = 0; end
+  function automatic integer rlt_int(input integer x); rlt_int = 65536 * rlt_n; endfunction
+  function automatic rlt_tx_due(input integer x); rlt_tx_due = rlt_tx_on && (rlt_tx_cnt >= 65536 * rlt_n); endfunction
   reg flip_sv_done;
   reg [15:0] c16; reg [63:0] fin_val;
   reg ifc_rdi_irdy, ifc_fdi_l1;
@@ -397,7 +408,7 @@ module ucie_die #(
     reg rq_prev; reg clean;
     begin
       rq_prev = rs_q; rs_q = rs_req;
-      clean = !fl_act && txs_t == txs_h && !s_live;
+      clean = !fl_act && txs_t == txs_h && !s_live && !rlt_tx_due(0);
       if (ADAPTER == 0) rs_ack = rq_prev; else rs_ack = rq_prev && (rs_ack || clean);
       fs_ack = fs_q; fs_q = fs_req;
       if (rs_busy) begin
@@ -1276,6 +1287,131 @@ module ucie_die #(
     end
   endtask
 
+
+  // ---- Runtime Link Testing using Parity (UCIe 4.0 3.9): UC-RL1 .. UC-RL3 ------------------------------------------------------------------
+  // Faults: 210 UC-RL1 a parity byte is wrong (nobody declared a test), 211 UC-RL2 {ParityFeature.Req} goes out together with the request to leave Retrain / L1 (the RDI Active request),
+  // 212 UC-RL3 a parity error is not logged, 213 UC-RL3 a {ParityFeature.Nak} is not shown in bit 9 of the Error and Link Testing Control register.
+  // data blocks (one byte per functional lane) that were queued are counted into the running parity of byte class X = count modulo 64 * N
+  task rlt_tx_after_fill;
+    integer lane, x; reg [7:0] b;
+    begin
+      if (rlt_tx_on) begin
+        for (lane = 0; lane < N; lane = lane + 1) begin
+          if (tx_func[lane]) begin
+            b = (q_n == 0) ? bq0[8*lane +: 8] : bq1[8*lane +: 8];
+            x = rlt_tx_cnt % (64 * rlt_n);
+            rlt_tx_acc[x] = rlt_tx_acc[x] ^ b[0];
+            rlt_tx_cnt = rlt_tx_cnt + 1;
+          end
+        end
+      end
+    end
+  endtask
+
+  // one block of the 64 * N parity bytes (bit 0 only)
+  task rlt_ins_block;
+    integer lane, rk, x; reg [7:0] b;
+    begin
+      rk = 0;
+      for (lane = 0; lane < N; lane = lane + 1) begin
+        b = 8'd0;
+        if (tx_func[lane]) begin
+          x = rlt_tx_out + rk;
+          b = {7'd0, rlt_tx_acc[x]};
+          if (FAULT == 210 && !f210 && x == 0) begin f210 = 1; b = b ^ 8'h01; end
+          rk = rk + 1;
+        end
+        if (q_n == 0) bq0[8*lane +: 8] = b; else bq1[8*lane +: 8] = b;
+      end
+      q_n = q_n + 1; rlt_tx_out = rlt_tx_out + nf;
+      if (rlt_tx_out >= 64 * rlt_n) begin rlt_tx_out = 0; rlt_tx_cnt = 0; rlt_tx_acc = 0; rlt_ins_n = rlt_ins_n + 1; end
+    end
+  endtask
+
+  // the Receiver: a data block is counted and handed on, the block of parity bytes is compared with what the receiver computed; a difference sets bit (X modulo the lanes) of the Parity Log
+  // (offset 34h, 38h) and bit 4 of the Correctable Error Status (offset 1Ch)
+  task rlt_rx_block;
+    integer p, rk, x, bitn; reg [7:0] b;
+    begin
+      rk = 0;
+      if (rlt_rx_cnt >= 65536 * rlt_n) begin
+        rlt_par = 1;
+        for (p = 0; p < N; p = p + 1) begin
+          if (rx_func[p]) begin
+            x = rlt_rx_out + rk; b = rblk_b[p];
+            if (b[0] != rlt_rx_acc[x]) begin
+              rlt_err_n = rlt_err_n + 1;
+              if (FAULT != 212) begin
+                bitn = x % nr;
+                if (bitn < 32) rgs1[13] = rgs1[13] | (32'd1 << bitn); else rgs1[14] = rgs1[14] | (32'd1 << (bitn - 32));
+                rgs1[7] = rgs1[7] | 32'h0000_0010;
+              end
+            end
+            rk = rk + 1;
+          end
+        end
+        rlt_rx_out = rlt_rx_out + nr;
+        if (rlt_rx_out >= 64 * rlt_n) begin rlt_rx_out = 0; rlt_rx_cnt = 0; rlt_rx_acc = 0; rlt_chk_n = rlt_chk_n + 1; end
+      end else begin
+        for (p = 0; p < N; p = p + 1) begin
+          if (rx_func[p]) begin
+            x = rlt_rx_cnt % (64 * rlt_n); b = rblk_b[p];
+            rlt_rx_acc[x] = rlt_rx_acc[x] ^ b[0];
+            rlt_rx_cnt = rlt_rx_cnt + 1;
+          end
+        end
+      end
+    end
+  endtask
+
+  // the negotiation while the Adapter LSMs are in Retrain / L1 and the arming of the Active period that follows
+  task rlt_step;
+    reg neg, act; reg [31:0] ctl; integer nn;
+    begin
+      ctl = sv_rg_read(2'd1, 16'h0030);
+      nn = (ctl[8:6] == 3'd0) ? 1 : (ctl[8:6] == 3'd1) ? 2 : (ctl[8:6] == 3'd2) ? 4 : 0;
+      neg = (rt_flow && st != S_ACTIVE) || (st == S_L1) || (pm_ph == 4'd3 && st != S_ACTIVE);
+      act = (st == S_ACTIVE) || (st == S_LINKINIT && rsp_active_sent && ADAPTER != 0 && rt_flow);
+      if (neg && !rlt_neg_q) begin
+        rlt_neg_q = 1; rlt_arm_tx = 0; rlt_arm_rx = 0; rlt_rsp_v = 0;
+        if (ctl[4] && nn != 0 && FAULT != 211) begin ad_msg(8'h07, 8'h00, 16'h0, 1'b0, 64'd0); rlt_req_out = 1; rlt_req_t = t; rlt_hold = 1; rlt_req_n = rlt_req_n + 1; end
+      end
+      if (neg && FAULT == 211 && !rlt_req_out && ctl[4] && nn != 0 && st == S_LINKINIT) begin
+        ad_msg(8'h07, 8'h00, 16'h0, 1'b0, 64'd0); rlt_req_out = 1; rlt_req_t = t; rlt_req_n = rlt_req_n + 1;    // the defect: together with the request to leave Retrain
+      end
+      if (neg) begin
+        rlt_peer_t = 0;
+        if (rlt_peer_req) begin
+          rlt_peer_req = 0;
+          // the Receiver is ready before the response; a Nak when it is not enabled or the inserts do not fit the RDI width
+          if (ctl[5] && nn != 0 && ((64 * nn) % nf) == 0) begin rlt_arm_rx = 1; ad_msg(8'h08, 8'h00, 16'h0, 1'b0, 64'd0); end
+          else ad_msg(8'h08, 8'h01, 16'h0, 1'b0, 64'd0);
+        end
+        if (rlt_rsp_v && rlt_req_out) begin
+          rlt_rsp_v = 0; rlt_req_out = 0; rlt_hold = 0;
+          if (rlt_rsp_ok) rlt_arm_tx = 1;
+          else begin rlt_nakrx_n = rlt_nakrx_n + 1; if (FAULT != 213) rgs1[12] = rgs1[12] | 32'h0000_0200; end
+        end
+        if (rlt_req_out && (t - rlt_req_t) >= 8 * MS) begin rlt_req_out = 0; rlt_hold = 0; to_trainerror(); end
+      end else begin
+        rlt_neg_q = 0; rlt_hold = 0; rlt_req_out = 0; rlt_rsp_v = 0;
+        // a request that arrives when this Adapter is not in Retrain / L1: not ready (a Nak after a short wait for this die to catch up with the partner)
+        if (rlt_peer_req) begin
+          if (rlt_peer_t == 0) rlt_peer_t = t;
+          if (t - rlt_peer_t > 2000) begin rlt_peer_req = 0; rlt_peer_t = 0; ad_msg(8'h08, 8'h01, 16'h0, 1'b0, 64'd0); end
+        end
+      end
+      // the counts begin at 0 at every RDI Active entry and are gone when the RDI leaves Active
+      if (act && !rlt_act_q) begin
+        rlt_act_q = 1; rlt_n = (nn == 0) ? 1 : nn;
+        rlt_tx_on = rlt_arm_tx && nn != 0; rlt_rx_on = rlt_arm_rx && nn != 0; rlt_arm_tx = 0; rlt_arm_rx = 0;
+        rlt_tx_cnt = 0; rlt_tx_out = 0; rlt_tx_acc = 0; rlt_rx_cnt = 0; rlt_rx_out = 0; rlt_rx_acc = 0;
+      end else if (!act) begin
+        rlt_act_q = 0; rlt_tx_on = 0; rlt_rx_on = 0;
+      end
+    end
+  endtask
+
   task ad_msg(input [7:0] code, input [7:0] sub, input [15:0] info, input has, input [63:0] data);
     reg [63:0] h;
     begin
@@ -2072,6 +2208,9 @@ module ucie_die #(
       else if ({code, sub} == 16'h0200 && has) begin peer_fin = data; peer_fin_v = 1; end            // {FinCap.Adapter}
       else if ({code, sub} == 16'h0101 && has) begin peer_cxl_adv = data; peer_cxl_adv_v = 1; end    // {AdvCap.CXL}
       else if ({code, sub} == 16'h0201 && has) begin peer_cxl_fin = data; peer_cxl_fin_v = 1; end    // {FinCap.CXL}
+      else if ({code, sub} == 16'h0700 && !has) begin rlt_peer_req = 1; end                                                            // {ParityFeature.Req}
+      else if ({code, sub} == 16'h0800 && !has) begin rlt_rsp_v = 1; rlt_rsp_ok = 1; end                                              // {ParityFeature.Ack}
+      else if ({code, sub} == 16'h0801 && !has) begin rlt_rsp_v = 1; rlt_rsp_ok = 0; end                                              // {ParityFeature.Nak}
       else if ({code, sub} == 16'h0301 && !has) begin ad_peer_req = 1; ad_peer_req_t = ad_t; if (ad_st == 3 && pm_ph >= 4'd2) pmx_peer = 1; end      // {LinkMgmt.Adapter0.Req.Active} (also the PM exit handshake)
       else if (code == 8'h03 && (sub == 8'h04 || sub == 8'h08) && !has) begin adp_peer = 1; adp_peer_k8 = (sub == 8'h08); end         // {LinkMgmt.Adapter0.Req.L1 / L2}
       else if (code == 8'h04 && (sub == 8'h04 || sub == 8'h08) && !has) adp_rsp_rx = 1;                                                 // {LinkMgmt.Adapter0.Rsp.L1 / L2}
@@ -2208,8 +2347,10 @@ module ucie_die #(
         for (i = 0; i < 64; i = i + 1) rgs0[i] = rg_rst(2'd0, 4 * i);
         if (lc_set) rgs0[4] = lc_v;
         for (i = 0; i < 2048; i = i + 1) begin rgs1[i] = rg_rst(2'd1, 4 * i); rgs2[i] = rg_rst(2'd2, 4 * i); rgo1[i] = 32'h0; rgf1[i] = 1'b0; end
+        if (rlt_set) rgs1[12] = rlt_v | 32'd4;
         flr_q = 0; f181 = 0; f183 = 0; flr_c = 0;
       end
+      rlt_neg_q = 0; rlt_arm_tx = 0; rlt_arm_rx = 0; rlt_hold = 0; rlt_req_out = 0; rlt_peer_req = 0; rlt_rsp_v = 0; rlt_rsp_ok = 0; rlt_act_q = 0; rlt_tx_on = 0; rlt_rx_on = 0; rlt_par = 0; rlt_n = 1; rlt_req_t = 0; rlt_peer_t = 0; rlt_tx_cnt = 0; rlt_tx_out = 0; rlt_rx_cnt = 0; rlt_rx_out = 0; rlt_rx_got = 0; rlt_tx_acc = 0; rlt_rx_acc = 0; rlt_log_v = 0; f210 = 0; f211 = 0; f212 = 0;
       rdi_up_q = 0; fdi_up_q = 0;
       ld_k = 0; ld_pk = 0; rl_pk = 0; ld_ph = 0; ld_t0 = 0; ld_q = 0; rl_t0 = 0; ld_ht = 0; ld_pv = 0; ld_rrx = 0; ld_done = 0; ld_hold = 0; rl_sent = 0; rl_pv = 0; rl_rsp_sent = 0; rl_got = 0; f190 = 0; f191 = 0; f192 = 0; f_uie = 0;
       mbx_go = 0; mbx_busy = 0; mbx_tag_w = 0; mbx_seq = 0; ms_ok = 0; ms_bad = 0; ms_t = 0; ms_w = 0; ms_il = 0; ms_dexp = 0; ms_sexp = 0; ms_chk = 0;
@@ -2332,7 +2473,7 @@ module ucie_die #(
       {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
       {f100, f101, f102, f103} = sv_pr[3:0];
       pm_ph = 4'd3; pm_kind = 4'd8; t = 0; pm_retry_t = 0;
-      rgs1[4] = rgs1[4] | (sv_ue & 32'd4);   // (the error status bits are sticky)
+      rgs1[4] = rgs1[4] | (sv_ue & 32'h24);   // (the error status bits are sticky)
     end
   endtask
 
@@ -2342,6 +2483,7 @@ module ucie_die #(
     end else begin
       t = t + 1;
       rs_tick();
+      if (ADAPTER != 0 && ad_st == 3) rlt_step();
       // ================= sideband receive =================
       if (rx_ck_q === 1'b1 && rx_sb_ck === 1'b0) begin
         rx_word[rx_bits] = (rx_sb_d === 1'b1);
@@ -2504,7 +2646,7 @@ module ucie_die #(
         S_L1, S_L2: begin
           // PM: the sideband stays up; the Adapter asks for Active after a hold (L1 exit: retraining; L2 exit: RESET)
           if (pm_hold > 0) pm_hold = pm_hold - 1;
-          if (pm_hold == 0 && !pm_wake_sent && !peer_req_active) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); pm_wake_sent = 1; end
+          if (pm_hold == 0 && !pm_wake_sent && !peer_req_active && !rlt_hold) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); pm_wake_sent = 1; end
           if (FAULT == 103 && !f103 && peer_req_active && st == S_L1) begin f103 = 1; send(8'h02, 8'h01, 16'h0, 1'b0, 64'd0); end
           if (FAULT == 193 && !f193 && st == S_L1 && (pm_wake_sent || peer_req_active)) begin f193 = 1; ad_msg(8'h03, 8'h01, 16'h0, 1'b0, 64'd0); pmx_req_sent = 1; end   // the defect: {Req.Active} while the Link is not Active
           if ((pm_wake_sent || peer_req_active) && !tx_act && txq_n == 0) begin
@@ -2543,7 +2685,7 @@ module ucie_die #(
           end
         end
         S_LINKINIT: begin
-          if (!req_active_sent) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); req_active_sent = 1; end
+          if (!req_active_sent && !rlt_hold) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); req_active_sent = 1; end
           if (peer_req_active && !rsp_active_sent) begin send(8'h02, 8'h01, 16'h0, 1'b0, 64'd0); rsp_active_sent = 1; end
           if (rsp_active_sent && rsp_active_rx) begin peer_req_active = 0; enter(S_ACTIVE); end
         end
@@ -2558,7 +2700,7 @@ module ucie_die #(
           end else begin
             ad_t = ad_t + 1;
             comp_tick();
-            if (rt_flow && ad_st == 3 && !rs_busy) begin rt_flow = 0; shp_start(); end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
+            if (rt_flow && ad_st == 3 && !rs_busy) begin rt_flow = 0; shp_start(); if (RLTN != 0) tot_now = tot_now + RLTN; end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
             if (FAULT == 152 && !f152 && ad_st == 3 && !rt_flow && shp_sent >= 5) begin f152 = 1; send(8'h02, 8'h0B, 16'h0, 1'b0, 64'd0); end   // the defect: a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
             if (shp_to && !rt_req_out && !rt_flow) begin
               // 3.8: after 128 flits the Adapter stops and requests Link Retrain (4.5.3.7.1: {LinkMgmt.RDI.Req.Retrain})
@@ -2645,7 +2787,10 @@ module ucie_die #(
                 if (ad_rsp_sent && ad_rsp_rx && ad_req_sent && (!mux_on || (s1_rsp_sent && s1_rsp_rx && s1_req_sent))) begin ad_st = 3; mg_mb_on = (MGMT != 0) && peer_adv[31] && afmt >= 3'd3; shp_start(); end
               end
               default: begin
-                if (afmt >= 3'd3) begin
+                if (rlt_tx_due(0)) begin
+                  // Runtime Link Testing: the parity bytes follow the data of the interval at once (3.9)
+                  if (q_n < 2) begin rlt_ins_block(); ifc_rdi_irdy = 1; end
+                end else if (afmt >= 3'd3) begin
                   if (!fl_act && q_n < 2 && !rs_req) ad_pick();
                   if (fl_act && q_n < 2 && fl_k * nf < 256) begin
                     rk = 0;
@@ -2657,7 +2802,7 @@ module ucie_die #(
                         if (q_n == 0) bq0[8*lane +: 8] = 8'd0; else bq1[8*lane +: 8] = 8'd0;
                       end
                     end
-                    q_n = q_n + 1; fl_k = fl_k + 1; ifc_rdi_irdy = 1;
+                    rlt_tx_after_fill(); q_n = q_n + 1; fl_k = fl_k + 1; ifc_rdi_irdy = 1;
                     if (fl_k * nf >= 256) fl_act = 0;
                   end
                 end else begin
@@ -2674,7 +2819,7 @@ module ucie_die #(
                         if (q_n == 0) bq0[8*lane +: 8] = 8'd0; else bq1[8*lane +: 8] = 8'd0;
                       end
                     end
-                    txs_h = txs_h + nf; q_n = q_n + 1; ifc_rdi_irdy = 1;
+                    rlt_tx_after_fill(); txs_h = txs_h + nf; q_n = q_n + 1; ifc_rdi_irdy = 1;
                   end
                 end
                 st_blocks_tx = payload_tx; st_blocks_rx = payload_rx_ok; st_blocks_bad = payload_bad; st_flits_tx = flits_tx;
@@ -2769,7 +2914,7 @@ module ucie_die #(
       if ((ld_ph == 3 && st != S_ACTIVE) || ld_hold) begin mon_ifc[7:4] = ld_k; mon_ifc[17:14] = ld_k; end
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
       st_x = {23'd0, nrt, nf_dn[3:0], nf_n[3:0]};
-      st_y = 32'd0;
+      st_y = {rlt_nakrx_n[3:0], rlt_req_n[3:0], rlt_err_n[7:0], rlt_chk_n[7:0], rlt_ins_n[7:0]};
       if (pm_ph == 4'd7) begin mon_ifc[3:0] = 4'd1; mon_ifc[13:10] = 4'd1; mon_ifc[17:14] = 4'd11; end   // the Adapter LSM leaves L1 once {Req.Active} / {Rsp.Active} are through
       mon_ifc[20] = rs_req; mon_ifc[21] = rs_ack; mon_ifc[22] = fs_req; mon_ifc[23] = fs_ack;
       mon_ifc[18] = ad_peer_req;
@@ -2831,7 +2976,16 @@ module ucie_die #(
     end
   endtask
 
+  // the Receiver of Runtime Link Testing: data blocks are counted and handed on, the parity block of the interval is checked and logged (UC-RL3)
   task block_done;
+    begin
+      rlt_par = 0;
+      if (rlt_rx_on) rlt_rx_block();
+      if (!rlt_par) block_done_data();
+    end
+  endtask
+
+  task block_done_data;
     integer p; reg okb;
     begin
       if (ADAPTER != 0) begin

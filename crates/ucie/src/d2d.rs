@@ -885,6 +885,14 @@ pub struct Adapter {
     pub rlt_plan: Option<(u64, bool)>,
     rlt_ph: u8,
     rlt_t0: u64,
+    /// After the batch over the Link that came back from the Retrain this die reads the partner's Runtime Link Testing registers (the Parity Log, Correctable Error Status, the Control register).
+    pub rlt_reads: bool,
+    /// Software (the harness) writes the Error and Link Testing Control registers of both dies before it triggers the Retrain: this die's value (`with_rlt`) and the partner's (`with_rlt_peer`, a
+    /// register write over the sideband). The register test of every run writes all ones to the register first, so the enables have to be programmed again after it.
+    rlt_ctl_own: Option<u32>,
+    rlt_ctl_peer: Option<u32>,
+    /// This die wrote its own control register: the harness tells its checker (`Checker::set_rlt_control`).
+    pub rlt_local_write: Option<u32>,
     /// Test feature: this die corrupts one parity byte on purpose (a Link bit error for the partner's Runtime Link Testing checker): the harness tells its checker (`declare_parity_error_at_tx`).
     pub rlt_inject_bad: bool,
     pub rlt_err_pending: bool,
@@ -1078,6 +1086,10 @@ impl Adapter {
             rlt_plan: None,
             rlt_ph: 0,
             rlt_t0: 0,
+            rlt_reads: false,
+            rlt_ctl_own: None,
+            rlt_ctl_peer: None,
+            rlt_local_write: None,
             rlt_inject_bad: false,
             rlt_err_pending: false,
             flt_rlt: None,
@@ -1182,6 +1194,13 @@ impl Adapter {
     /// Inserts (bits 8:6). The feature takes effect after the Link goes through Retrain or L1 (`with_rlt_plan`).
     pub fn with_rlt(mut self, ctl: u32) -> Adapter {
         self.regs.write(1, 0x30, ctl | 0x4, 0xf);
+        self.rlt_ctl_own = Some(ctl | 0x4);
+        self
+    }
+
+    /// The partner's Error and Link Testing Control register, which this die writes over the sideband when it programs the enables before the Retrain.
+    pub fn with_rlt_peer(mut self, ctl: u32) -> Adapter {
+        self.rlt_ctl_peer = Some(ctl | 0x4);
         self
     }
 
@@ -1503,10 +1522,19 @@ impl Adapter {
             match self.rlt_ph {
                 0 if !lead && sts == crate::phy::RDI_RETRAIN => self.rlt_ph = 3,
                 0 if lead && self.done() && self.reg_done() && self.txq.is_empty() && sts == RDI_ACTIVE && self.tk > 2_000 => {
+                    // software programs the enables of both dies (the register test wrote all ones to them), then triggers the Retrain
+                    if let Some(c) = self.rlt_ctl_own {
+                        self.regs.write(1, 0x30, c, 0xf);
+                        self.rlt_local_write = Some(c);
+                    }
+                    if let Some(c) = self.rlt_ctl_peer {
+                        self.reg_q.push_back(RegOp { write: true, cfg: false, addr: 0x30, data: c });
+                        self.extra_reads = true;
+                    }
                     self.rlt_ph = 1;
                     self.rlt_t0 = self.tk;
                 }
-                1 if self.tk - self.rlt_t0 > 2_000 => {
+                1 if self.tk - self.rlt_t0 > 2_000 && self.reg_done() => {
                     self.request_retrain();
                     self.rlt_ph = 2;
                 }
@@ -1515,6 +1543,13 @@ impl Adapter {
                     self.total += more;
                     self.batch = more;
                     self.rlt_ph = 4;
+                }
+                4 if self.rlt_reads && self.done() && self.reg_done() => {
+                    for addr in [0x34u32, 0x38, 0x1c, 0x30] {
+                        self.reg_q.push_back(RegOp { write: false, cfg: false, addr, data: 0 });
+                    }
+                    self.extra_reads = true;
+                    self.rlt_ph = 5;
                 }
                 _ => {}
             }

@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 # Serial ATA mutation report
 
-Two drivers, both run on the tree of this report. **0 unexplained survivors; no equivalent mutants.**
+Two drivers, both run on the tree of this report. **0 unexplained survivors; no equivalent mutants.** (sata5, 2026-12-07: DETO, Device Sleep enable and DevSleep_to_ReducedPwrState changed the checker; driver 1 was re-run in full on the new tree, 137 of 137 killed with 28 limits and 81 rules, and driver 2 on the changed regions only, see the end.)
 
 1. `tools/sata/mutate.sh` (`tools/sata/mutation-results.tsv`): the 27 numeric limits hooked with `lim("<name>", ..)` in `crates/sata/src/checker.rs` (burst and gap limits of Table 59, the
    idle times, the 54.6 us / 873.8 us / 533 ns timers, the 10 ms COMINIT wait, the Partial / Slumber exit latencies, MDAT / DMDT, the ALIGNP interval of 254 Dwords, CONTP repeat and start-up counts, the frame
@@ -17,3 +17,10 @@ Two drivers, both run on the tree of this report. **0 unexplained survivors; no 
 
 Scope: the checker is where the 75 rules live, so it is the mutation target. The models (`phy.rs`, `link.rs`, `device.rs`, `host.rs`) are the stimulus side: a defect there changes behaviour the full-stack
 session and the 69 fault runs observe, and the checker rules above are mutated; mutating the models themselves was not done.
+
+## sata5 (rules P8 - P10, D9 - D11 and the extended P7; 81 rules)
+
+* `tools/sata/mutate.sh` on the full tree (`tools/sata/mutation-results.tsv`): 28 limits (new: `deto`) x 2 + 81 rules off = **137 mutants, 137 killed, 0 survived, 0 not reached, `unexplained: 0`**.
+* `tools/mutate/mutate.py ... --filter` on the changed regions of `checker.rs` (lines 420-470, 550-670, 1050-1070, 1180-1190, 1260-1280, 1460-1480 of the new file: the DEVSLP episode, the COMINIT
+  handler, the SET FEATURES completion, the IDENTIFY words), 8 workers, `--cap-as 8589934592`, stage 1 = rule tests (`tools/sata/mutation-source-results-ds.tsv`): **162 mutants, 162 killed, 0 survived**. The
+  unchanged remainder of the checker keeps the 548-mutant result above (its line numbers have moved, its code has not).

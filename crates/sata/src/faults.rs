@@ -211,6 +211,8 @@ pub struct Fault {
 
 /// Hold time of DEVSLP in the runs that need it asserted for longer than MDAT (10 ms): 20 ms.
 const MDAT_HOLD: Ps = 20_000_000_000;
+/// A shorter hold (12 ms, above MDAT) for the faults whose run must end inside the testbench watchdog (RUN_US + 60 ms).
+const DS_HOLD: Ps = 12_000_000_000;
 
 /// IDENTIFY, enable Device Sleep (SET FEATURES 10h Count 09h), a command: the program of the Device Sleep runs.
 fn ds_cmds() -> Vec<Cmd> {
@@ -402,37 +404,37 @@ pub const FAULTS: &[Fault] = &[
     } },
     Fault { name: "HostLinkInDevslp", rule: "SATA-P7", side: "phy", apply: |s| {
         s.hphy.keep_link_in_devslp = true;
-        s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 40_000_000_000;
+        s.devslp = Some(DS_HOLD);
+        s.devslp_tail = 30_000_000_000;
         s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
     } },
     Fault { name: "DevslpExitLate", rule: "SATA-P8", side: "phy", apply: |s| {
         s.dphy.exit_devsleep = 25_000_000_000;
-        s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 60_000_000_000;
+        s.devslp = Some(DS_HOLD);
+        s.devslp_tail = 32_000_000_000;
         s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
     } },
     Fault { name: "DevslpNotEnabled", rule: "SATA-P9", side: "phy", apply: |s| {
         s.dphy.devslp_ignores_enable = true;
-        s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 40_000_000_000;
+        s.devslp = Some(DS_HOLD);
+        s.devslp_tail = 30_000_000_000;
         s.cmds = Some(vec![Cmd::Identify, Cmd::Flush]);
         s.run_ps = 6_000_000_000;
     } },
     Fault { name: "DevslpDeaf", rule: "SATA-P9", side: "phy", apply: |s| {
         s.dphy.devslp_deaf = true;
-        s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 40_000_000_000;
+        s.devslp = Some(DS_HOLD);
+        s.devslp_tail = 30_000_000_000;
         s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
     } },
     Fault { name: "DevslpReducedReturn", rule: "SATA-P10", side: "phy", apply: |s| {
         s.dev.devsleep_reduced = true;
         s.pm = true;
-        s.devslp = Some(MDAT_HOLD);
-        s.devslp_tail = 60_000_000_000;
+        s.devslp = Some(DS_HOLD);
+        s.devslp_tail = 35_000_000_000;
         s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
     } },

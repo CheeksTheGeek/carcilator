@@ -1303,3 +1303,45 @@ fn an_abandoned_request_is_answered_for_one_and_a_half_timeouts() {
     // the Ack answers an abandoned {ParityFeature.Req} as well (its response in the message table)
     assert!(!late("ParityFeature.Req", "ParityFeature.Ack", 1));
 }
+
+// ---- clock gating of a module in ACTIVE (chk.rs 2157) ---------------------------------------------------------------------------------------------
+
+/// Module 0 in ACTIVE drives the forwarded clock CKP / CKN with an edge at each tick of `edges` (levels alternate, the first edge goes high; CKN is the inverse); the rules the checker
+/// reports. The UI is 2 ticks (rate 0), so the clock counts as gated 4 UI = 8 ticks after its last edge.
+fn clock_run(edges: &[u64], until: u64) -> Vec<&'static str> {
+    let mut r = Rig::new(Geometry::STD16);
+    r.ticks(1);
+    r.state(0, S_ACTIVE);
+    r.state(1, S_ACTIVE);
+    let edges = edges.to_vec();
+    r.tweak = Some(Box::new(move |t, i, d| {
+        d.ckp = Level::Lo;
+        d.ckn = Level::Hi;
+        if i == 0 {
+            let k = edges.iter().filter(|e| **e <= t).count();
+            if k % 2 == 1 {
+                d.ckp = Level::Hi;
+                d.ckn = Level::Lo;
+            }
+        }
+        d.trk = Level::Lo;
+    }));
+    r.ticks(until);
+    r.chk.v.iter().filter(|v| v.rule.id() == "UC-MB6").map(|v| v.rule.id()).collect()
+}
+
+/// 4.1 / UC-MB6: a clock that stops (gated: 4 UI without an edge) parks at the level it has; two stops in ACTIVE at the same level in a row are reported. The gating is recognised exactly
+/// 4 UI after the last edge: a restart on the tick 4 UI later is still the same burst, one tick later the clock was gated in between (`chk.rs:2157`).
+#[test]
+fn a_clock_is_gated_exactly_four_ui_after_its_last_edge() {
+    // burst 1: high at 100, low at 102 (parks low); burst 2: high at 102 + gap, low 2 ticks later (parks low again)
+    let two = |gap: u64| clock_run(&[100, 102, 102 + gap, 104 + gap], 300);
+    assert_eq!(two(9), vec!["UC-MB6"], "4 UI + 1 tick: two stops at the same level");
+    assert!(two(8).is_empty(), "4 UI: the restart comes in the tick of the gating, one burst");
+    assert!(two(7).is_empty(), "3 UI + 1 tick: no gating yet");
+    assert!(two(6).is_empty());
+    assert!(two(40).len() == 1, "a long pause is a gating too");
+    // no edge so far is no gating (the first stop is the end of the first burst)
+    assert!(clock_run(&[100, 102], 300).is_empty(), "one stop");
+    assert!(clock_run(&[2, 4, 100, 102], 300).len() == 1, "a burst at the start and one after it: two stops");
+}

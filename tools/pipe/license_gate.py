@@ -4,7 +4,7 @@
 
 Every crate under <root>/crates is read from its Cargo.toml (or, for the Carcilator foreign-module crates that are generated and out of the workspace, Cargo.toml.in); its
 `license` and its path dependencies decide the graph. Dependencies that leave the repository (carcilator-rt) are ignored: they are not crates of this repository.
-Also checked: LICENSE.md lists exactly the crates whose manifest says GPL-3.0-or-later (a mismatch is a violation: the file is the statement of the boundary).
+Also checked: LICENSE.md and the README.md licence section list exactly the crates whose manifest says GPL-3.0-or-later (a mismatch is a violation: the file is the statement of the boundary).
 
 Usage: license_gate.py [--root DIR] [--selftest]
 Exit 0 = clean; 1 = a violation (each printed as `VIOLATION: <gpl crate> -> <chain> -> <proprietary crate>`).
@@ -17,9 +17,6 @@ import sys
 import tomllib
 
 GPL = 'GPL-3.0-or-later'
-# Listed in LICENSE.md as GPL although its manifest says proprietary: the owner has not decided on that crate yet, so the listing is reported as a NOTE and does not fail the gate.
-OWNER_PENDING = {'usb3-pipe'}
-
 
 def load(root):
     crates = {}
@@ -81,15 +78,22 @@ def license_md_text(txt, crates):
     for n in sorted(gpl - listed):
         out.append(f'VIOLATION: LICENSE.md does not list GPL crate {n}')
     for n in sorted(listed - gpl):
-        if n in OWNER_PENDING:
-            print(f"NOTE: LICENSE.md lists {n} as GPL but its manifest says {crates.get(n, {}).get('license')} (owner decision pending; not a failure)")
-            continue
         out.append(f"VIOLATION: LICENSE.md lists {n} as GPL but its manifest says {crates.get(n, {}).get('license')}")
     return out
 
 
+def readme_text(txt, crates):
+    """README.md's licence section lists exactly the GPL crates too."""
+    sec = txt.split('## Licence')[-1]
+    listed = set(re.findall(r'`crates/([^`]+)`', sec.split('- **Everything else**')[0]))
+    gpl = {n for n, c in crates.items() if is_gpl(c)}
+    out = [f'VIOLATION: README.md does not list GPL crate {n}' for n in sorted(gpl - listed)]
+    out += [f"VIOLATION: README.md lists {n} as GPL but its manifest says {crates.get(n, {}).get('license')}" for n in sorted(listed - gpl)]
+    return out
+
+
 def license_md(root, crates):
-    return license_md_text(open(os.path.join(root, 'LICENSE.md')).read(), crates)
+    return license_md_text(open(os.path.join(root, 'LICENSE.md')).read(), crates) + readme_text(open(os.path.join(root, 'README.md')).read(), crates)
 
 
 def main():
@@ -115,20 +119,29 @@ def main():
         crates[victim]['deps'].pop()
         if not ok:
             rc = 1
-        # and so must a LICENSE.md that disagrees with the manifests (the real file is clean; usb3-pipe's pending entry is tolerated)
+        # and so must a LICENSE.md that disagrees with the manifests (the real file is clean; there is no tolerated mismatch)
         txt = open(os.path.join(root, 'LICENSE.md')).read()
-        other = next(n for n, c in crates.items() if not is_gpl(c) and n not in OWNER_PENDING)
+        other = next(n for n, c in crates.items() if not is_gpl(c) and True)
         cases = [
             ('a GPL crate missing from the list', txt.replace(f'- `crates/{victim}`\n', '', 1), f'does not list GPL crate {victim}', True),
             ('a proprietary crate listed as GPL', txt.replace('- any other file', f'- `crates/{other}`\n- any other file', 1), f'lists {other} as GPL', True),
-            ('the pending usb3-pipe entry', txt if 'crates/usb3-pipe`' in txt else txt.replace('- any other file', '- `crates/usb3-pipe`\n- any other file', 1), 'usb3-pipe', False),
+            ('a listed crate whose manifest says proprietary (no tolerance)', txt, f'lists {victim} as GPL but its manifest says LicenseRef-Proprietary', True),
         ]
+        rd = open(os.path.join(root, 'README.md')).read()
+        got = [x for x in readme_text(rd.replace(f'`crates/{victim}`', '`crates/none`', 1), crates) if f'does not list GPL crate {victim}' in x]
+        print(f"selftest: README.md with a GPL crate missing from the list: {'reported' if got else 'not reported'}: {'ok' if got else 'WRONG'}")
+        if not got:
+            rc = 1
         for what, t, needle, must in cases:
-            if t == txt and must:
+            if t == txt and must and not what.startswith('a listed crate'):
                 print(f'selftest: could not build the case {what}')
                 rc = 1
                 continue
+            saved = crates[victim]['license']
+            if what.startswith('a listed crate'):
+                crates[victim]['license'] = 'LicenseRef-Proprietary'
             got = [b for b in license_md_text(t, crates) if needle in b]
+            crates[victim]['license'] = saved
             good = bool(got) == must
             print(f"selftest: LICENSE.md with {what}: {'reported' if got else 'not reported'}: {'ok' if good else 'WRONG'}")
             if not good:

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE signals of one lane, USB mode, 5.0 GT/s, 8-bit interface, PCLK = symbol clock (500 MHz class, PIPE Table 3-3), original PIPE architecture
 //! (Rev 7.1 Tables 6-1..6-22; USB columns).
 

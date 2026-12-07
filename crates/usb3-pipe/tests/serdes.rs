@@ -1,8 +1,8 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The SerDes architecture of the USB PHY (PIPE 7.1 4.2, USB mode, 5 GT/s, 10-bit words): the PHY serialises what the MAC encoded, deserialises what arrives, reports
 //! RxValid as "recovered clock stable", does no decoding, no polarity inversion and reports no RxStatus except the receiver-detect result.
-use usb3::checker::LineItem;
-use usb3::code::{encode, Rd};
+use usb3_pipe::line::LineItem;
+use usb3_pipe::code::{encode, Rd};
 use usb3_pipe::phy::{Phy, PhyTiming};
 use usb3_pipe::pipe::{pd, rxs, MacSigs};
 

@@ -9,3 +9,7 @@ version.workspace = true
 
 [dependencies]
 periph = { path = "../periph" }
+
+[dev-dependencies]
+# the GPL usb3-pipe crate carries its own 8b/10b and compliance primitives; tests/gpl_pipe_equals.rs proves them equal to this crate's (a proprietary crate may depend on a GPL one, not the reverse)
+usb3-pipe = { path = "../usb3-pipe" }

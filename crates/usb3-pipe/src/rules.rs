@@ -1,8 +1,41 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! PIPE 7.1 USB-mode rule catalogue (`U3-PIPE-*`). "PIPE n" is the Intel PHY Interface for PCI Express, SATA, USB, DisplayPort and USB4 Architectures,
 //! Revision 7.1 (ref. 643108); "defined here" marks a choice the specification leaves open (`docs/ref/usb3/README.md` sections 5, 8).
 
-use periph::rule_enum;
+use std::fmt;
+
+/// Define a rule enum: each variant carries its stable catalogue ID, its source citation and a one-line statement.
+macro_rules! rule_enum {
+    ($(#[$m:meta])* $vis:vis enum $En:ident { $($v:ident => ($id:literal, $cite:literal, $txt:literal)),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        $vis enum $En { $($v),* }
+        impl $En {
+            pub const ALL: &'static [$En] = &[$($En::$v),*];
+            /// Stable catalogue ID, e.g. `U3-PIPE-1`.
+            pub fn id(self) -> &'static str { match self { $($En::$v => $id),* } }
+            /// Source and section the rule is taken from, or `defined here`.
+            pub fn cite(self) -> &'static str { match self { $($En::$v => $cite),* } }
+            /// The rule as a sentence.
+            pub fn text(self) -> &'static str { match self { $($En::$v => $txt),* } }
+        }
+    };
+}
+
+/// One rule violation at simulation time `t` (ps).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation<R> {
+    pub rule: R,
+    pub t: u64,
+    pub msg: String,
+}
+
+impl fmt::Display for Violation<PipeRule> {
+    /// `<ID> <Name> t=<ps> ps: <message>`
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {:?} t={} ps: {}", self.rule.id(), self.rule, self.t, self.msg)
+    }
+}
 
 rule_enum! {
     /// A PIPE USB-mode protocol rule.

@@ -30,9 +30,9 @@ use usb3::ess::{EssChecker, Ev as EssEv, Kind as EssKind};
 use usb3::otg3::{Ev as OtgEv, OtgRule, RspChecker, check_otg_descriptor};
 use usb3::retimer::{Observer, ReTimer, RetimerChecker, RtFault, RtMode};
 use usb3::sym::Sym;
-use usb3_pipe::checker::PipeChecker;
+use bridge::{Phy, Phy2, PipeChecker, split_lanes};
 use usb3::hubchk::{HubCfg, HubChecker, HubEv};
-use usb3_pipe::phy::{Phy, Phy2, PhyFault, PhyTiming, split_lanes};
+use usb3_pipe::phy::{PhyFault, PhyTiming};
 use usb3_pipe::pipe::{MacSigs, PhySigs};
 
 /// wHubDelay of the RTL hub's descriptor (10.15.2.1): the delay it reports for forwarding header packets (README 7.47: measured and checked against tHubDelay, 400 ns).
@@ -47,6 +47,7 @@ const NLINKS: usize = 6;
 
 const PRINT_LIMIT: usize = 40;
 
+mod bridge;
 mod ssic_mon;
 pub use ssic_mon::SsicMon;
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE USB PHY model (Gen 1, 8-bit, one symbol per PCLK): 8b/10b, LFPS envelope, receiver detect, power states P0..P3, polarity inversion, symbol lock. The line side
 //! is [`LineItem`] per symbol time (idle / LFPS / 10-bit code group) plus the far end's receiver-termination state for receiver detect.
 //! Choices not fixed by PIPE are marked "defined here": symbol lock = first COM after electrical idle (symbols before it are dropped with RxValid low), no elastic
@@ -6,9 +6,9 @@
 
 use crate::pipe::*;
 use std::collections::VecDeque;
-use usb3::checker::LineItem;
-use usb3::code::*;
-use usb3::sym::Sym;
+use crate::line::LineItem;
+use crate::code::*;
+use crate::line::Sym;
 
 /// Fixed latencies in PCLK cycles (1 cycle = 2 ns). All are well inside the PIPE limits (LFPS reflect 120 ns = 60 cycles, P1 -> P0 300 ns, LFPS transmit 100 ns).
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +90,7 @@ pub struct Phy {
     oz_n: usize,
     oz_ones: bool,
     /// The unencoded pattern generator (CP10..CP16) and the symbol times sent since the pattern mode started.
-    pat: usb3::comp::PatGen,
+    pat: crate::comp::PatGen,
     pat_ticks: u64,
     /// The receive pair of this lane is swapped on the board (a physical property, set by the test bench): every bit that arrives is the complement of the bit sent, until the MAC
     /// asserts RxPolarity (PIPE 8.17: the PHY inverts the received data while RxPolarity is asserted). USB3 6.4.2, 6.13.7.
@@ -349,12 +349,12 @@ impl Phy {
             }
             pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx => {
                 // TxOnesZeros (PIPE 7.1.12): alternating runs of ones and zeros, `ONES_RUN` ten-bit groups (100 bits, defined here; 50..250 allowed) each, data ignored
-                if self.oz_n >= usb3::comp::ONES_RUN {
+                if self.oz_n >= crate::comp::ONES_RUN {
                     self.oz_n = 0;
                     self.oz_ones = !self.oz_ones;
                 }
                 self.oz_n += 1;
-                LineItem::Code(if self.oz_ones { usb3::comp::GROUP_ONES } else { usb3::comp::GROUP_ZEROS })
+                LineItem::Code(if self.oz_ones { crate::comp::GROUP_ONES } else { crate::comp::GROUP_ZEROS })
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));

@@ -82,7 +82,7 @@ End-to-end scripts need `CARC` (the Carcilator binary) and `CARC_SRC` (its sourc
 
 This repository is **mixed-licence**:
 
-- **The pcieVhost port** is licensed **GPL-3.0-or-later**, as a derivative of [pcieVhost](https://github.com/wyvernSemi/pcievhost). That covers `crates/pcievhost`, `crates/pcievhost-cref`, `crates/pcievhost-scenarios`, `crates/pcie-pipe`, `crates/pcie-flit-phy`, `crates/usb3-pipe` and the files marked with a GPL SPDX header.
+- **The pcieVhost port and the USB 3 PIPE PHY** are licensed **GPL-3.0-or-later** (the former as a derivative of [pcieVhost](https://github.com/wyvernSemi/pcievhost)). That covers exactly `crates/pcievhost`, `crates/pcievhost-cref`, `crates/pcievhost-scenarios`, `crates/pcievhost-carc`, `crates/pcie-pipe`, `crates/pcie-pipe-carc`, `crates/pcie-flit-phy`, `crates/usb3-pipe` and the files marked with a GPL SPDX header. No GPL crate depends on a proprietary one.
 - **Everything else** is **proprietary**: Copyright (c) 2026 Chaitanya Sharma, all rights reserved. That covers all other models, checkers, SystemVerilog references, tools and documents (`license = "LicenseRef-Proprietary"` in the crate manifests).
 
 See [`LICENSE.md`](LICENSE.md). Standards documents are not included. Rules quote short passages with clause citations only.

@@ -1,8 +1,8 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE checker driven signal by signal: every limit (cycle counts, single-condition faults of an OR'ed rule) is pinned from both sides.
 //! Written after a mutation run (tools/mutate, docs/ref/usb3/mutation-report.md) showed the model-driven tests left them free.
 
-use usb3::checker::LineItem;
+use usb3_pipe::line::LineItem;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::pipe::*;
 

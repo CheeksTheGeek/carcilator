@@ -169,12 +169,10 @@ impl Common {
 
     fn eval(&mut self, io: &mut Io<'_>) {
         let now = io.time();
-        if let Some(t) = self.pm_at {
-            if now >= t {
-                self.pm_at = None;
-                if let Some(h) = self.ep.host_mut() {
-                    h.request_pm(false);
-                }
+        if self.pm_at.is_some_and(|t| now >= t) {
+            self.pm_at = None;
+            if let Some(h) = self.ep.host_mut() {
+                h.request_pm(false);
             }
         }
         let mut rx = read_pins(io, &self.rx);

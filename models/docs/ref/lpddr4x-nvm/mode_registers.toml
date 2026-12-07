@@ -1,0 +1,189 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD326-4A for internal use; the specification itself is not reproduced.
+#
+# LPDDR4X-NVM mode registers (JESD326-4A §3.4.1 Tables 11-52, printed pp.19-34). Access: R = read only, W = write only, RW = read and write.
+# `fsp = true`: two physical registers (set point 0 and 1, §4.15 Table 73): FSP-WR (MR13 OP6) selects which one MRW/MRR touches, FSP-OP (MR13 OP7)
+# which one the device operates with. `default`: the power-up / reset value (§3.3 Table 3 where printed; the rest "defined here" = 0 unless noted).
+# `rfu_mask`: bits that are reserved for future use (a nonzero RFU bit in an MRW is rule MR(reserved)).
+
+[meta]
+src = "JESD326-4A §3.4.1 Tables 11-52 (pp.19-34); §4.15 Table 73 (p.86); §3.3 Table 3, Table 7 (pp.13, 17)"
+mrr_of_write_only = "A Write-only register read by MRR returns undefined data in the standard; the model returns the stored value (defined here)"
+table7_lp4rst_n_resets = [1, 2, 3, 11, 12, 13, 22]
+dq_cal_defaults = { mr32 = 0x5A, mr40 = 0x3C, mr15 = 0x55, mr20 = 0x55 }
+mr_count = 64
+
+[[mr]]
+index = 0
+name = "MR0"
+access = "R"
+fields = [ { bits = "7", name = "CATR" }, { bits = "4:3", name = "RZQI" } ]
+rfu_mask = 0x67
+default = 0x00
+src = "Tables 12-13 (p.20)"
+note = "RZQI 00 not supported / 01 ZQ pin to VSSQ or float / 10 ZQ shorted to VDDQ / 11 self test completed; the model reports 11 after a ZQCal Latch, else 00 (defined here); CATR manufacturer specific (0)"
+
+[[mr]]
+index = 1
+name = "MR1"
+access = "W"
+fsp = true
+fields = [ { bits = "1:0", name = "BL", enc = "00 BL16 (default), 01 BL32, others reserved" }, { bits = "3", name = "RD-PRE", enc = "0 static (default), 1 toggle" }, { bits = "7", name = "RPST", enc = "0 0.5 tCK (default), 1 1.5 tCK" } ]
+rfu_mask = 0x74
+default = 0x00
+src = "Tables 14-15 (p.21)"
+
+[[mr]]
+index = 2
+name = "MR2"
+access = "W"
+fsp = true
+fields = [ { bits = "2:0", name = "RL", enc = "000 6 (default) 001 12 010 16 011 22 100 28 101 32 110 36 111 40" } ]
+rfu_mask = 0xF8
+default = 0x00
+src = "Tables 18-19 (p.23)"
+
+[[mr]]
+index = 3
+name = "MR3"
+access = "W"
+fsp = true
+fields = [ { bits = "0", name = "PU-CAL", enc = "0 VDDQ*0.6, 1 VDDQ*0.5 (default)" }, { bits = "5:3", name = "PDDS", enc = "000 RFU 001 RZQ/1 ... 110 RZQ/6 (default) 111 reserved" }, { bits = "6", name = "ECCO-RD", enc = "0 disabled (default), 1 enabled" } ]
+rfu_mask = 0x86
+default = 0x31
+src = "Tables 20-21 (p.24)"
+note = "default 0x31 = PDDS 110 (RZQ/6), PU-CAL 1; Table 3 prints 'ECCO MR3 OP[7:6] = 00'; the field is OP6 (Table 21)"
+
+[[mr]]
+index = 4
+name = "MR4"
+access = "R"
+fields = [ { bits = "7:0", name = "TSD", enc = "temperature sensor data (Table 84); valid only after the SPI temperature sense operation" } ]
+rfu_mask = 0x00
+default = 0x00
+src = "Tables 22-23 (p.24), §4.19"
+
+[[mr]]
+index = 5
+name = "MR5"
+access = "R"
+fields = [ { bits = "7:0", name = "Manufacturer ID" } ]
+default = 0x00
+src = "Tables 24-25 (p.25)"
+note = "READ-ID byte 0 (JEP166); Config.manufacturer_id"
+
+[[mr]]
+index = 6
+name = "MR6"
+access = "R"
+fields = [ { bits = "7:0", name = "Revision ID-1" } ]
+default = 0x00
+src = "Tables 26-27 (p.25)"
+
+[[mr]]
+index = 7
+name = "MR7"
+access = "R"
+fields = [ { bits = "7:0", name = "Revision ID-2" } ]
+default = 0x00
+src = "Tables 28-29 (p.25)"
+
+[[mr]]
+index = 8
+name = "MR8"
+access = "R"
+fields = [ { bits = "7:6", name = "IO width", enc = "00 x16" }, { bits = "5:2", name = "Density", enc = "1 Mb x 2^n, n = 0..15" }, { bits = "1:0", name = "Type", enc = "00 32 byte row, 01 64 byte row" } ]
+default = 0x00
+src = "Tables 30-31 (p.26)"
+note = "value computed from the configuration (density and row size)"
+
+[[mr]]
+index = 10
+name = "MR10"
+access = "W"
+fields = [ { bits = "0", name = "ZQ-Reset", enc = "1 resets the output impedance calibration to the default (+-30%), then tZQRESET" } ]
+rfu_mask = 0xFE
+default = 0x00
+src = "Tables 32-33 (p.26), §4.20.1"
+
+[[mr]]
+index = 11
+name = "MR11"
+access = "W"
+fsp = true
+fields = [ { bits = "6:4", name = "CA ODT", enc = "000 disable (default) 001 RZQ/1 ... 110 RZQ/6, 111 RFU" } ]
+rfu_mask = 0x8F
+default = 0x00
+src = "Tables 34-35 (p.27)"
+
+[[mr]]
+index = 12
+name = "MR12"
+access = "RW"
+fsp = true
+fields = [ { bits = "5:0", name = "VREFCA", enc = "000000..110010 valid (Table 38), others reserved; default 011101" }, { bits = "6", name = "VR-CA", enc = "0 range 0, 1 range 1 (default)" } ]
+rfu_mask = 0x80
+default = 0x5D
+src = "Tables 36-38 (pp.28-29)"
+
+[[mr]]
+index = 13
+name = "MR13"
+access = "W"
+fields = [ { bits = "0", name = "CBT" }, { bits = "1", name = "RPT" }, { bits = "2", name = "VRO" }, { bits = "3", name = "VRCG" }, { bits = "6", name = "FSP-WR" }, { bits = "7", name = "FSP-OP" } ]
+rfu_mask = 0x30
+default = 0x00
+src = "Tables 39-40 (p.30)"
+note = "not an FSP pair itself; Table 7 resets it with LP4RST_n"
+
+[[mr]]
+index = 15
+name = "MR15"
+access = "W"
+fields = [ { bits = "7:0", name = "Lower-byte invert for DQ calibration" } ]
+default = 0x55
+src = "Tables 41-43 (p.31)"
+
+[[mr]]
+index = 20
+name = "MR20"
+access = "W"
+fields = [ { bits = "7:0", name = "Upper-byte invert for DQ calibration" } ]
+default = 0x55
+src = "Tables 44-46 (p.32)"
+
+[[mr]]
+index = 22
+name = "MR22"
+access = "W"
+fsp = true
+fields = [ { bits = "2:0", name = "SoC ODT", enc = "000 disable (default) 001 RZQ/1 ... 110 RZQ/6, 111 RFU" }, { bits = "3", name = "ODTE-CK", enc = "0 enabled (default), 1 disabled" }, { bits = "4", name = "ODTE-CS" }, { bits = "5", name = "ODTD-CA" } ]
+rfu_mask = 0xC0
+default = 0x00
+src = "Tables 47-48 (p.33)"
+
+[[mr]]
+index = 32
+name = "MR32"
+access = "W"
+fields = [ { bits = "7:0", name = "DQ calibration pattern A" } ]
+default = 0x5A
+src = "Tables 49-50 (p.34)"
+
+[[mr]]
+index = 40
+name = "MR40"
+access = "W"
+fields = [ { bits = "7:0", name = "DQ calibration pattern B" } ]
+default = 0x3C
+src = "Tables 51-52 (p.34)"
+
+[ignored]
+test_registers = [9, 30, 39]
+note = "MR9 (manufacturer specific test), MR30 and MR39 (reserved for testing): ignored by the device. Every other address not listed above (RFU) is reserved; Table 11 note 1."
+
+# VREFCA settings, Table 38 (p.29): value in tenths of a percent of VDDQ for OP[5:0] = 0..50 (0b110010); codes above are reserved.
+[vrefca]
+range0_tenths = [150, 156, 162, 168, 174, 180, 186, 192, 198, 204, 210, 216, 222, 228, 234, 240, 246, 251, 257, 263, 269, 275, 281, 287, 293, 299, 305, 311, 317, 323, 329, 335, 341, 347, 353, 359, 365, 371, 377, 383, 389, 395, 401, 407, 413, 419, 425, 431, 437, 443, 449]
+range1_tenths = [329, 335, 341, 347, 353, 359, 365, 371, 377, 383, 389, 395, 401, 407, 413, 419, 425, 431, 437, 443, 449, 455, 461, 467, 473, 479, 485, 491, 497, 503, 509, 515, 521, 527, 533, 539, 545, 551, 557, 563, 569, 575, 581, 587, 593, 599, 605, 611, 617, 623, 629]
+max_code = 50
+step_note = "Table 38 note 4: voltage step size 0.6% (1/167)"

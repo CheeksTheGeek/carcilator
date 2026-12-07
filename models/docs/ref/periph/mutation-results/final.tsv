@@ -1,0 +1,215 @@
+crates/periph/src/i2c/checker.rs:186:disable:disable HsRatio	disable	HsRatio	KILLED
+crates/periph/src/i2c/checker.rs:185:invert:invert guard@185	invert	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:185:lit:8->9@185:19	lit	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:185:lit:8->7@185:19	lit	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:185:lit:5->4@185:29	lit	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:185:lit:5->6@185:29	lit	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:185:cmp:>->>=@185:20	cmp	HsRatio,TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:209:invert:invert guard@209	invert	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:186:disable:disable TsuDat	disable	TsuDat	KILLED
+crates/periph/src/i2c/checker.rs:210:disable:disable NackContinue	disable	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:206:lit:0->1@206:40	lit	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:206:cmp:>->>=@206:37	cmp	NackContinue	SURVIVED
+crates/periph/src/i2c/checker.rs:206:invert:invert guard@206	invert	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:206:logic:&&->||@206:23	logic	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:206:logic:&&->||@206:42	logic	NackContinue	KILLED
+crates/periph/src/i2c/checker.rs:234:disable:disable GcSecondZero	disable	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:lit:1->0@233:35	lit	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:lit:1->2@233:35	lit	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:invert:invert guard@233	invert	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:lit:0->1@233:68	lit	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:lit:0->1@233:54	lit	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:cmp:==->!=@233:65	cmp	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:logic:&&->||@233:37	logic	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:cmp:==->!=@233:32	cmp	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:233:cmp:==->!=@233:51	cmp	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:247:disable:disable StartByteAcked	disable	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:233:logic:&&->||@233:56	logic	GcSecondZero	KILLED
+crates/periph/src/i2c/checker.rs:246:invert:invert guard@246	invert	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:246:lit:0x01->0@246:20	lit	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:246:cmp:==->!=@246:17	cmp	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:246:logic:&&->||@246:25	logic	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:246:lit:0x01->2@246:20	lit	StartByteAcked	KILLED
+crates/periph/src/i2c/checker.rs:250:disable:disable CbusAcked	disable	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:invert:invert guard@249	invert	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:lit:0x01->2@249:25	lit	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:lit:0x01->0@249:25	lit	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:lit:1->2@249:20	lit	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:lit:1->0@249:20	lit	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:logic:&&->||@249:30	logic	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:249:cmp:==->!=@249:22	cmp	CbusAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:lit:3->2@252:20	lit	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:lit:3->4@252:20	lit	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:253:disable:disable HsCodeAcked	disable	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:invert:invert guard@252	invert	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:lit:0x01->2@252:25	lit	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:lit:0x01->0@252:25	lit	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:256:invert:invert guard@256	invert	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:257:disable:disable HsCodeInHs	disable	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:252:cmp:==->!=@252:22	cmp	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:252:logic:&&->||@252:30	logic	HsCodeAcked	KILLED
+crates/periph/src/i2c/checker.rs:255:invert:invert guard@255	invert	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:255:lit:3->4@255:20	lit	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:255:lit:3->2@255:20	lit	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:255:lit:0x01->0@255:25	lit	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:255:cmp:==->!=@255:22	cmp	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:255:lit:0x01->2@255:25	lit	HsCodeInHs	KILLED
+crates/periph/src/i2c/checker.rs:266:invert:invert guard@266	invert	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:266:cmp:!=->==@266:36	cmp	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:267:disable:disable TenBitReadHeader	disable	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:262:lit:3->2@262:20	lit	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:262:lit:3->4@262:20	lit	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:291:invert:invert guard@291	invert	ByteLen,Tbuf,TsuSta	KILLED
+crates/periph/src/i2c/checker.rs:292:disable:disable ByteLen	disable	ByteLen	KILLED
+crates/periph/src/i2c/checker.rs:262:cmp:==->!=@262:22	cmp	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:262:invert:invert guard@262	invert	TenBitReadHeader	KILLED
+crates/periph/src/i2c/checker.rs:291:lit:9->10@291:36	lit	ByteLen,Tbuf,TsuSta	KILLED
+crates/periph/src/i2c/checker.rs:291:lit:9->8@291:36	lit	ByteLen,Tbuf,TsuSta	KILLED
+crates/periph/src/i2c/checker.rs:289:invert:invert guard@289	invert	ByteLen,Tbuf,TsuSta	KILLED
+crates/periph/src/i2c/checker.rs:292:disable:disable Tbuf	disable	Tbuf	KILLED
+crates/periph/src/i2c/checker.rs:316:disable:disable ByteLen	disable	ByteLen	KILLED
+crates/periph/src/i2c/checker.rs:315:invert:invert guard@315	invert	ByteLen,TsuSto	KILLED
+crates/periph/src/i2c/checker.rs:315:lit:9->10@315:36	lit	ByteLen,TsuSto	KILLED
+crates/periph/src/i2c/checker.rs:315:lit:9->8@315:36	lit	ByteLen,TsuSto	KILLED
+crates/periph/src/i2c/checker.rs:292:disable:disable TsuSta	disable	TsuSta	KILLED
+crates/periph/src/i2c/checker.rs:316:disable:disable TsuSto	disable	TsuSto	KILLED
+crates/periph/src/i2c/checker.rs:313:invert:invert guard@313	invert	ByteLen,TsuSto	KILLED
+crates/periph/src/i2c/checker.rs:341:disable:disable ThdDatMax	disable	ThdDatMax	KILLED
+crates/periph/src/i2c/checker.rs:350:disable:disable TvdAck	disable	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:346:invert:invert guard@346	invert	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:345:lit:9->10@345:45	lit	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:335:invert:invert guard@335	invert	ThdDatMax,TvdAck,TvdDat	KILLED
+crates/periph/src/i2c/checker.rs:345:lit:9->8@345:45	lit	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:345:lit:8->7@345:50	lit	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:345:lit:8->9@345:50	lit	TvdAck	KILLED
+crates/periph/src/i2c/checker.rs:343:invert:invert guard@343	invert	TvdAck,TvdDat	KILLED
+crates/periph/src/i2c/checker.rs:355:disable:disable TvdDat	disable	TvdDat	KILLED
+crates/periph/src/i2c/checker.rs:345:cmp:==->!=@345:47	cmp	TvdAck	KILLED
+crates/periph/src/spi/checker.rs:244:disable:disable Tshqz	disable	Tshqz	KILLED
+crates/periph/src/spi/checker.rs:236:invert:invert guard@236	invert	Tshqz	KILLED
+crates/periph/src/spi/checker.rs:221:disable:disable Tshwl	disable	Tshwl	KILLED
+crates/periph/src/spi/checker.rs:248:lit:0->1@248:23	lit	Contention	KILLED
+crates/periph/src/spi/checker.rs:248:invert:invert guard@248	invert	Contention	KILLED
+crates/periph/src/spi/checker.rs:248:logic:&&->||@248:25	logic	Contention	KILLED
+crates/periph/src/spi/checker.rs:248:cmp:!=->==@248:20	cmp	Contention	KILLED
+crates/periph/src/spi/checker.rs:247:lit:0xf->16@247:47	lit	Contention	KILLED
+crates/periph/src/spi/checker.rs:250:disable:disable Contention	disable	Contention	KILLED
+crates/periph/src/spi/checker.rs:247:lit:0xf->14@247:47	lit	Contention	KILLED
+crates/periph/src/spi/checker.rs:261:invert:invert guard@261	invert	IdleAtCsFall,Tchsl,Tshsl	KILLED
+crates/periph/src/spi/checker.rs:262:disable:disable IdleAtCsFall	disable	IdleAtCsFall	KILLED
+crates/periph/src/spi/checker.rs:262:disable:disable Tchsl	disable	Tchsl	KILLED
+crates/periph/src/spi/checker.rs:262:disable:disable Tshsl	disable	Tshsl	KILLED
+crates/periph/src/spi/checker.rs:282:invert:invert guard@282	invert	IdleAtCsRise,Tchsh	KILLED
+crates/periph/src/spi/checker.rs:283:disable:disable IdleAtCsRise	disable	IdleAtCsRise	KILLED
+crates/periph/src/spi/checker.rs:282:cmp:!=->==@282:21	cmp	IdleAtCsRise,Tchsh	KILLED
+crates/periph/src/spi/checker.rs:261:cmp:!=->==@261:26	cmp	IdleAtCsFall,Tchsl,Tshsl	KILLED
+crates/periph/src/spi/checker.rs:283:disable:disable Tchsh	disable	Tchsh	KILLED
+crates/periph/src/spi/checker.rs:286:invert:invert guard@286	invert	WholeBytes	KILLED
+crates/periph/src/spi/checker.rs:286:lit:8->7@286:58	lit	WholeBytes	KILLED
+crates/periph/src/spi/checker.rs:287:disable:disable WholeBytes	disable	WholeBytes	KILLED
+crates/periph/src/spi/checker.rs:286:logic:&&->||@286:27	logic	WholeBytes	KILLED
+crates/periph/src/spi/checker.rs:300:disable:disable Tshch	disable	Tshch	KILLED
+crates/periph/src/spi/checker.rs:286:lit:8->9@286:58	lit	WholeBytes	KILLED
+crates/periph/src/spi/checker.rs:299:lit:0->1@299:39	lit	Tshch	KILLED
+crates/periph/src/spi/checker.rs:299:invert:invert arm@299	invert	Tshch	KILLED
+crates/periph/src/spi/checker.rs:299:cmp:>->>=@299:36	cmp	Tshch	SURVIVED
+crates/periph/src/spi/checker.rs:299:logic:&&->||@299:41	logic	Tshch	KILLED
+crates/periph/src/spi/checker.rs:318:disable:disable MinPeriod	disable	MinPeriod	KILLED
+crates/periph/src/spi/checker.rs:297:invert:invert guard@297	invert	ClockWhileDeselected,Tshch	KILLED
+crates/periph/src/spi/checker.rs:299:cmp:<-><=@299:63	cmp	Tshch	KILLED
+crates/periph/src/spi/checker.rs:317:invert:invert guard@317	invert	MinPeriod	KILLED
+crates/periph/src/spi/checker.rs:317:cmp:<-><=@317:25	cmp	MinPeriod	KILLED
+crates/periph/src/spi/checker.rs:321:invert:invert guard@321	invert	Duty	KILLED
+crates/periph/src/spi/checker.rs:314:invert:invert guard@314	invert	Duty,MinPeriod	KILLED
+crates/periph/src/spi/checker.rs:321:lit:100->101@321:26	lit	Duty	KILLED
+crates/periph/src/spi/checker.rs:321:lit:100->99@321:26	lit	Duty	KILLED
+crates/periph/src/spi/checker.rs:322:disable:disable Duty	disable	Duty	KILLED
+crates/periph/src/spi/checker.rs:321:lit:100->99@321:63	lit	Duty	KILLED
+crates/periph/src/spi/checker.rs:321:lit:100->101@321:63	lit	Duty	KILLED
+crates/periph/src/spi/checker.rs:321:cmp:<-><=@321:29	cmp	Duty	KILLED
+crates/periph/src/spi/checker.rs:321:logic:||->&&@321:54	logic	Duty	KILLED
+crates/periph/src/spi/checker.rs:353:invert:invert guard@353	invert	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:359:disable:disable Twhsl	disable	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:321:cmp:<-><=@321:66	cmp	Duty	KILLED
+crates/periph/src/spi/checker.rs:347:disable:disable Tdvch	disable	Tdvch	KILLED
+crates/periph/src/spi/checker.rs:353:lit:8->9@353:31	lit	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:lit:8->7@353:31	lit	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:cmp:>->>=@353:86	cmp	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:logic:&&->||@353:33	logic	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:cmp:==->!=@353:28	cmp	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:logic:&&->||@353:53	logic	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:logic:&&->||@353:69	logic	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:lit:0->1@353:89	lit	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:350:invert:invert guard@350	invert	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:350:lit:8->9@350:26	lit	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:353:logic:&&->||@353:91	logic	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:350:cmp:<-><=@350:23	cmp	Twhsl	KILLED
+crates/periph/src/spi/checker.rs:375:disable:disable Tclqv	disable	Tclqv	KILLED
+crates/periph/src/spi/checker.rs:384:disable:disable Tclqx	disable	Tclqx	KILLED
+crates/periph/src/spi/checker.rs:391:disable:disable Tchdx	disable	Tchdx	KILLED
+crates/periph/src/spi/checker.rs:350:lit:8->7@350:26	lit	Twhsl	KILLED
+crates/periph/src/uart/checker.rs:134:disable:disable StopTime	disable	StopTime	KILLED
+crates/periph/src/uart/checker.rs:133:cmp:>->>=@133:32	cmp	StopTime	KILLED
+crates/periph/src/uart/checker.rs:133:invert:invert guard@133	invert	StopTime	KILLED
+crates/periph/src/uart/checker.rs:132:lit:16->15@132:42	lit	StopTime	KILLED
+crates/periph/src/uart/checker.rs:132:lit:1_000_000->1000001@132:86	lit	StopTime	KILLED
+crates/periph/src/uart/checker.rs:132:lit:16->17@132:42	lit	StopTime	KILLED
+crates/periph/src/uart/checker.rs:129:invert:invert guard@129	invert	StopTime	KILLED
+crates/periph/src/uart/checker.rs:132:lit:1_000_000->999999@132:86	lit	StopTime	KILLED
+crates/periph/src/uart/checker.rs:129:logic:||->&&@129:33	logic	StopTime	KILLED
+crates/periph/src/uart/checker.rs:113:invert:invert guard@113	invert	StopTime	KILLED
+crates/periph/src/uart/checker.rs:112:cmp:!=->==@112:17	cmp	BitTime,StopTime	KILLED
+crates/periph/src/uart/checker.rs:112:invert:invert guard@112	invert	BitTime,StopTime	KILLED
+crates/periph/src/uart/checker.rs:128:cmp:<-><=@128:36	cmp	StopTime	SURVIVED
+crates/periph/src/uart/checker.rs:162:disable:disable BitTime	disable	BitTime	KILLED
+crates/periph/src/uart/checker.rs:161:invert:invert guard@161	invert	BitTime	KILLED
+crates/periph/src/uart/checker.rs:158:cmp:<=-><@158:28	cmp	BitTime	CFAIL
+crates/periph/src/uart/checker.rs:161:cmp:>->>=@161:26	cmp	BitTime	KILLED
+crates/periph/src/uart/checker.rs:187:invert:invert guard@187	invert	StopBit	KILLED
+crates/periph/src/uart/checker.rs:188:disable:disable StopBit	disable	StopBit	KILLED
+crates/periph/src/uart/checker.rs:193:disable:disable Parity	disable	Parity	KILLED
+crates/periph/src/uart/checker.rs:208:disable:disable BreakUnexpected	disable	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:207:invert:invert guard@207	invert	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:158:invert:invert guard@158	invert	BitTime	KILLED
+crates/periph/src/uart/checker.rs:204:cmp:>->>=@204:12	cmp	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:203:lit:16->17@203:38	lit	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:204:invert:invert guard@204	invert	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:203:lit:1_000_000->999999@203:81	lit	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:203:lit:1_000_000->1000001@203:81	lit	BreakUnexpected	KILLED
+crates/periph/src/uart/checker.rs:203:lit:16->15@203:38	lit	BreakUnexpected	KILLED
+crates/periph/src/jtag/checker.rs:151:disable:disable TdoOnTckHigh	disable	TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:150:invert:invert guard@150	invert	TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:invert:invert guard@149	invert	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:cmp:!=->==@149:63	cmp	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:cmp:!=->==@149:48	cmp	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:logic:||->&&@149:19	logic	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:logic:&&->||@149:40	logic	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:144:invert:invert guard@144	invert	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:cmp:!=->==@149:30	cmp	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:149:logic:||->&&@149:57	logic	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:144:cmp:!=->==@144:15	cmp	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:144:cmp:!=->==@144:33	cmp	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:180:disable:disable TmsSetup	disable	TmsSetup	KILLED
+crates/periph/src/jtag/checker.rs:175:disable:disable TckLow	disable	TckLow	KILLED
+crates/periph/src/jtag/checker.rs:155:disable:disable TdoDelay	disable	TdoDelay	KILLED
+crates/periph/src/jtag/checker.rs:144:logic:||->&&@144:27	logic	TdoDelay,TdoOnTckHigh	KILLED
+crates/periph/src/jtag/checker.rs:185:disable:disable TdiSetup	disable	TdiSetup	KILLED
+crates/periph/src/jtag/checker.rs:190:disable:disable TdoEnable	disable	TdoEnable	KILLED
+crates/periph/src/jtag/checker.rs:189:invert:invert guard@189	invert	TdoEnable	KILLED
+crates/periph/src/jtag/checker.rs:219:disable:disable IrCapture01	disable	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:218:invert:invert guard@218	invert	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:189:cmp:!=->==@189:23	cmp	TdoEnable	KILLED
+crates/periph/src/jtag/checker.rs:218:cmp:!=->==@218:32	cmp	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:217:cmp:==->!=@217:41	cmp	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:217:lit:0->1@217:44	lit	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:216:cmp:<-><=@216:53	cmp	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:216:lit:2->1@216:56	lit	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:216:lit:2->3@216:56	lit	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:216:invert:invert guard@216	invert	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:216:logic:&&->||@216:41	logic	IrCapture01	KILLED
+crates/periph/src/jtag/checker.rs:230:disable:disable BypassDelay	disable	BypassDelay	KILLED
+crates/periph/src/jtag/checker.rs:228:cmp:<-><=@228:43	cmp	BypassDelay	KILLED
+crates/periph/src/jtag/checker.rs:229:invert:invert guard@229	invert	BypassDelay	KILLED
+crates/periph/src/jtag/checker.rs:226:invert:invert guard@226	invert	BypassDelay	KILLED
+crates/periph/src/jtag/checker.rs:271:disable:disable TckHigh	disable	TckHigh	KILLED
+crates/periph/src/jtag/checker.rs:229:cmp:!=->==@229:32	cmp	BypassDelay	KILLED

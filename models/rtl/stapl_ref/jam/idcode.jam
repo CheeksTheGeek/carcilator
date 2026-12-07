@@ -1,0 +1,32 @@
+' Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+' Read the IDCODE of the reference TAP (rtl/periph_ref/jtag_tap.sv) and verify it.
+NOTE DEVICE "jtag_tap";
+NOTE CREATOR "carc-models stapl tests";
+
+BOOLEAN i_idcode[4] = BIN 0100;          ' IDCODE = 0010, element 0 (the LSB) first
+BOOLEAN ones[32] = HEX FFFFFFFF;
+BOOLEAN expect[32] = HEX 1CA7C14B;
+BOOLEAN mask[32] = HEX FFFFFFFF;
+BOOLEAN got[32];
+BOOLEAN ok;
+INTEGER i;
+INTEGER lo;
+INTEGER hi;
+
+STATE RESET;
+IRSCAN 4, i_idcode;
+STATE IDLE;
+WAIT 5 USEC, 3 CYCLES;
+DRSCAN 32, ones, CAPTURE got;
+FOR i = 0 TO 15;
+    IF got[i] THEN LET lo = lo + (1 << i);
+    IF got[i + 16] THEN LET hi = hi + (1 << i);
+NEXT i;
+EXPORT "IDCODE_LOW", lo;
+EXPORT "IDCODE_HIGH", hi;
+PRINT "IDCODE low half ", lo, ", high half ", hi;
+DRSCAN 32, ones, COMPARE expect, mask, ok;
+IF ok THEN GOTO good;
+PRINT "IDCODE mismatch";
+EXIT 1;
+good: EXIT 0;

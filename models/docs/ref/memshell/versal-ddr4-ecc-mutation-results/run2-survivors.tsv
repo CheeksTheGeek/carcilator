@@ -1,0 +1,20 @@
+crates/versal-ddr4-ecc/src/lib.rs:176:lit:3->2@176:21	crates/versal-ddr4-ecc/src/lib.rs	176	lit	regs	match off & !3 {	3->2@176:21	KILLED	registers_are_word_addressed
+crates/versal-ddr4-ecc/src/lib.rs:189:lit:1->0@189:28	crates/versal-ddr4-ecc/src/lib.rs	189	lit	regs	0x204 => w(&ue, 1),	1->0@189:28	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:190:lit:0x208->521@190:12	crates/versal-ddr4-ecc/src/lib.rs	190	lit	regs	0x208 => w(&ue, 2),	0x208->521@190:12	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:137:logic:||->&&@137:69	crates/versal-ddr4-ecc/src/lib.rs	137	logic	regs	if self.f == Fault::IrqIgnoresEnable { return self.ce_status || self.ue_status }	||->&&@137:69	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:190:lit:0x208->519@190:12	crates/versal-ddr4-ecc/src/lib.rs	190	lit	regs	0x208 => w(&ue, 2),	0x208->519@190:12	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:190:lit:2->3@190:28	crates/versal-ddr4-ecc/src/lib.rs	190	lit	regs	0x208 => w(&ue, 2),	2->3@190:28	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:190:lit:2->1@190:28	crates/versal-ddr4-ecc/src/lib.rs	190	lit	regs	0x208 => w(&ue, 2),	2->1@190:28	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:191:lit:0x20c->525@191:12	crates/versal-ddr4-ecc/src/lib.rs	191	lit	regs	0x20c => w(&ue, 3),	0x20c->525@191:12	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:191:lit:0x20c->523@191:12	crates/versal-ddr4-ecc/src/lib.rs	191	lit	regs	0x20c => w(&ue, 3),	0x20c->523@191:12	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:191:lit:3->4@191:28	crates/versal-ddr4-ecc/src/lib.rs	191	lit	regs	0x20c => w(&ue, 3),	3->4@191:28	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:191:lit:3->2@191:28	crates/versal-ddr4-ecc/src/lib.rs	191	lit	regs	0x20c => w(&ue, 3),	3->2@191:28	KILLED	uncorrectable_data_words_and_ecc_of_a_144_bit_memory
+crates/versal-ddr4-ecc/src/lib.rs:206:lit:2->3@206:65	crates/versal-ddr4-ecc/src/lib.rs	206	lit	regs	if self.f == Fault::StatusWritesZeroClear && v & 2 == 0 {	2->3@206:65	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:203:lit:3->2@203:21	crates/versal-ddr4-ecc/src/lib.rs	203	lit	regs	match off & !3 {	3->2@203:21	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:196:lit:0->1@196:55	crates/versal-ddr4-ecc/src/lib.rs	196	lit	regs	_ if self.f == Fault::ReservedReadsZero => 0,	0->1@196:55	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:206:lit:2->1@206:65	crates/versal-ddr4-ecc/src/lib.rs	206	lit	regs	if self.f == Fault::StatusWritesZeroClear && v & 2 == 0 {	2->1@206:65	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:209:lit:2->3@209:23	crates/versal-ddr4-ecc/src/lib.rs	209	lit	regs	if v & 2 != 0 {	2->3@209:23	KILLED	status_bits_clear_independently
+crates/versal-ddr4-ecc/src/lib.rs:220:lit:4->5@220:43	crates/versal-ddr4-ecc/src/lib.rs	220	lit	regs	self.ce_status |= v >> 4 & 1 != 0;	4->5@220:43	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:220:lit:1->2@220:47	crates/versal-ddr4-ecc/src/lib.rs	220	lit	regs	self.ce_status |= v >> 4 & 1 != 0;	1->2@220:47	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:220:lit:4->3@220:43	crates/versal-ddr4-ecc/src/lib.rs	220	lit	regs	self.ce_status |= v >> 4 & 1 != 0;	4->3@220:43	SURVIVED	
+crates/versal-ddr4-ecc/src/lib.rs:232:logic:&&->||@232:28	crates/versal-ddr4-ecc/src/lib.rs	232	logic	regs	0x30c if inject && self.wide() => self.fi_d[3] = v,	&&->||@232:28	KILLED	fault_injection_needs_ecc_test_even_for_a_144_bit_memory

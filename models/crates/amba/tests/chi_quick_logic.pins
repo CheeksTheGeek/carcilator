@@ -1,0 +1,15 @@
+[
+    ("quick_pin", 0x7a8fb4959b187240_u64),
+    ("quick_pin/1", 0x2672f45fb425c446),
+    ("quick_pin/2", 0x649035393b3d0ecd),
+    ("quick_pin/3", 0x4036a3afba22dd89),
+    ("quick_pin/4", 0x66cae8788261e6e2),
+    ("quick_pin/5", 0x1e9ecf1f5a9bc0f9),
+    ("quick_pin/6", 0x62ff4db871747f66),
+    ("quick_pin/7", 0x1431de6028212ac3),
+    ("quick_pin/8", 0x7a8fb4959b187240),
+    ("quick_sys", 0xe836b3ba463d31db),
+    ("quick_sys/1", 0xdbdb13823c6f8268),
+    ("quick_sys/2", 0x6a45e116661b89f4),
+    ("quick_sys/3", 0xe836b3ba463d31db),
+]

@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Scenario `usercodeEcrcErr` (Gen1 ECRC error injection): `verilog/test/usercodeEcrcErr/VUserMain0.cpp` (node 0) and
+//! `VUserMain1.c` (node 1).
+
+use crate::common::{configure_type0_pcie_cfg, register_reset_irq, tlp_payload_idx, RST_DEASSERT_INT};
+use crate::model::PcieModel;
+use pcievhost::bus::addr;
+use pcievhost::consts::*;
+use pcievhost::exec::Port;
+use pcievhost::types::{DLLP_SEQ_ID, PktData};
+use pcievhost::vprint;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// `SEND` / `DIGEST` (pcie.h).
+const SEND: bool = false;
+const DIGEST: bool = true;
+
+/// `post(&mut tag)`: C `tag++`.
+fn post(t: &mut i32) -> i32 {
+    let v = *t;
+    *t += 1;
+    v
+}
+
+/// `VUserMain0`.
+pub async fn host(port: Port, node: u32) {
+    let mut buff: Vec<PktData> = vec![0; 4096];
+    let rid = node + 1;
+    let mut tag = 0i32;
+    let gen_ecrc = DIGEST;
+    let cpl_cnt = Rc::new(Cell::new(0i32));
+
+    let mut pcie = PcieModel::new(port.clone());
+    // VUserInput_0
+    let cnt = cpl_cnt.clone();
+    pcie.initialise_pcie(Some(Box::new(move |pkt, _status| {
+        if pkt.seq != DLLP_SEQ_ID && pkt.byte_count != 0 {
+            let p = tlp_payload_idx(&pkt.data);
+            cnt.set(cnt.get() + 1);
+            vprint!("---> ECRCERR completion #{} payload ({} bytes):\n---> ", cnt.get(), pkt.byte_count as i32);
+            let mut idx = 0usize;
+            while idx < pkt.byte_count as usize {
+                vprint!("{:02x} ", pkt.at(p + idx) as u32);
+                if idx % 16 == 15 {
+                    vprint!("\n---> ");
+                }
+                idx += 1;
+            }
+            if idx % 16 != 0 {
+                vprint!("\n");
+            }
+        }
+    })));
+    let mut sbuf = String::new();
+    pcie.get_pcie_version_str(&mut sbuf, 128);
+    vprint!("  {}\n", sbuf);
+
+    port.vwrite(addr::LINK_STATE, 0, false).await;
+    pcie.configure_pcie(CONFIG_ENABLE_SKIPS as i32, 20000);
+    let interrupt = register_reset_irq(&port);
+    pcie.pcie_seed(node);
+
+    loop {
+        pcie.send_os(IDL as i32).await;
+        if interrupt.get() != 0 {
+            break;
+        }
+    }
+    interrupt.set(interrupt.get() & !RST_DEASSERT_INT);
+
+    pcie.init_link(16, TS_DATA_RATE_GEN1 as i32).await;
+    pcie.init_fc().await;
+
+    vprint!("---> ECRCERR link up: starting digest transactions (Gen1)\n");
+
+    buff[..4].copy_from_slice(&[0x78, 0x56, 0x34, 0x12]);
+    pcie.cfg_write(CFG_BAR_HDR_OFFSET as u64, &buff, 4, post(&mut tag), rid, SEND, gen_ecrc).await;
+    buff[..4].copy_from_slice(&[0x00, 0x00, 0x00, 0xa0]);
+    pcie.cfg_write(CFG_BAR_HDR_OFFSET as u64 + 4, &buff, 4, post(&mut tag), rid, SEND, gen_ecrc).await;
+
+    // (1) clean baseline
+    let a: u64 = 0x1234_5679;
+    buff[..3].copy_from_slice(&[0x76, 0xa5, 0x70]);
+    pcie.mem_write(a, &buff, 3, 0, rid, SEND, gen_ecrc).await;
+    pcie.mem_read(a, 1, post(&mut tag), rid, SEND, gen_ecrc, false).await;
+    vprint!("---> ECRCERR (clean) digest mem write/read of 0x{:08x}\n", a);
+
+    pcie.send_idle(200).await;
+
+    // (2) arm poison
+    vprint!("---> ECRCERR arming one-shot ECRC corruption for next digest TLP\n");
+    pcie.inject_next_tlp_ecrc_error();
+
+    buff[..4].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+    pcie.mem_write(0xa000_0001, &buff, 4, 0, rid, SEND, gen_ecrc).await;
+    vprint!("---> ECRCERR (corrupt) sent digest mem write with bad ECRC to 0xa0000001 (expect Bad ECRC, no NAK)\n");
+
+    pcie.send_idle(400).await;
+
+    // (3) post-error clean
+    vprint!("---> ECRCERR post-error clean digest mem write/read (hook disarmed)\n");
+    buff[..3].copy_from_slice(&[0x11, 0x22, 0x33]);
+    pcie.mem_write(a, &buff, 3, 0, rid, SEND, gen_ecrc).await;
+    pcie.mem_read(a, 1, post(&mut tag), rid, SEND, gen_ecrc, false).await;
+
+    pcie.send_idle(400).await;
+
+    vprint!("---> ECRCERR done: completions received = {}\n", cpl_cnt.get());
+
+    port.stop(addr::PVH_FINISH);
+}
+
+/// `VUserMain1`.
+pub async fn endpoint(port: Port, node: u32) {
+    let mut pcie = PcieModel::new(port.clone());
+    // VUserInput_1: report BAD_LCRC packets, free every packet
+    pcie.initialise_pcie(Some(Box::new(move |pkt, status| {
+        if pkt.seq != DLLP_SEQ_ID && i64::from(status) & PKT_STATUS_BAD_LCRC != 0 {
+            vprint!("---> CRCERR node 1 RECEIVED BAD-LCRC TLP seq {} (status=0x{:x}): corruption detected\n", pkt.seq, status);
+        }
+    })));
+    port.vwrite(addr::LINK_STATE, 0, false).await;
+    let interrupt = register_reset_irq(&port);
+    pcie.pcie_seed(node);
+    configure_type0_pcie_cfg(&mut pcie.e);
+    loop {
+        pcie.send_os(IDL as i32).await;
+        if interrupt.get() != 0 {
+            break;
+        }
+    }
+    interrupt.set(interrupt.get() & !RST_DEASSERT_INT);
+    pcie.init_link(16, TS_DATA_RATE_GEN1 as i32).await;
+    pcie.init_fc().await;
+    loop {
+        pcie.send_idle(100).await;
+    }
+}

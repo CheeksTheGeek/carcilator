@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "stapl"
+description = "Jam STAPL (Jam language 1.x) player over the periph JTAG driver"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }

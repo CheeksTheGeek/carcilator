@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The usb4-ll reference Port and link checker as a Carcilator foreign module.
+# Cargo.toml is GENERATED from this template by tools/usb4-ll/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree the carcilator binary was
+# built from. Not a member of the carc-models workspace.
+[package]
+name = "usb4-ll-carc"
+description = "USB4 Logical Layer reference Port + link checker as a Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+usb4-ll = { path = "../usb4-ll" }
+
+[profile.release]
+debug = 1

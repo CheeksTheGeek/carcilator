@@ -1,0 +1,59 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Anchor sentences (one per rule, id without prefix) for tools/dfi/rx.py: a regex over the normalised text of each DFI revision.
+INIT-2|must assert dfi_init_start until dfi_init_complete is asserted at least one dfi clock
+INIT-9|initialization is complete when both the dfi_init_start and the dfi_init_complete signals are asserted simultaneously
+INIT-9b|when both dfi_init_start and dfi_init_complete signals are asserted for at least one dfi clock cycle, the mc de-asserts
+INIT-3|must be held at their default values until the dfi_init_complete signal asserts
+INIT-4|the de-assertion of the dfi_init_complete signal acknowledges the frequency change protocol
+INIT-5|must de-assert the dfi_init_complete signal within tinit_start cycles
+INIT-5b|de-assert at least one cycle before tinit_start expires
+INIT-6|should only be re-asserted within tinit_complete cycles after the dfi_init_start signal has de-asserted
+INIT-8|frequency change is not acknowledged \(the dfi_init_complete signal remains asserted\), the dfi_init_start signal must de-assert after tinit_start
+INIT-10|this signal should change only at initialization, during a dfi frequency change operation
+INIT-10b|as long as the dfi_init_start signal is asserted, the mc can ?not change the dfi_frequency
+FRQ-1|'b01 = 1:2 mc:phy frequency ratio
+FRQ-1b|'b10 = 1:4 mc:phy frequency ratio
+CMD-reset|dfi_reset_n
+PAR-1|dfi_parity_in.{0,60}parity value
+ALERT-1|crc or parity error indicator
+WR-1|number of dfi phy clock.{0,40}cycles from the time that a write command is sent on the dfi
+WR-1u|number of data clock.{0,40}cycles from the time that a write command is sent
+WR-3|dfirw_length value is the total number of dfi clocks required to transfer one dfi read or write command worth of data
+WR-4|the polarity of this signal is the same as the polarity of the dfi_cs signal
+WR-4b|dfi_wrdata_cs indicates the chip select that is accessed or targeted for associated write data
+RD-1|dfi_rddata_en signal must be asserted trddata_en cycles after the assertion of a read command
+RD-4|maximum number of dfi phy clock cycles allowed from the assertion of the dfi_rddata_en signal
+RD-5|each bit of the dfi_rddata_valid signal is asserted with the corresponding dfi_rddata
+RD-6|dfi_rddata_cs indicates which chip select is accessed or targeted for associated read data
+RD-7|read data word pointers? to 0
+UPD-1|the dfi_ctrlupd_req signal remains asserted as long as the dfi_ctrlupd_ack signal is asserted
+UPD-2|dfi_ctrlupd_ack signal.{0,80}acknowledge
+UPD-3|tctrlupd_min
+UPD-4|must assert the dfi_phyupd_ack signal within tphyupd_resp
+UPD-5|while this signal is asserted, the dfi bus must remain in the idle
+UPD-6|dfi_ctrlupd_ack must de-assert before tctrlupd_max expires
+UPD-6b|dfi_ctrlupd_req de-asserts before tctrlupd_max
+UPD-7|any time after tctrlupd_min occurs and before tctrlupd_max expires
+UPD-10|if a dfi_ctrlupd_req occurs at the same time as a dfi_phyupd_req, the tphyupd_resp requirement is allowed to not be met
+UPD-11|dfi_phyupd_req signal must remain asserted
+UPD-11b|dfi_phyupd_req signal must generally remain asserted
+UPD-15|must de-assert upon the detection of dfi_phyupd_req signal de-assertion
+UPD-15b|must de-assert on the cycle following the detection
+UPD-12|tphyupd_type0
+UPD-16|idle state
+LP-1|once asserted, this signal remains asserted until the dfi_lp_ctrl_req or dfi_lp_data_req signal de-asserts
+LP-2|asserted for at least tlp_resp cycles
+LP-3|must be asserted within tlp_resp cycles after the dfi_lp_ctrl_req or dfi_lp_data_req signal assertion
+LP-4|no more commands will be sent on the control interface
+LP-6|must assert a constant value on the dfi_lp_wakeup signal while this signal is asserted
+LP-7|the mc may not decrease this value once the request has been acknowledged
+LP-8|de-assert at the same time
+TRN-1|dfi_wrlvl_en
+TRN-2|dfi_rdlvl_gate_en
+TRN-7|trdlvl_max
+TRN-9|twrlvl_en
+TRN-11|trdlvl_en
+TRN-12|trdlvl_rr
+TRN-13|dfi_lvl_pattern
+ERR-1|dfi_error_info
+PHYUPD-TYPE|dfi_phyupd_type

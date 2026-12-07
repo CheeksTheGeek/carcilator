@@ -1,0 +1,210 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Read/write latencies and ODT latencies versus clock frequency. Frequency limits are CK frequencies in MHz: a row is valid for
+# lower < f <= upper (Table 100 note 1). rl = read latency without / with read DBI, wl_a / wl_b = write latency set A / B,
+# nwr = nWR for auto-precharge, nrtp = nRTP (BL16; BL32 adds 8 clocks, Table 100 note 6).
+# Sources: Table 100 x16 (p.97), Table 101 byte mode (p.97), Table 167 ODTLon/ODTLoff (p.253).
+revision = "JESD209-4E (June 2024)"
+
+[[x16]]
+lower = 10
+upper = 266
+rl = 6
+rl_dbi = 6
+wl_a = 4
+wl_b = 4
+nwr = 6
+nrtp = 8
+[[x16]]
+lower = 266
+upper = 533
+rl = 10
+rl_dbi = 12
+wl_a = 6
+wl_b = 8
+nwr = 10
+nrtp = 8
+[[x16]]
+lower = 533
+upper = 800
+rl = 14
+rl_dbi = 16
+wl_a = 8
+wl_b = 12
+nwr = 16
+nrtp = 8
+[[x16]]
+lower = 800
+upper = 1066
+rl = 20
+rl_dbi = 22
+wl_a = 10
+wl_b = 18
+nwr = 20
+nrtp = 8
+[[x16]]
+lower = 1066
+upper = 1333
+rl = 24
+rl_dbi = 28
+wl_a = 12
+wl_b = 22
+nwr = 24
+nrtp = 10
+[[x16]]
+lower = 1333
+upper = 1600
+rl = 28
+rl_dbi = 32
+wl_a = 14
+wl_b = 26
+nwr = 30
+nrtp = 12
+[[x16]]
+lower = 1600
+upper = 1866
+rl = 32
+rl_dbi = 36
+wl_a = 16
+wl_b = 30
+nwr = 34
+nrtp = 14
+[[x16]]
+lower = 1866
+upper = 2133
+rl = 36
+rl_dbi = 40
+wl_a = 18
+wl_b = 34
+nwr = 40
+nrtp = 16
+
+[[x8]]
+lower = 10
+upper = 266
+rl = 6
+rl_dbi = 6
+wl_a = 4
+wl_b = 4
+nwr = 6
+nrtp = 8
+[[x8]]
+lower = 266
+upper = 533
+rl = 10
+rl_dbi = 12
+wl_a = 6
+wl_b = 8
+nwr = 12
+nrtp = 8
+[[x8]]
+lower = 533
+upper = 800
+rl = 16
+rl_dbi = 18
+wl_a = 8
+wl_b = 12
+nwr = 16
+nrtp = 8
+[[x8]]
+lower = 800
+upper = 1066
+rl = 22
+rl_dbi = 24
+wl_a = 10
+wl_b = 18
+nwr = 22
+nrtp = 8
+[[x8]]
+lower = 1066
+upper = 1333
+rl = 26
+rl_dbi = 30
+wl_a = 12
+wl_b = 22
+nwr = 28
+nrtp = 10
+[[x8]]
+lower = 1333
+upper = 1600
+rl = 32
+rl_dbi = 36
+wl_a = 14
+wl_b = 26
+nwr = 32
+nrtp = 12
+[[x8]]
+lower = 1600
+upper = 1866
+rl = 36
+rl_dbi = 40
+wl_a = 16
+wl_b = 30
+nwr = 38
+nrtp = 14
+[[x8]]
+lower = 1866
+upper = 2133
+rl = 40
+rl_dbi = 44
+wl_a = 18
+wl_b = 34
+nwr = 44
+nrtp = 16
+
+# ODT latency (nCK) for tWPRE = 2 tCK: Table 167 (p.253). N/A rows (<= 533 MHz, and set A at <= 800 MHz) = -1.
+[[odt]]
+lower = 10
+upper = 266
+odtlon_a = -1
+odtlon_b = -1
+odtloff_a = -1
+odtloff_b = -1
+[[odt]]
+lower = 266
+upper = 533
+odtlon_a = -1
+odtlon_b = -1
+odtloff_a = -1
+odtloff_b = -1
+[[odt]]
+lower = 533
+upper = 800
+odtlon_a = -1
+odtlon_b = 6
+odtloff_a = -1
+odtloff_b = 22
+[[odt]]
+lower = 800
+upper = 1066
+odtlon_a = 4
+odtlon_b = 12
+odtloff_a = 20
+odtloff_b = 28
+[[odt]]
+lower = 1066
+upper = 1333
+odtlon_a = 4
+odtlon_b = 14
+odtloff_a = 22
+odtloff_b = 32
+[[odt]]
+lower = 1333
+upper = 1600
+odtlon_a = 6
+odtlon_b = 18
+odtloff_a = 24
+odtloff_b = 36
+[[odt]]
+lower = 1600
+upper = 1866
+odtlon_a = 6
+odtlon_b = 20
+odtloff_a = 26
+odtloff_b = 40
+[[odt]]
+lower = 1866
+upper = 2133
+odtlon_a = 8
+odtlon_b = 24
+odtloff_a = 28
+odtloff_b = 44

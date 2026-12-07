@@ -1,0 +1,22 @@
+ok   ace_rtl_dma: PASS; cycles=57054 events=96459 ops_per_port=[3000, 3000, 3000, 0, 0] rtl_ops=6000 rtl_checked=[901, 850] x_beats(w,r,cd)=[0, 0, 0] excl=0/0 bar=0 dvm=0/0 c
+ok   ace_rtl_dma_hot: PASS; cycles=64468 events=109923 ops_per_port=[3000, 3000, 3000, 3000, 0] rtl_ops=3000 rtl_checked=[1120] x_beats(w,r,cd)=[0, 0, 0] excl=0/0 bar=0 dvm=0/0 c
+ok   ace_xdata: PASS; cycles=57054 events=96459 ops_per_port=[3000, 3000, 3000, 0, 0] rtl_ops=6000 rtl_checked=[901, 850] x_beats(w,r,cd)=[2751, 4621, 1645] excl=0/0 bar=0 
+ok   ace_model_lite: PASS; cycles=59164 events=97994 ops_per_port=[3000, 3000, 3000, 0, 0] rtl_ops=0 rtl_checked=[] x_beats(w,r,cd)=[0, 0, 0] excl=0/0 bar=0 dvm=0/0 coverage="Cl
+ok   bug_ace_stale: fault caught (SCOREBOARD.*stale): AMBA-ACE tb.u_mon: SCOREBOARD cycle 2045: mgr 1 ReadUnique line 1 received stale data [2002000004e, 2002000004f, 20020000050, 20020000051, 20020000052, 20020000053, 20020
+ok   bug_ace_illegal_state: fault caught (VIOLATION ACE ST-6): AMBA-ACE tb.u_mon: VIOLATION ACE ST-6 ReadEndState (H Tables D4-1 .. D4-19; E C4) at cycle 2964 mgr 0: ReadShared I IS=true PD=true -> UC, legal {SD}
+ok   bug_ace_missing_snoop: fault caught (SCOREBOARD.*single-writer|VIOLATION ACE ST-10): AMBA-ACE tb.u_mon: VIOLATION ACE ST-10 UniqueNotExclusive (H D1.2.3; E C1.2.3) at cycle 2039: line 0x2000001 held [(1, UD), (2, SC)]
+ok   bug_ace_missing_rack: fault caught (VIOLATION ACE ACK-4): AMBA-ACE tb.u_mon: VIOLATION ACE ACK-4 AckMissing (H D6.2.1; E C6.2.1) at cycle 2590 mgr 0: 1 responses never acknowledged
+ok   bug_ace_x: fault caught (VIOLATION ACE X-1): AMBA-ACE tb.u_mon: VIOLATION ACE X-1 UnknownCtl (PLAN.md D4 (defined here); H A3.2.1) at cycle 333 mgr 4: unknown value on p4 arvalid
+ok   bug_ace_xlost: fault caught (SCOREBOARD.*X-MASK MISMATCH): AMBA-ACE tb.u_mon: SCOREBOARD cycle 2002: X-MASK MISMATCH: interconnect: ReadOnce of line 6 for port 4 returns [a729b47eb115a31c, 1dc744a25f46f46a, 515a35d45863350, 346bf
+ok   ace_excl: PASS; cycles=59448 events=98773 ops_per_port=[3000, 3000, 3000, 0, 0] rtl_ops=6000 rtl_checked=[901, 850] x_beats(w,r,cd)=[0, 0, 0] excl=801/139 bar=0 dvm=0
+ok   bug_ace_excl_monitor: fault caught (VIOLATION ACE EXC-2): AMBA-ACE tb.u_mon: VIOLATION ACE EXC-2 PosMonitor (H D9.3.1, D9.3.4; E C9.3.1) at cycle 60 mgr 2: Exclusive CleanUnique of line 0x2000000: the PoS exclusive monitor says 
+ok   bug_ace_excl_okay: fault caught (VIOLATION ACE EXC-1): AMBA-ACE tb.u_mon: VIOLATION ACE EXC-1 ExokayNeedsLock (H A7.2.3, D9.2.1, D9.3; E C9.3) at cycle 2004 mgr 2: EXOKAY for ReadShared with ARLOCK deasserted
+ok   ace_dvm: PASS; cycles=58347 events=94362 ops_per_port=[3002, 3005, 3000, 0, 0] rtl_ops=6000 rtl_checked=[901, 850] x_beats(w,r,cd)=[0, 0, 0] excl=233/18 bar=0 dvm=21
+ok   bug_ace_dvm_fields: fault caught (VIOLATION ACE DVM-1): AMBA-ACE tb.u_mon: VIOLATION ACE DVM-1 DvmFields (H D13.2.3 Table D13-2, D13.3.5 Table D13-10; E C12.2.3) at cycle 2090 mgr 0: DvmMessage: ARCACHE 0xf, must be Modifiable
+ok   bug_ace_dvm_twopart: fault caught (VIOLATION ACE DVM-2): AMBA-ACE tb.u_mon: VIOLATION ACE DVM-2 DvmTwoPart (H D13.2.1 (two-part messages), D13.2.4; E C12.2.1) at cycle 2263 mgr 0: the second part of a DVM message (ID 0x62) must
+ok   bug_ace_dvm_payload: fault caught (VIOLATION ACE DVM-3): AMBA-ACE tb.u_mon: VIOLATION ACE DVM-3 DvmDistribution (H D13.2.1 steps 2-3, D13.2.2 step 2; E C12.2.1) at cycle 2096 mgr 1: DVM message on AC (ACADDR 0x783500e0): its pa
+ok   bug_ace_dvm_round: fault caught (VIOLATION ACE DVM-4): AMBA-ACE tb.u_mon: VIOLATION ACE DVM-4 DvmCollect (H D13.2.1 steps 4-5, D13.2.5; E C12.2.1) at cycle 2103 mgr 0: DVM response before the AC / CR of every recipient (recip
+ok   bug_ace_dvm_complete: fault caught (VIOLATION ACE DVM-5): AMBA-ACE tb.u_mon: VIOLATION ACE DVM-5 DvmSyncComplete (H D13.2.2 steps 5-7; E C12.2.2) at cycle 2807 mgr 2: DVM Complete on AC for no DVM Sync
+ok   ace_barrier: PASS; cycles=61248 events=121512 ops_per_port=[3000, 3000, 3000, 0, 0] rtl_ops=0 rtl_checked=[] x_beats(w,r,cd)=[0, 0, 0] excl=0/0 bar=6344 dvm=0/0 coverage
+ok   bug_ace_barrier_pair: fault caught (VIOLATION ACE BAR-2): AMBA-ACE tb.u_mon: VIOLATION ACE BAR-2 PairFields (H D8.4.1; E C8.4.1) at cycle 420 mgr 4: barrier pair id 149: bar/domain/prot (1, 2, 0) vs (1, 1, 0)
+ok   bug_ace_barrier_id: fault caught (VIOLATION ACE BAR-3): AMBA-ACE tb.u_mon: VIOLATION ACE BAR-3 IdReuse (H D8.4.1; E C8.4.1) at cycle 425 mgr 4: id 23 used by a barrier and a non-barrier transaction

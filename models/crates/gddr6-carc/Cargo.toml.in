@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD250D GDDR6 device model (crates/gddr6) as a Carcilator foreign module (docs/design/gddr6.md, G1-G3).
+# Cargo.toml is GENERATED from this template by tools/gddr6/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "gddr6-carc"
+description = "GDDR6 SGRAM component model (one per device, two channels) as a Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+gddr6 = { path = "../gddr6" }
+
+[profile.release]
+debug = 1

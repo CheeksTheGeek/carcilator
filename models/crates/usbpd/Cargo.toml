@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usbpd"
+description = "Simulator-independent USB Type-C and USB Power Delivery models: CC pin model and Type-C port state machines, BMC physical layer, protocol layer, policy engine, TCPCI register model, UCSI data structures, rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# mutation hooks of the rule checker (src/mutation.rs, tools/usbpd/mutate.sh)
+mutation = []

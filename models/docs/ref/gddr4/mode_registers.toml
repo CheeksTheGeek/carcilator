@@ -1,0 +1,252 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC 3.11.5.8 R16.01 for internal use; the specification itself is not reproduced.
+#
+# GDDR4 SGRAM mode registers: MR, EMR, EMR2, EMR3 (3.11.5.8 R16.01 s4.1-4.4, Figures 3-6, s12). Citations: section (printed page).
+# Select (MRS command first-cycle BA2 BA1 BA0): MR 000, EMR 001, EMR2 010, EMR3 011; other values reserved (Table 5 note 2).
+# Fields: lo..hi are address bit numbers (A0..A12) of the op-code; `enc` is the list of {code = bit pattern as an integer, meaning}.
+# `value` is the numeric meaning where the field is a number (CL, WL, WR, RAS, preamble clocks, offsets).
+
+[meta]
+src = "3.11.5.8 R16.01 s4.1-4.4 (pp.6-13), Figures 3-6; s12.1-12.2 (pp.72-74)"
+no_default = "The Mode Register and Extended Mode Registers do not have default values except EMR[A3:A2] and EMR3[A5] (s3 p.4). Power-up default of EMR[A3:A2] is 01, 10 or 11 (s4.2.2 p.10): the model uses 01 (command/address termination on, DQ termination off) unless configured. EMR3[A5] = 0."
+reserved_rule = "RFU bits must be programmed to 0; reserved states should not be used (s4.1 p.6)."
+dll_power_up = "The device defaults into DLL off mode at power-up (s6.8 p.21); EMR A7 = 0 enables the DLL."
+select_note = "Table 5 note 2 prints EMR3 as 'BA0 = 1, BA1 = 0' and EMR2 as 'BA0 = 0, BA1 = 1'; Figures 5 and 6 and s4.3/4.4 give EMR2 = 010 and EMR3 = 011 (BA2 BA1 BA0). The figures are followed."
+
+[[register]]
+name = "MR"
+sel = 0
+src = "s4.1 Figure 3 (p.6)"
+
+  [[register.field]]
+  name = "WR"
+  lo = 0
+  hi = 2
+  src = "Figure 3, s4.1.4 (p.7): WR >= RU{tWR/tCK}; not a required function"
+  enc = [
+    {code = 0, value = 16}, {code = 1, value = 18}, {code = 2, value = 20}, {code = 3, value = 6},
+    {code = 4, value = 8}, {code = 5, value = 10}, {code = 6, value = 12}, {code = 7, value = 14},
+  ]
+
+  [[register.field]]
+  name = "CL"
+  lo = 3
+  hi = 6
+  src = "Figure 3, s4.1.2 (p.7): values 7-22"
+  enc = [
+    {code = 0, value = 16}, {code = 1, value = 17}, {code = 2, value = 18}, {code = 3, value = 19},
+    {code = 4, value = 20}, {code = 5, value = 21}, {code = 6, value = 22}, {code = 7, value = 7},
+    {code = 8, value = 8}, {code = 9, value = 9}, {code = 10, value = 10}, {code = 11, value = 11},
+    {code = 12, value = 12}, {code = 13, value = 13}, {code = 14, value = 14}, {code = 15, value = 15},
+  ]
+
+  [[register.field]]
+  name = "TM"
+  lo = 7
+  hi = 7
+  src = "Figure 3, s4.1.5 (p.8): vendor test mode"
+  enc = [{code = 0, meaning = "normal"}, {code = 1, meaning = "test mode"}]
+
+  [[register.field]]
+  name = "DLLRESET"
+  lo = 8
+  hi = 8
+  src = "Figure 3, s4.1.6 (p.8)"
+  enc = [{code = 0, meaning = "no"}, {code = 1, meaning = "reset the DLL (self-clearing)"}]
+
+  [[register.field]]
+  name = "WL"
+  lo = 9
+  hi = 11
+  src = "Figure 3, s4.1.3 (p.7): 1-7 clocks; 000 RFU"
+  enc = [
+    {code = 0, meaning = "RFU"}, {code = 1, value = 1}, {code = 2, value = 2}, {code = 3, value = 3},
+    {code = 4, value = 4}, {code = 5, value = 5}, {code = 6, value = 6}, {code = 7, value = 7},
+  ]
+
+  [[register.field]]
+  name = "RFU"
+  lo = 12
+  hi = 12
+  src = "Figure 3: A12 RFU"
+  enc = [{code = 0, meaning = "must be 0"}]
+
+[[register]]
+name = "EMR"
+sel = 1
+src = "s4.2 Figure 4 (pp.9-10)"
+
+  [[register.field]]
+  name = "DRIVER"
+  lo = 0
+  hi = 1
+  src = "Figure 4, s4.2.1 (p.9): driver strength / termination"
+  enc = [
+    {code = 0, meaning = "auto calibration"}, {code = 1, meaning = "RFU"}, {code = 2, meaning = "nominal"}, {code = 3, meaning = "RFU"},
+  ]
+
+  [[register.field]]
+  name = "DQTERM"
+  lo = 2
+  hi = 3
+  src = "Figure 4, s4.2.2 (p.10)"
+  enc = [
+    {code = 0, meaning = "all off (DQ, DM, WDQS and command/address terminators disabled)"},
+    {code = 1, meaning = "DQ off (DQ, DM, WDQS off; command/address terminators on)"},
+    {code = 2, meaning = "1/4 ZQ on DQ (single load)"},
+    {code = 3, meaning = "1/2 ZQ on DQ (dual load; bus snooping, s8.3)"},
+  ]
+
+  [[register.field]]
+  name = "PREAMBLE"
+  lo = 4
+  hi = 6
+  src = "Figure 4, s4.2.3 (p.10): read and write preamble 1-5 tCK"
+  enc = [
+    {code = 0, value = 1}, {code = 1, value = 2}, {code = 2, value = 3}, {code = 3, value = 4}, {code = 4, value = 5},
+    {code = 5, meaning = "RFU"}, {code = 6, meaning = "RFU"}, {code = 7, meaning = "RFU"},
+  ]
+
+  [[register.field]]
+  name = "DLL"
+  lo = 7
+  hi = 7
+  src = "Figure 4, s4.2.4 (p.10)"
+  enc = [{code = 0, meaning = "enable"}, {code = 1, meaning = "disable"}]
+
+  [[register.field]]
+  name = "RDBI"
+  lo = 8
+  hi = 8
+  src = "Figure 4, s4.2.5 (p.10)"
+  enc = [{code = 0, meaning = "disable"}, {code = 1, meaning = "enable"}]
+
+  [[register.field]]
+  name = "WDBI"
+  lo = 9
+  hi = 9
+  src = "Figure 4, s4.2.5 (p.10)"
+  enc = [{code = 0, meaning = "disable"}, {code = 1, meaning = "enable"}]
+
+  [[register.field]]
+  name = "MDBI"
+  lo = 10
+  hi = 10
+  src = "Figure 4, s4.2.5 (p.10)"
+  enc = [{code = 0, meaning = "DC mode"}, {code = 1, meaning = "AC mode"}]
+
+  [[register.field]]
+  name = "VID"
+  lo = 11
+  hi = 11
+  src = "Figure 4, s4.2.6 (p.10), s12.1 (p.72)"
+  enc = [{code = 0, meaning = "disable"}, {code = 1, meaning = "enable"}]
+
+  [[register.field]]
+  name = "RFU"
+  lo = 12
+  hi = 12
+  src = "Figure 4: A12 RFU"
+  enc = [{code = 0, meaning = "must be 0"}]
+
+[[register]]
+name = "EMR2"
+sel = 2
+src = "s4.3 Figure 5 (p.11)"
+
+  [[register.field]]
+  name = "OCD_PD"
+  lo = 0
+  hi = 2
+  src = "Figure 5, s4.3.2 (p.12): OCD pull-down driver offset (A2:A0: the right-hand table of Figure 5; group order inferred from the printed layout)"
+  enc = [
+    {code = 0, value = 0}, {code = 1, value = 1}, {code = 2, value = 2}, {code = 3, value = 3},
+    {code = 4, value = -4}, {code = 5, value = -3}, {code = 6, value = -2}, {code = 7, value = -1},
+  ]
+
+  [[register.field]]
+  name = "OCD_TERM"
+  lo = 3
+  hi = 5
+  src = "Figure 5, s4.3.2 (p.12): OCD termination / pull-up offset (A5:A3)"
+  enc = [
+    {code = 0, value = 0}, {code = 1, value = 1}, {code = 2, value = 2}, {code = 3, value = 3},
+    {code = 4, value = -4}, {code = 5, value = -3}, {code = 6, value = -2}, {code = 7, value = -1},
+  ]
+
+  [[register.field]]
+  name = "RAS"
+  lo = 6
+  hi = 11
+  src = "Figure 5, s4.3.1 (p.11): tRAS in clocks, RAS >= RU{tRAS/tCK}, 1..63; 000000 RFU (not programmed). If the vendor does not support it the setting is ignored (this model supports it)"
+  enc = [{code = 0, meaning = "RFU (not programmed)"}]
+  value_range = [1, 63]
+
+  [[register.field]]
+  name = "RFU"
+  lo = 12
+  hi = 12
+  src = "Figure 5: A12 RFU"
+  enc = [{code = 0, meaning = "must be 0"}]
+
+[[register]]
+name = "EMR3"
+sel = 3
+src = "s4.4 Figure 6 (p.12), s12 (pp.72-74)"
+
+  [[register.field]]
+  name = "RFU_LO"
+  lo = 0
+  hi = 4
+  src = "Figure 6: A4:A0 RFU"
+  enc = [{code = 0, meaning = "must be 0"}]
+
+  [[register.field]]
+  name = "LPTERM"
+  lo = 5
+  hi = 5
+  src = "Figure 6, s4.4.1 (p.12), s8.4 Table 13 (p.50): only valid when EMR DQTERM is 10 or 11"
+  enc = [{code = 0, meaning = "disabled"}, {code = 1, meaning = "enabled"}]
+
+  [[register.field]]
+  name = "INFO"
+  lo = 6
+  hi = 7
+  src = "Figure 6, s4.4.2 (p.12), Table 32 (p.73)"
+  enc = [{code = 0, meaning = "Vendor ID"}, {code = 1, meaning = "PERR_Info (optional)"}, {code = 2, meaning = "vendor specific"}, {code = 3, meaning = "vendor specific"}]
+
+  [[register.field]]
+  name = "PRST"
+  lo = 8
+  hi = 8
+  src = "Figure 6, s12.2 Table 31 (p.73): self-clearing"
+  enc = [{code = 0, meaning = "store"}, {code = 1, meaning = "clear"}]
+
+  [[register.field]]
+  name = "PEN"
+  lo = 9
+  hi = 9
+  src = "Figure 6, s12.2 Table 29 (p.72)"
+  enc = [{code = 0, meaning = "disabled"}, {code = 1, meaning = "enabled"}]
+
+  [[register.field]]
+  name = "PMASK"
+  lo = 10
+  hi = 11
+  src = "Figure 6, s12.2 Table 30 (p.73): printed ranges DQ[7:0], DQ[15:7] (Table 30: DQ[15:9]), DQ[23:16], DQ[31:24]; read as DQ[15:8]"
+  enc = [{code = 0, meaning = "DQ[7:0]"}, {code = 1, meaning = "DQ[15:8]"}, {code = 2, meaning = "DQ[23:16]"}, {code = 3, meaning = "DQ[31:24]"}]
+
+  [[register.field]]
+  name = "RFU_HI"
+  lo = 12
+  hi = 12
+  src = "Figure 6: A12 RFU"
+  enc = [{code = 0, meaning = "must be 0"}]
+
+[vendor_id]
+src = "s12.1 Table 28 (p.72)"
+codes = {Reserved = 0, Samsung = 1, Infineon = 2, Elpida = 3, Etron = 4, Nanya = 5, Hynix = 6, Mosel = 7, Winbond = 8, ESMT = 9, Micron = 15}
+output = "DQ[3:0] = vendor code, DQ[7:4] = revision identification; driven continuously from the MRS that sets EMR A11 = 1 (with EMR3 INFO = 00) until an MRS sets A11 = 0"
+
+[ocd_note]
+src = "s8.2 (p.47)"
+text = "Offsets apply to DQ, DM, RDQS and WDQS only; negative steps raise Ron / the termination, positive steps lower it; IV curves and AC timings are guaranteed only at zero offset. The model records the offsets; resistance is not simulated."

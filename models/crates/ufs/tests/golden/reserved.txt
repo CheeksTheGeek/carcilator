@@ -1,0 +1,11 @@
+NOP OUT (00): ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+COMMAND (01): 98 00 00 ff ff 0f ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+DATA OUT (02): f7 00 0f ff ff 0f ff 00 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ff ff
+TASK MANAGEMENT REQUEST (04): ff 00 0f 00 ff 0f ff ff ff ff 00 ff ff ff 00 ff ff ff 00 ff ff ff ff ff ff ff ff
+QUERY REQUEST (16): ff ff ff 00 ff ff ff 00 00 00 00 00 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff
+NOP IN (20): ff ff ff ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+RESPONSE (21): 8f 00 00 0f 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+DATA IN (22): f7 00 0f 0f ff ff ff 00 00 00 00 00 00 00 00 fe 00 00 00 00 00 00 00 00 00 00 00
+TASK MANAGEMENT RESPONSE (24): ff 00 0f 0f 00 ff ff ff ff ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+READY TO TRANSFER (31): f7 00 0f 0f ff ff ff 00 00 00 00 00 00 00 00 fe 00 00 00 00 00 00 00 00 00 00 00
+QUERY RESPONSE (36): ff ff ff 00 00 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff

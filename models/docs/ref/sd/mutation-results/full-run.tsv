@@ -1,0 +1,113 @@
+SD-C1	off:SD-C1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-C2	off:SD-C2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-C3	off:SD-C3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-C4	off:SD-C4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-C5	off:SD-C5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-C6	off:SD-C6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D1	off:SD-D1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D10	off:SD-D10	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D11	off:SD-D11	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D12	off:SD-D12	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D2	off:SD-D2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D3	off:SD-D3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D4	off:SD-D4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D5	off:SD-D5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D6	off:SD-D6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D7	off:SD-D7	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D8	off:SD-D8	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-D9	off:SD-D9	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R1	off:SD-R1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R10	off:SD-R10	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R2	off:SD-R2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R3	off:SD-R3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R4	off:SD-R4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R5	off:SD-R5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R6	off:SD-R6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R7	off:SD-R7	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R8	off:SD-R8	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-R9	off:SD-R9	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S1	off:SD-S1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S2	off:SD-S2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S3	off:SD-S3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S4	off:SD-S4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S5	off:SD-S5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-S6	off:SD-S6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T1	off:SD-T1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T2	off:SD-T2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T3	off:SD-T3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T4	off:SD-T4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T5	off:SD-T5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T6	off:SD-T6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T7	off:SD-T7	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-T8	off:SD-T8	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-X1	off:SD-X1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SD-X2	off:SD-X2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C1	off:SDP-C1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C2	off:SDP-C2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C3	off:SDP-C3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C4	off:SDP-C4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C5	off:SDP-C5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C6	off:SDP-C6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C7	off:SDP-C7	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-C8	off:SDP-C8	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D1	off:SDP-D1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D10	off:SDP-D10	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D2	off:SDP-D2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D3	off:SDP-D3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D4	off:SDP-D4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D5	off:SDP-D5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D6	off:SDP-D6	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D7	off:SDP-D7	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D8	off:SDP-D8	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-D9	off:SDP-D9	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-R1	off:SDP-R1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-R2	off:SDP-R2	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-R3	off:SDP-R3	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-R4	off:SDP-R4	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+SDP-R5	off:SDP-R5	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+clk8	lim:clk8:+1	killed-stage2	sd_bounds::trailing_clocks_boundary 
+clk8	lim:clk8:-1	killed-stage2	sd_bounds::trailing_clocks_boundary 
+crcst_gap	lim:crcst_gap:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+crcst_gap	lim:crcst_gap:-1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+fod_period	lim:fod_period:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+fod_period	lim:fod_period:-1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+fpp_period	lim:fpp_period:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+fpp_period	lim:fpp_period:-1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+nac_min	lim:nac_min:+1	killed-stage2	sd_bounds::nac_min 
+nac_min	lim:nac_min:-1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+ncc	lim:ncc:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+ncc	lim:ncc:-1	killed-stage2	sd_bounds::ncc_at_and_below_the_limit 
+ncr_max	lim:ncr_max:+1	killed-stage2	sd_bounds::ncr_max_and_stop_gap_boundaries 
+ncr_max	lim:ncr_max:-1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+ncr_min	lim:ncr_min:+1	killed-stage2	sd_bounds::ncr_min_and_max 
+ncr_min	lim:ncr_min:-1	killed-stage2	sd_bounds::ncr_min_and_max 
+nid	lim:nid:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+nid	lim:nid:-1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+nrc	lim:nrc:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+nrc	lim:nrc:-1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+nwr_min	lim:nwr_min:+1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+nwr_min	lim:nwr_min:-1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+powerup	lim:powerup:+1	killed-stage2	sd_bounds::power_up_clocks_at_and_below_the_limit 
+powerup	lim:powerup:-1	killed-stage2	sd_bounds::power_up_clocks_at_and_below_the_limit 
+read_timeout	lim:read_timeout:+1	survived	
+read_timeout	lim:read_timeout:-1	survived	
+spi_nbr_max	lim:spi_nbr_max:+1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+spi_nbr_max	lim:spi_nbr_max:-1	killed-stage2	sd_bounds::spi_ncr_max_and_nbr_max_and_nwr_min 
+spi_ncr_max	lim:spi_ncr_max:+1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+spi_ncr_max	lim:spi_ncr_max:-1	killed-stage2	sd_bounds::spi_ncr_max_and_nbr_max_and_nwr_min 
+spi_nwr_min	lim:spi_nwr_min:+1	killed-stage2	sd_bounds::spi_ncr_max_and_nbr_max_and_nwr_min 
+spi_nwr_min	lim:spi_nwr_min:-1	killed	sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+stop_gap	lim:stop_gap:+1	killed-stage2	sd_bounds::ncr_max_and_stop_gap_boundaries 
+stop_gap	lim:stop_gap:-1	killed	sd_rules::clean_twins_have_no_violation sd_rules::every_fault_is_caught_by_its_rule_and_only_that_rule 
+tih	lim:tih:+1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+tih	lim:tih:-1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+tisu	lim:tisu:+1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+tisu	lim:tisu:-1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+todly	lim:todly:+1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+todly	lim:todly:-1	killed-stage2	sd_bounds::line_timing_to_the_ps 
+twh	lim:twh:+1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+twh	lim:twh:-1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+twl	lim:twl:+1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+twl	lim:twl:-1	killed-stage2	sd_bounds::clock_pulse_widths_and_periods_to_the_ps 
+write_timeout	lim:write_timeout:+1	survived	
+write_timeout	lim:write_timeout:-1	survived	

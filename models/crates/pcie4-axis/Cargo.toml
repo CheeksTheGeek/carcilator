@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "pcie4-axis"
+description = "Pure codecs for the pcie4_uscale_plus (PG213) CQ/CC/RQ/RC AXI4-Stream interfaces: descriptors, beats, tuser maps"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie-rev = { path = "../pcie-rev" }

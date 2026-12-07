@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "pcie-flit"
+description = "PCIe 6.0 Flit Mode above the physical layer: Transaction Layer (TLP header bases, OHC, placement), Data Link Layer (DLP, flit sequence, Ack/Nak/replay, flow control, L0p), rule checker, two-node link model"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie-rev = { path = "../pcie-rev" }

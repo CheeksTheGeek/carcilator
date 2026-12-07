@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "cxl"
+description = "Simulator-independent CXL models (Flex Bus link training, 68B and 256B flits, ARB/MUX, CXL.cachemem link layer, CXL.io on PCIe Flit Mode, CXL.cache, CXL.mem, type 1/2/3 devices, HDM decoders), rule checkers and a per-rule revision history"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/cxl/mutate.sh): flips one named rule check or offsets one of its thresholds when CXL_MUTATE names it.
+mutation = []
+
+[dependencies]
+periph = { path = "../periph" }
+pcie-flit = { path = "../pcie-flit" }

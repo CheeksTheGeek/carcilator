@@ -1,0 +1,302 @@
+tINIT1	rule:tINIT1:+1	killed	chk::chk_init 
+tINIT3	rule:tINIT3:+1	killed	chk::chk_init 
+init_order	rule:init_order:+1	na	
+tCK(abs)	rule:tCK(abs):+1	killed	chk::chk_clock_io 
+tCL(abs)	rule:tCL(abs):+1	na	
+tCKE	rule:tCKE:+1	killed	chk::chk_cke 
+tIHCKE	rule:tIHCKE:+1	killed	chk::chk_cke chk::chk_init 
+tIH	rule:tIH:+1	killed	chk::chk_clock_io 
+tMRW	rule:tMRW:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_cke chk::chk_clock_io chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+MRR_seq	rule:MRR_seq:+1	killed	chk::chk_mode_zq 
+mr_state	rule:mr_state:+1	na	
+RL_WL	rule:RL_WL:+1	na	
+tZQCL	rule:tZQCL:+1	killed	chk::chk_mode_zq 
+tZQRESET	rule:tZQRESET:+1	killed	chk::chk_mode_zq 
+bank_state	rule:bank_state:+1	na	
+tRCD	rule:tRCD:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_data chk::chk_mode_zq chk::chk_power 
+tRPab	rule:tRPab:+1	killed	chk::chk_bank_core 
+tRAS(max)	rule:tRAS(max):+1	killed	chk::chk_bank_core 
+tRRD	rule:tRRD:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_refresh 
+tCCD	rule:tCCD:+1	killed	chk::chk_bank_burst chk::chk_bank_rw chk::chk_data 
+tWR	rule:tWR:+1	killed	chk::chk_bank_rw 
+tWTR	rule:tWTR:+1	killed	chk::chk_bank_rw 
+burst_interrupt	rule:burst_interrupt:+1	na	
+burst_nowrap	rule:burst_nowrap:+1	na	
+tRCD(NVM)	rule:tRCD(NVM):+1	killed	chk::chk_bank_rw chk::chk_nvm 
+tRC(NVM)	rule:tRC(NVM):+1	killed	chk::chk_nvm 
+tWRA	rule:tWRA:+1	killed	chk::chk_nvm 
+nvm_state	rule:nvm_state:+1	na	
+tRFCpb	rule:tRFCpb:+1	killed	chk::chk_refresh 
+tREFBW	rule:tREFBW:+1	na	
+sr_reentry_refresh	rule:sr_reentry_refresh:+1	na	
+tXSR	rule:tXSR:+1	killed	chk::chk_power chk::chk_refresh 
+tDPD	rule:tDPD:+1	killed	chk::chk_power 
+dpd_entry	rule:dpd_entry:+1	na	
+pd_entry	rule:pd_entry:+1	killed	chk::chk_power 
+tDQSS	rule:tDQSS:+1	killed	chk::chk_data 
+tDQSL	rule:tDQSL:+1	killed	chk::chk_data 
+tDSH	rule:tDSH:+1	killed	chk::chk_data 
+tWPST	rule:tWPST:+1	killed	chk::chk_data 
+tDH	rule:tDH:+1	killed	chk::chk_data 
+x_on_pin	rule:x_on_pin:+1	na	
+ow_command	rule:ow_command:+1	na	
+RL(NVM) min	param:RL(NVM):min:+1	killed	chk::chk_bank_rw chk::chk_cke chk::chk_mode_zq chk::chk_nvm chk::chk_power chk::chk_refresh 
+RL(SDRAM) min	param:RL(SDRAM):min:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_cke chk::chk_clock_io chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tMRW min	param:tMRW:min:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_cke chk::chk_clock_io chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tCKE min	param:tCKE:min:+1	killed	chk::chk_cke 
+tINIT2 min	param:tINIT2:min:+1	killed	chk::chk_init 
+tINIT4 min	param:tINIT4:min:+1	killed	chk::chk_init 
+tIH min	param:tIH:min:+1	killed	chk::chk_clock_io 
+tIHCKE min	param:tIHCKE:min:+1	killed	chk::chk_cke 
+tIHb min	param:tIHb:min:+1	killed	chk::chk_clock_io 
+tIHCKEb min	param:tIHCKEb:min:+1	killed	chk::chk_cke chk::chk_init 
+tDS min	param:tDS:min:+1	killed	chk::chk_data 
+tDIPW min	param:tDIPW:min:+1	killed	chk::chk_data 
+tDQSH min	param:tDQSH:min:+1	killed	chk::chk_data 
+tDSS min	param:tDSS:min:+1	killed	chk::chk_data 
+tWPRE min	param:tWPRE:min:+1	killed	chk::chk_data 
+tCK(abs) min	param:tCK(abs):min:+1	killed	chk::chk_clock_io 
+tCKb min	param:tCKb:min:+1	killed	chk::chk_init 
+tWRA min	param:tWRA:min:+1	killed	chk::chk_nvm 
+tRP(NVM) min	param:tRP(NVM):min:+1	killed	chk::chk_bank_rw chk::chk_nvm 
+tZQINIT min	param:tZQINIT:min:+1	killed	chk::chk_mode_zq 
+tZQCS min	param:tZQCS:min:+1	killed	chk::chk_mode_zq 
+tRAS min	param:tRAS:min:+1	killed	chk::chk_bank_core 
+tFAW min	param:tFAW:min:+1	killed	chk::chk_bank_core 
+tCCD(S2) min	param:tCCD(S2):min:+1	killed	chk::chk_bank_burst chk::chk_bank_rw 
+tWR min	param:tWR:min:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_cke chk::chk_clock_io chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tXP min	param:tXP:min:+1	killed	chk::chk_power 
+tDPD min	param:tDPD:min:+1	killed	chk::chk_power 
+tCH(abs) max	param:tCH(abs):max:+1	survived	
+tRAS max	param:tRAS:max:+1	killed	chk::chk_bank_core 
+tRPpb(Typ) min	param:tRPpb(Typ):min:+1	killed	chk::chk_bank_core 
+tRPab8(Typ) min	param:tRPab8(Typ):min:+1	killed	chk::chk_bank_core 
+tRRD(NVM) min	param:tRRD(NVM):min:+1	killed	chk::chk_nvm 
+tRAS(NVM) min	param:tRAS(NVM):min:+1	killed	chk::chk_nvm 
+lit REFBW	lit:REFBW:+1	killed	chk::chk_refresh 
+tINIT1	rule:tINIT1:-1	killed	chk::chk_init 
+tINIT3	rule:tINIT3:-1	killed	chk::chk_init 
+init_order	rule:init_order:-1	na	
+tCK(abs)	rule:tCK(abs):-1	killed	chk::chk_clock_io 
+tCL(abs)	rule:tCL(abs):-1	na	
+tCKE	rule:tCKE:-1	killed	chk::chk_cke 
+tIHCKE	rule:tIHCKE:-1	killed	chk::chk_cke 
+tIH	rule:tIH:-1	killed	chk::chk_clock_io 
+tMRW	rule:tMRW:-1	killed	chk::chk_mode_zq 
+MRR_seq	rule:MRR_seq:-1	killed	chk::chk_mode_zq 
+mr_state	rule:mr_state:-1	na	
+RL_WL	rule:RL_WL:-1	na	
+tZQCL	rule:tZQCL:-1	killed	chk::chk_mode_zq 
+tZQRESET	rule:tZQRESET:-1	killed	chk::chk_mode_zq 
+bank_state	rule:bank_state:-1	na	
+tRCD	rule:tRCD:-1	killed	chk::chk_bank_core 
+tRPab	rule:tRPab:-1	killed	chk::chk_bank_core 
+tRAS(max)	rule:tRAS(max):-1	killed	chk::chk_bank_core 
+tRRD	rule:tRRD:-1	killed	chk::chk_bank_core 
+tCCD	rule:tCCD:-1	killed	chk::chk_bank_rw 
+tWR	rule:tWR:-1	killed	chk::chk_bank_rw 
+tWTR	rule:tWTR:-1	killed	chk::chk_bank_rw 
+burst_interrupt	rule:burst_interrupt:-1	na	
+burst_nowrap	rule:burst_nowrap:-1	na	
+tRCD(NVM)	rule:tRCD(NVM):-1	killed	chk::chk_nvm 
+tRC(NVM)	rule:tRC(NVM):-1	killed	chk::chk_nvm 
+tWRA	rule:tWRA:-1	killed	chk::chk_nvm 
+nvm_state	rule:nvm_state:-1	na	
+tRFCpb	rule:tRFCpb:-1	killed	chk::chk_refresh 
+tREFBW	rule:tREFBW:-1	na	
+sr_reentry_refresh	rule:sr_reentry_refresh:-1	na	
+tXSR	rule:tXSR:-1	killed	chk::chk_power 
+tDPD	rule:tDPD:-1	killed	chk::chk_power 
+dpd_entry	rule:dpd_entry:-1	na	
+pd_entry	rule:pd_entry:-1	killed	chk::chk_power 
+tDQSS	rule:tDQSS:-1	killed	chk::chk_data 
+tDQSL	rule:tDQSL:-1	killed	chk::chk_data 
+tDSH	rule:tDSH:-1	killed	chk::chk_data 
+tWPST	rule:tWPST:-1	killed	chk::chk_data 
+tDH	rule:tDH:-1	killed	chk::chk_data 
+x_on_pin	rule:x_on_pin:-1	na	
+ow_command	rule:ow_command:-1	na	
+RL(NVM) min	param:RL(NVM):min:-1	killed	chk::chk_mode_zq 
+RL(SDRAM) min	param:RL(SDRAM):min:-1	killed	chk::chk_mode_zq 
+tMRW min	param:tMRW:min:-1	killed	chk::chk_mode_zq chk::chk_power 
+tCKE min	param:tCKE:min:-1	killed	chk::chk_cke 
+tINIT2 min	param:tINIT2:min:-1	killed	chk::chk_init 
+tINIT4 min	param:tINIT4:min:-1	killed	chk::chk_init 
+tIH min	param:tIH:min:-1	killed	chk::chk_clock_io 
+tIHCKE min	param:tIHCKE:min:-1	killed	chk::chk_cke 
+tIHb min	param:tIHb:min:-1	killed	chk::chk_clock_io 
+tIHCKEb min	param:tIHCKEb:min:-1	killed	chk::chk_cke 
+tDS min	param:tDS:min:-1	killed	chk::chk_data 
+tDIPW min	param:tDIPW:min:-1	killed	chk::chk_data 
+tDQSH min	param:tDQSH:min:-1	killed	chk::chk_data 
+tDSS min	param:tDSS:min:-1	killed	chk::chk_data 
+tWPRE min	param:tWPRE:min:-1	killed	chk::chk_data 
+tCK(abs) min	param:tCK(abs):min:-1	killed	chk::chk_clock_io 
+tCKb min	param:tCKb:min:-1	killed	chk::chk_init 
+tWRA min	param:tWRA:min:-1	killed	chk::chk_nvm 
+tRP(NVM) min	param:tRP(NVM):min:-1	killed	chk::chk_nvm 
+tZQINIT min	param:tZQINIT:min:-1	killed-stage2	exact::exact_clock_boundaries 
+tZQCS min	param:tZQCS:min:-1	killed-stage2	exact::exact_clock_boundaries 
+tRAS min	param:tRAS:min:-1	killed-stage2	exact::exact_clock_boundaries 
+tFAW min	param:tFAW:min:-1	survived	
+tCCD(S2) min	param:tCCD(S2):min:-1	survived	
+tWR min	param:tWR:min:-1	killed-stage2	exact::exact_clock_boundaries 
+tXP min	param:tXP:min:-1	survived	
+tDPD min	param:tDPD:min:-1	killed	chk::chk_power 
+tCH(abs) max	param:tCH(abs):max:-1	killed	chk::chk_clock_io 
+tRAS max	param:tRAS:max:-1	killed	chk::chk_bank_core 
+tRPpb(Typ) min	param:tRPpb(Typ):min:-1	killed-stage2	exact::exact_clock_boundaries 
+tRPab8(Typ) min	param:tRPab8(Typ):min:-1	killed-stage2	exact::exact_clock_boundaries 
+tRRD(NVM) min	param:tRRD(NVM):min:-1	killed	chk::chk_nvm 
+tRAS(NVM) min	param:tRAS(NVM):min:-1	killed	chk::chk_nvm 
+lit REFBW	lit:REFBW:-1	killed	chk::chk_refresh 
+tINIT2	rule:tINIT2:+1	killed	chk::chk_init 
+tINIT4	rule:tINIT4:+1	killed	chk::chk_init 
+tCKb	rule:tCKb:+1	na	
+tCH(abs)	rule:tCH(abs):+1	na	
+clock_stable	rule:clock_stable:+1	na	
+tISCKE	rule:tISCKE:+1	killed	chk::chk_bank_burst chk::chk_cke chk::chk_data chk::chk_init chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tIS	rule:tIS:+1	killed	chk::chk_clock_io 
+tIPW	rule:tIPW:+1	na	
+tMRR	rule:tMRR:+1	killed	chk::chk_mode_zq 
+MRW_seq	rule:MRW_seq:+1	killed	chk::chk_nvm 
+mr_value	rule:mr_value:+1	na	
+tZQINIT	rule:tZQINIT:+1	killed	chk::chk_mode_zq 
+tZQCS	rule:tZQCS:+1	killed	chk::chk_mode_zq 
+zq_state	rule:zq_state:+1	killed	chk::chk_mode_zq 
+ap_busy	rule:ap_busy:+1	na	
+tRPpb	rule:tRPpb:+1	killed	chk::chk_bank_core 
+tRAS	rule:tRAS:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_mode_zq chk::chk_power 
+tRC	rule:tRC:+1	killed	chk::chk_bank_core 
+tFAW	rule:tFAW:+1	killed	chk::chk_bank_core 
+tRTP	rule:tRTP:+1	killed	chk::chk_bank_rw 
+BST_PRE	rule:BST_PRE:+1	killed	chk::chk_bank_rw 
+tRTW	rule:tRTW:+1	killed	chk::chk_bank_rw 
+bst_state	rule:bst_state:+1	na	
+tRP(NVM)	rule:tRP(NVM):+1	killed	chk::chk_bank_rw chk::chk_nvm 
+tRRD(NVM)	rule:tRRD(NVM):+1	killed	chk::chk_nvm 
+tRAS(NVM)	rule:tRAS(NVM):+1	killed	chk::chk_nvm 
+RD_ACT	rule:RD_ACT:+1	killed	chk::chk_nvm 
+tRFCab	rule:tRFCab:+1	killed	chk::chk_refresh 
+tREFW	rule:tREFW:+1	na	
+refpb_bank	rule:refpb_bank:+1	na	
+tXP	rule:tXP:+1	killed	chk::chk_power 
+tCKESR	rule:tCKESR:+1	killed	chk::chk_power 
+sr_entry	rule:sr_entry:+1	na	
+pd_nop	rule:pd_nop:+1	na	
+pd_exit_cs	rule:pd_exit_cs:+1	na	
+tDQSH	rule:tDQSH:+1	killed	chk::chk_data 
+tDSS	rule:tDSS:+1	killed	chk::chk_data 
+tWPRE	rule:tWPRE:+1	killed	chk::chk_data 
+tDS	rule:tDS:+1	killed	chk::chk_data 
+tDIPW	rule:tDIPW:+1	na	
+ow_busy	rule:ow_busy:+1	na	
+ow_state	rule:ow_state:+1	na	
+WL(NVM) min	param:WL(NVM):min:+1	killed	chk::chk_bank_rw chk::chk_cke chk::chk_mode_zq chk::chk_nvm chk::chk_power chk::chk_refresh 
+WL(SDRAM) min	param:WL(SDRAM):min:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_bank_rw chk::chk_cke chk::chk_clock_io chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tMRR min	param:tMRR:min:+1	killed	chk::chk_mode_zq 
+tINIT1 min	param:tINIT1:min:+1	killed	chk::chk_init 
+tINIT3 min	param:tINIT3:min:+1	killed	chk::chk_init 
+tIS min	param:tIS:min:+1	killed	chk::chk_clock_io 
+tISCKE min	param:tISCKE:min:+1	killed	chk::chk_bank_burst chk::chk_cke chk::chk_data chk::chk_mode_zq chk::chk_power chk::chk_refresh 
+tISb min	param:tISb:min:+1	killed	chk::chk_clock_io 
+tISCKEb min	param:tISCKEb:min:+1	killed	chk::chk_cke chk::chk_init 
+tIPW min	param:tIPW:min:+1	killed	chk::chk_clock_io 
+tDH min	param:tDH:min:+1	killed	chk::chk_data 
+tDQSS min	param:tDQSS:min:+1	killed	chk::chk_data 
+tDQSL min	param:tDQSL:min:+1	killed	chk::chk_data 
+tDSH min	param:tDSH:min:+1	killed	chk::chk_data 
+tWPST min	param:tWPST:min:+1	killed	chk::chk_data 
+tCH(abs) min	param:tCH(abs):min:+1	killed	chk::chk_clock_io 
+tCCD(NVM) min	param:tCCD(NVM):min:+1	killed	chk::chk_bank_rw 
+tWTR(NVM) min	param:tWTR(NVM):min:+1	killed	chk::chk_nvm 
+tXP(NVM) min	param:tXP(NVM):min:+1	killed	chk::chk_power 
+tZQCL min	param:tZQCL:min:+1	killed	chk::chk_mode_zq 
+tZQRESET min	param:tZQRESET:min:+1	killed	chk::chk_mode_zq 
+tRRD min	param:tRRD:min:+1	killed	chk::chk_bank_burst chk::chk_bank_core chk::chk_refresh 
+tCCD(S4) min	param:tCCD(S4):min:+1	killed	chk::chk_bank_burst chk::chk_bank_rw chk::chk_data 
+tRTP min	param:tRTP:min:+1	killed	chk::chk_bank_rw 
+tWTR min	param:tWTR:min:+1	killed	chk::chk_bank_rw chk::chk_mode_zq 
+tCKESR min	param:tCKESR:min:+1	killed	chk::chk_power 
+tDQSS max	param:tDQSS:max:+1	killed	chk::chk_data 
+tCKb max	param:tCKb:max:+1	killed	chk::chk_init 
+tRCD(Typ) min	param:tRCD(Typ):min:+1	killed	chk::chk_bank_core chk::chk_bank_rw chk::chk_data 
+tRPab4(Typ) min	param:tRPab4(Typ):min:+1	killed-stage2	exact::exact_clock_boundaries 
+tRCD(NVM) min	param:tRCD(NVM):min:+1	killed	chk::chk_bank_rw chk::chk_nvm 
+tRC(NVM) min	param:tRC(NVM):min:+1	killed	chk::chk_nvm 
+lit R	lit:R:+1	killed	chk::chk_refresh 
+tINIT2	rule:tINIT2:-1	killed	chk::chk_init 
+tINIT4	rule:tINIT4:-1	killed	chk::chk_init 
+tCKb	rule:tCKb:-1	na	
+tCH(abs)	rule:tCH(abs):-1	na	
+clock_stable	rule:clock_stable:-1	na	
+tISCKE	rule:tISCKE:-1	killed	chk::chk_cke 
+tIS	rule:tIS:-1	killed	chk::chk_clock_io 
+tIPW	rule:tIPW:-1	na	
+tMRR	rule:tMRR:-1	killed	chk::chk_mode_zq 
+MRW_seq	rule:MRW_seq:-1	killed	chk::chk_nvm 
+mr_value	rule:mr_value:-1	na	
+tZQINIT	rule:tZQINIT:-1	killed	chk::chk_mode_zq 
+tZQCS	rule:tZQCS:-1	killed	chk::chk_mode_zq 
+zq_state	rule:zq_state:-1	killed	chk::chk_mode_zq 
+ap_busy	rule:ap_busy:-1	na	
+tRPpb	rule:tRPpb:-1	killed	chk::chk_bank_core 
+tRAS	rule:tRAS:-1	killed	chk::chk_bank_core 
+tRC	rule:tRC:-1	killed	chk::chk_bank_core 
+tFAW	rule:tFAW:-1	killed	chk::chk_bank_core 
+tRTP	rule:tRTP:-1	killed	chk::chk_bank_rw 
+BST_PRE	rule:BST_PRE:-1	killed	chk::chk_bank_rw 
+tRTW	rule:tRTW:-1	killed	chk::chk_bank_rw 
+bst_state	rule:bst_state:-1	na	
+tRP(NVM)	rule:tRP(NVM):-1	killed	chk::chk_nvm 
+tRRD(NVM)	rule:tRRD(NVM):-1	killed	chk::chk_nvm 
+tRAS(NVM)	rule:tRAS(NVM):-1	killed	chk::chk_nvm 
+RD_ACT	rule:RD_ACT:-1	killed	chk::chk_nvm 
+tRFCab	rule:tRFCab:-1	killed	chk::chk_refresh 
+tREFW	rule:tREFW:-1	na	
+refpb_bank	rule:refpb_bank:-1	na	
+tXP	rule:tXP:-1	killed	chk::chk_power 
+tCKESR	rule:tCKESR:-1	killed	chk::chk_power 
+sr_entry	rule:sr_entry:-1	na	
+pd_nop	rule:pd_nop:-1	na	
+pd_exit_cs	rule:pd_exit_cs:-1	na	
+tDQSH	rule:tDQSH:-1	killed	chk::chk_data 
+tDSS	rule:tDSS:-1	killed	chk::chk_data 
+tWPRE	rule:tWPRE:-1	killed	chk::chk_data 
+tDS	rule:tDS:-1	killed	chk::chk_data 
+tDIPW	rule:tDIPW:-1	na	
+ow_busy	rule:ow_busy:-1	na	
+ow_state	rule:ow_state:-1	na	
+WL(NVM) min	param:WL(NVM):min:-1	survived	
+WL(SDRAM) min	param:WL(SDRAM):min:-1	survived	
+tMRR min	param:tMRR:min:-1	killed	chk::chk_mode_zq 
+tINIT1 min	param:tINIT1:min:-1	killed	chk::chk_init 
+tINIT3 min	param:tINIT3:min:-1	killed	chk::chk_init 
+tIS min	param:tIS:min:-1	killed	chk::chk_clock_io 
+tISCKE min	param:tISCKE:min:-1	killed	chk::chk_cke 
+tISb min	param:tISb:min:-1	killed	chk::chk_clock_io 
+tISCKEb min	param:tISCKEb:min:-1	killed	chk::chk_cke 
+tIPW min	param:tIPW:min:-1	killed	chk::chk_clock_io 
+tDH min	param:tDH:min:-1	killed	chk::chk_data 
+tDQSS min	param:tDQSS:min:-1	killed	chk::chk_data 
+tDQSL min	param:tDQSL:min:-1	killed	chk::chk_data 
+tDSH min	param:tDSH:min:-1	killed	chk::chk_data 
+tWPST min	param:tWPST:min:-1	killed	chk::chk_data 
+tCH(abs) min	param:tCH(abs):min:-1	survived	
+tCCD(NVM) min	param:tCCD(NVM):min:-1	killed	chk::chk_bank_rw 
+tWTR(NVM) min	param:tWTR(NVM):min:-1	killed	chk::chk_nvm 
+tXP(NVM) min	param:tXP(NVM):min:-1	survived	
+tZQCL min	param:tZQCL:min:-1	survived	
+tZQRESET min	param:tZQRESET:min:-1	survived	
+tRRD min	param:tRRD:min:-1	killed-stage2	exact::exact_clock_boundaries 
+tCCD(S4) min	param:tCCD(S4):min:-1	killed	chk::chk_bank_rw 
+tRTP min	param:tRTP:min:-1	survived	
+tWTR min	param:tWTR:min:-1	survived	
+tCKESR min	param:tCKESR:min:-1	killed	chk::chk_power 
+tDQSS max	param:tDQSS:max:-1	killed	chk::chk_data 
+tCKb max	param:tCKb:max:-1	killed	chk::chk_init 
+tRCD(Typ) min	param:tRCD(Typ):min:-1	killed-stage2	exact::exact_clock_boundaries 
+tRPab4(Typ) min	param:tRPab4(Typ):min:-1	killed-stage2	exact::exact_clock_boundaries 
+tRCD(NVM) min	param:tRCD(NVM):min:-1	killed	chk::chk_nvm 
+tRC(NVM) min	param:tRC(NVM):min:-1	killed	chk::chk_nvm 
+lit R	lit:R:-1	killed	chk::chk_refresh 

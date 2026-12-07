@@ -1,0 +1,131 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209B for internal use; the specification itself is not reproduced.
+# Addressing of JESD209B §2.2 Table 2 (p.3), transcribed from the rendered page. Four banks (BA0, BA1) for every density; A10/AP is the auto-precharge pin and is
+# never a column address bit. row_bits = number of row address pins used (A0..A(row_bits-1)); col_bits = number of column pins A0..A(col_bits-1) (all below A10);
+# col_a11 adds A11 as one more, most significant column bit (2 Gb x16 only). size check: 2^(row_bits + col_bits + col_a11 + 2 + log2(width)) = density in bits.
+
+unresolved = [
+  "Table 2 gives the 1 Gb x32 device two organisations (rows A0-A12 with columns A0-A9, or rows A0-A13 with columns A0-A8, 4 KByte or 2 KByte page; §2.2.1 mentions both). They are the variants 'a' and 'b' here.",
+  "Table 2 lists the 2 Gb x16 columns as 'A0-A9, A11': eleven column address bits with A11 as the most significant one (A10 is auto precharge).",
+  "§3 (p.10) prints the 2 Gb bit count as 1,147,483,648; §2.2 (p.2) and the addressing table give 2 Gb = 2,147,483,648 bits, used here.",
+]
+
+[meta]
+source = "JESD209B §2.2 Table 2 (p.3); §2 density list (p.2); §2.2.1 packages (p.4)"
+banks = 4
+
+[[geometry]]
+density_mbit = 64
+width = 16
+variant = "a"
+row_bits = 12
+col_bits = 8
+col_a11 = false
+trefi_us = 15.6
+
+[[geometry]]
+density_mbit = 128
+width = 16
+variant = "a"
+row_bits = 12
+col_bits = 9
+col_a11 = false
+trefi_us = 15.6
+
+[[geometry]]
+density_mbit = 256
+width = 16
+variant = "a"
+row_bits = 13
+col_bits = 9
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 512
+width = 16
+variant = "a"
+row_bits = 13
+col_bits = 10
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 1024
+width = 16
+variant = "a"
+row_bits = 14
+col_bits = 10
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 2048
+width = 16
+variant = "a"
+row_bits = 14
+col_bits = 10
+col_a11 = true
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 64
+width = 32
+variant = "a"
+row_bits = 11
+col_bits = 8
+col_a11 = false
+trefi_us = 15.6
+
+[[geometry]]
+density_mbit = 128
+width = 32
+variant = "a"
+row_bits = 12
+col_bits = 8
+col_a11 = false
+trefi_us = 15.6
+
+[[geometry]]
+density_mbit = 256
+width = 32
+variant = "a"
+row_bits = 12
+col_bits = 9
+col_a11 = false
+trefi_us = 15.6
+
+[[geometry]]
+density_mbit = 512
+width = 32
+variant = "a"
+row_bits = 13
+col_bits = 9
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 1024
+width = 32
+variant = "a"
+row_bits = 13
+col_bits = 10
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 1024
+width = 32
+variant = "b"
+row_bits = 14
+col_bits = 9
+col_a11 = false
+trefi_us = 7.8
+
+[[geometry]]
+density_mbit = 2048
+width = 32
+variant = "a"
+row_bits = 14
+col_bits = 10
+col_a11 = false
+trefi_us = 7.8

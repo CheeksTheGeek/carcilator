@@ -1,0 +1,20 @@
+# label|kind|spec ; limits of crates/avalon/src/{mm/check,st,credit}.rs offset by +-1 (`crate::lim`)
+MM waitrequestAllowance|lit|lit:mm_allowance
+MM maximum burstcount|lit|lit:mm_max_burst
+MM burst boundary (burstcount > 1)|lit|lit:mm_burst_one
+MM maximumPendingWriteTransactions|lit|lit:mm_max_pending_writes
+MM maximumPendingReadTransactions|lit|lit:mm_max_pending_reads
+MM minimumResponseLatency (read)|lit|lit:mm_min_resp_latency_rd
+MM minimumResponseLatency (write)|lit|lit:mm_min_resp_latency_wr
+MM timeout|lit|lit:mm_timeout
+ST readyLatency vs readyAllowance|lit|lit:st_ready_latency
+ST readyLatency / readyAllowance maximum (8)|lit|lit:st_ready_max
+ST readyAllowance window|lit|lit:st_ready_allowance
+ST timeout|lit|lit:st_timeout
+ST maxChannel|lit|lit:st_max_channel
+ST empty vs symbols|lit|lit:st_symbols
+CR credit value vs maxCredit|lit|lit:cr_max
+CR update with data at maxCredit|lit|lit:cr_max_update
+CR credit overflow|lit|lit:cr_max_overflow
+CR timeout|lit|lit:cr_timeout
+MM beginbursttransfer needed above burstcount 1|lit|lit:mm_beginburst_gt1

@@ -1,0 +1,10 @@
+[package]
+name = "pcievhost"
+description = "pcieVhost (PCIe 1.0a-6.0 link partner model) in Rust, built for Carcilator"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+version.workspace = true
+
+[dev-dependencies]
+pcie-rev = { path = "../pcie-rev" }
+pcievhost-cref = { path = "../pcievhost-cref" }

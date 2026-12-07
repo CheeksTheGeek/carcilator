@@ -1,0 +1,632 @@
+# label|sense of the +1 offset (min: +1 = tighter, max: +1 = looser)|DDR4_MUTATE spec without the delta
+tRCD|min|core:trcd
+tRP|min|core:trp
+tRAS|min|core:tras
+tRAS(max)|max|core:tras_max
+tRC|min|core:trc
+tRCD|min|rule:tRCD
+tRP|min|rule:tRP
+tRAS|min|rule:tRAS
+tRC|min|rule:tRC
+tRRD_S|min|rule:tRRD_S
+tRRD_L|min|rule:tRRD_L
+tFAW|min|rule:tFAW
+tCCD_S|min|rule:tCCD_S
+tCCD_L|min|rule:tCCD_L
+tWTR_S|min|rule:tWTR_S
+tWTR_L|min|rule:tWTR_L
+tRTW|min|rule:tRTW
+tRTP|min|rule:tRTP
+tWR|min|rule:tWR
+tDAL|min|rule:tDAL
+tMRD|min|rule:tMRD
+tMOD|min|rule:tMOD
+tRFC|min|rule:tRFC
+tXP|min|rule:tXP
+tACTPDEN|min|rule:tACTPDEN
+tPRPDEN|min|rule:tPRPDEN
+tREFPDEN|min|rule:tREFPDEN
+tMRSPDEN|min|rule:tMRSPDEN
+tRDPDEN|min|rule:tRDPDEN
+tWRPDEN|min|rule:tWRPDEN
+tWRAPDEN|min|rule:tWRAPDEN
+tWRPBC4DEN|min|rule:tWRPBC4DEN
+tWRAPBC4DEN|min|rule:tWRAPBC4DEN
+tRRD_S|min|param:tRRD_S:min
+tRRD_S|max|param:tRRD_S:max
+tRRD_L|min|param:tRRD_L:min
+tRRD_L|max|param:tRRD_L:max
+tFAW|min|param:tFAW:min
+tFAW|max|param:tFAW:max
+tCCD_S|min|param:tCCD_S:min
+tCCD_S|max|param:tCCD_S:max
+tCCD_L|min|param:tCCD_L:min
+tCCD_L|max|param:tCCD_L:max
+MR(tCCD_L)|min|param:tCCD_L:min
+MR(tCCD_L)|max|param:tCCD_L:max
+tWTR_S|min|param:tWTR_S:min
+tWTR_S|max|param:tWTR_S:max
+tWTR_L|min|param:tWTR_L:min
+tWTR_L|max|param:tWTR_L:max
+tRTP|min|param:tRTP:min
+tRTP|max|param:tRTP:max
+tWR|min|param:tWR:min
+tWR|max|param:tWR:max
+MR(WR)|min|param:tWR:min
+MR(WR)|max|param:tWR:max
+tDAL|min|param:tDAL(min):min
+tDAL|max|param:tDAL(min):max
+tMRD|min|param:tMRD:min
+tMRD|max|param:tMRD:max
+tMOD|min|param:tMOD:min
+tMOD|max|param:tMOD:max
+tRFC|min|param:tRFC1(min):min
+tRFC|max|param:tRFC1(min):max
+tRFC|min|param:tRFC2(min):min
+tRFC|max|param:tRFC2(min):max
+tRFC|min|param:tRFC4(min):min
+tRFC|max|param:tRFC4(min):max
+tXS|min|param:tXS:min
+tXS|max|param:tXS:max
+tXS_FAST|min|param:tXS_FAST(min):min
+tXS_FAST|max|param:tXS_FAST(min):max
+tXS_ABORT|min|param:tXS_ABORT(min):min
+tXS_ABORT|max|param:tXS_ABORT(min):max
+tXSDLL|min|param:tXSDLL:min
+tXSDLL|max|param:tXSDLL:max
+tCKESR|min|param:tCKESR:min
+tCKESR|max|param:tCKESR:max
+tCKSRE|min|param:tCKSRE:min
+tCKSRE|max|param:tCKSRE:max
+tCKSRX|min|param:tCKSRX:min
+tCKSRX|max|param:tCKSRX:max
+tCKE|min|param:tCKE:min
+tCKE|max|param:tCKE:max
+tPD|min|param:tPD:min
+tPD|max|param:tPD:max
+tXP|min|param:tXP:min
+tXP|max|param:tXP:max
+tCPDED|min|param:tCPDED:min
+tCPDED|max|param:tCPDED:max
+tACTPDEN|min|param:tACTPDEN:min
+tACTPDEN|max|param:tACTPDEN:max
+tPRPDEN|min|param:tPRPDEN:min
+tPRPDEN|max|param:tPRPDEN:max
+tREFPDEN|min|param:tREFPDEN:min
+tREFPDEN|max|param:tREFPDEN:max
+tMRSPDEN|min|param:tMRSPDEN:min
+tMRSPDEN|max|param:tMRSPDEN:max
+tRDPDEN|min|param:tRDPDEN:min
+tRDPDEN|max|param:tRDPDEN:max
+tWRPDEN|min|param:tWRPDEN:min
+tWRPDEN|max|param:tWRPDEN:max
+tWRAPDEN|min|param:tWRAPDEN:min
+tWRAPDEN|max|param:tWRAPDEN:max
+tWRPBC4DEN|min|param:tWRPBC4DEN:min
+tWRPBC4DEN|max|param:tWRPBC4DEN:max
+tWRAPBC4DEN|min|param:tWRAPBC4DEN:min
+tWRAPBC4DEN|max|param:tWRAPBC4DEN:max
+tZQinit|min|param:tZQinit:min
+tZQinit|max|param:tZQinit:max
+tZQoper|min|param:tZQoper:min
+tZQoper|max|param:tZQoper:max
+tZQCS|min|param:tZQCS:min
+tZQCS|max|param:tZQCS:max
+tDLLK|min|param:tDLLK:min
+tDLLK|max|param:tDLLK:max
+tXPR|min|param:tXPR:min
+tXPR|max|param:tXPR:max
+tCK(abs)|min|param:tJIT(per)_tot:min
+tCK(abs)|max|param:tJIT(per)_tot:max
+tCH(abs)|min|param:tCH(abs):min
+tCH(abs)|max|param:tCH(abs):max
+tCL(abs)|min|param:tCL(abs):min
+tCL(abs)|max|param:tCL(abs):max
+tIS|min|param:tIS(Vref):min
+tIS|max|param:tIS(Vref):max
+tIH|min|param:tIH(Vref):min
+tIH|max|param:tIH(Vref):max
+tIPW|min|param:tIPW:min
+tIPW|max|param:tIPW:max
+tDQSS|min|param:tDQSS:min
+tDQSS|max|param:tDQSS:max
+tDQSS|min|param:tDQSS2:min
+tDQSS|max|param:tDQSS2:max
+tDSS|min|param:tDSS:min
+tDSS|max|param:tDSS:max
+tDSH|min|param:tDSH:min
+tDSH|max|param:tDSH:max
+tDQSH|min|param:tDQSH:min
+tDQSH|max|param:tDQSH:max
+tDQSL|min|param:tDQSL:min
+tDQSL|max|param:tDQSL:max
+tWPRE|min|param:tWPRE:min
+tWPRE|max|param:tWPRE:max
+tWPRE|min|param:tWPRE2:min
+tWPRE|max|param:tWPRE2:max
+tWPST|min|param:tWPST:min
+tWPST|max|param:tWPST:max
+PL|min|param:PL:min
+PL|max|param:PL:max
+TdIVW|min|param:TdIVW:min
+TdIVW|max|param:TdIVW:max
+TdIPW|min|param:TdIPW:min
+TdIPW|max|param:TdIPW:max
+tDQS2DQ|min|param:tDQS2DQ:min
+tDQS2DQ|max|param:tDQS2DQ:max
+tDQ2DQ|min|param:tDQ2DQ:min
+tDQ2DQ|max|param:tDQ2DQ:max
+tDQSQ|min|param:tDQSQ:min
+tDQSQ|max|param:tDQSQ:max
+tQH|min|param:tQH:min
+tQH|max|param:tQH:max
+tPD(max)|max|lit:tPD_max
+tREFI(postpone)|max|lit:tREFI_postpone
+tREFI(burst)|max|lit:tREFI_burst
+tREFI(burst)|max|lit:tREFI_burst_win
+refresh pull-in clamp|min|lit:refresh_floor
+tCCD(2tCK preamble)|min|lit:tCCD_pre2
+INIT(no reset)|min|lit:init.reset_power_up
+INIT(RESET_n pulse)|min|lit:init.reset_pulse
+INIT(CKE low before RESET_n)|min|lit:init.cke_low_before_reset
+INIT(RESET_n to CKE)|min|lit:init.reset_to_cke
+INIT(clock stable)|min|lit:init.clock_cycles
+INIT(clock stable)|min|lit:init.clock_ps
+tVREFDQE|min|lit:tVREFDQE
+tVREFDQX|min|lit:tVREFDQX
+Vref_time|min|lit:Vref_time
+Rx mask VdIVW|max|lit:eye_vdivw_mv
+Rx mask slew|min|lit:eye_slew
+tCT_Enable|min|lit:tCT_Enable
+tMPX_LH|min|lit:tMPX_LH.min
+tMPX_LH|max|lit:tMPX_LH.max_slack
+tMPX_HH|min|lit:tMPX_HH
+tPGM|min|lit:tPGM
+tPGM_Exit|min|lit:tPGM_Exit
+tPGMPST|min|lit:tPGMPST
+PPR(sequence) tREFI/4|min|lit:ppr.trefi4
+CK(frequency change) tCKSRX|min|lit:freq.tcksrx
+tGEAR_setup|min|lit:tGEAR_setup
+tGEAR_hold|min|lit:tGEAR_hold
+tSYNC_GEAR|min|lit:tSYNC_GEAR
+tCMD_GEAR|min|lit:tCMD_GEAR
+tXPR_GEAR|min|lit:tXPR_GEAR
+tXS_GEAR|min|lit:tXS_GEAR
+tMOD_tCAL|min|lit:tMOD_tCAL
+tMRD_tCAL|min|lit:tMRD_tCAL
+ODTH|min|lit:ODTH4
+ODTH|min|lit:ODTH8
+ODT(MRS)|min|lit:odt_mrs.low
+ODT(power-down)|min|lit:tANPD
+tPAR_UNKNOWN|min|param:tPAR_UNKNOWN:min
+tPAR_UNKNOWN|max|param:tPAR_UNKNOWN:max
+tPAR_ALERT_ON|min|param:tPAR_ALERT_ON:min
+tPAR_ALERT_ON|max|param:tPAR_ALERT_ON:max
+tPAR_ALERT_PW|min|param:tPAR_ALERT_PW:min
+tPAR_ALERT_PW|max|param:tPAR_ALERT_PW:max
+tPAR_ALERT_RSP|min|param:tPAR_ALERT_RSP:min
+tPAR_ALERT_RSP|max|param:tPAR_ALERT_RSP:max
+tCKESR_PAR|min|param:tCKESR_PAR:min
+tCKESR_PAR|max|param:tCKESR_PAR:max
+tCKSRE_PAR|min|param:tCKSRE_PAR:min
+tCKSRE_PAR|max|param:tCKSRE_PAR:max
+tCRC_ALERT|min|param:tCRC_ALERT:min
+tCRC_ALERT|max|param:tCRC_ALERT:max
+tCRC_ALERT_PW|min|param:tCRC_ALERT_PW:min
+tCRC_ALERT_PW|max|param:tCRC_ALERT_PW:max
+tWR_CRC_DM|min|param:tWR_CRC_DM:min
+tWR_CRC_DM|max|param:tWR_CRC_DM:max
+tWTR_S_CRC_DM|min|param:tWTR_S_CRC_DM:min
+tWTR_S_CRC_DM|max|param:tWTR_S_CRC_DM:max
+tWTR_L_CRC_DM|min|param:tWTR_L_CRC_DM:min
+tWTR_L_CRC_DM|max|param:tWTR_L_CRC_DM:max
+tWLMRD|min|param:tWLMRD:min
+tWLMRD|max|param:tWLMRD:max
+tWLDQSEN|min|param:tWLDQSEN:min
+tWLDQSEN|max|param:tWLDQSEN:max
+tWLS|min|param:tWLS:min
+tWLS|max|param:tWLS:max
+tWLH|min|param:tWLH:min
+tWLH|max|param:tWLH:max
+tWLO|min|param:tWLO:min
+tWLO|max|param:tWLO:max
+tWLOE|min|param:tWLOE:min
+tWLOE|max|param:tWLOE:max
+tMPRR|min|param:tMPRR:min
+tMPRR|max|param:tMPRR:max
+tWR_MPR|min|param:tWR_MPR:min
+tWR_MPR|max|param:tWR_MPR:max
+tMRD_PDA|min|param:tMRD_PDA:min
+tMRD_PDA|max|param:tMRD_PDA:max
+tMOD_PDA|min|param:tMOD_PDA:min
+tMOD_PDA|max|param:tMOD_PDA:max
+tPDA_S|min|param:tPDA_S:min
+tPDA_S|max|param:tPDA_S:max
+tPDA_H|min|param:tPDA_H:min
+tPDA_H|max|param:tPDA_H:max
+tCAL|min|param:tCAL:min
+tCAL|max|param:tCAL:max
+tMRD_tCAL|min|param:tMRD_tCAL:min
+tMRD_tCAL|max|param:tMRD_tCAL:max
+tMOD_tCAL|min|param:tMOD_tCAL:min
+tMOD_tCAL|max|param:tMOD_tCAL:max
+tMPED|min|param:tMPED:min
+tMPED|max|param:tMPED:max
+tCKMPE|min|param:tCKMPE:min
+tCKMPE|max|param:tCKMPE:max
+tCKMPX|min|param:tCKMPX:min
+tCKMPX|max|param:tCKMPX:max
+tXMP|min|param:tXMP:min
+tXMP|max|param:tXMP:max
+tXMPDLL|min|param:tXMPDLL:min
+tXMPDLL|max|param:tXMPDLL:max
+tMPX_S|min|param:tMPX_S:min
+tMPX_S|max|param:tMPX_S:max
+tXPR_GEAR|min|param:tXPR_GEAR:min
+tXPR_GEAR|max|param:tXPR_GEAR:max
+tXS_GEAR|min|param:tXS_GEAR:min
+tXS_GEAR|max|param:tXS_GEAR:max
+tSYNC_GEAR|min|param:tSYNC_GEAR:min
+tSYNC_GEAR|max|param:tSYNC_GEAR:max
+tCMD_GEAR|min|param:tCMD_GEAR:min
+tCMD_GEAR|max|param:tCMD_GEAR:max
+tGEAR_setup|min|param:tGEAR_setup:min
+tGEAR_setup|max|param:tGEAR_setup:max
+tGEAR_hold|min|param:tGEAR_hold:min
+tGEAR_hold|max|param:tGEAR_hold:max
+tAONAS|min|param:tAONAS:min
+tAONAS|max|param:tAONAS:max
+tAOFAS|min|param:tAOFAS:min
+tAOFAS|max|param:tAOFAS:max
+tADC|min|param:tADC:min
+tADC|max|param:tADC:max
+tCK(DLL_OFF)|min|param:tCK(DLL_OFF):min
+tCK(DLL_OFF)|max|param:tCK(DLL_OFF):max
+tSDO|min|param:tSDO:min
+tSDO|max|param:tSDO:max
+tVREFDQE|min|param:tVREFDQE:min
+tVREFDQE|max|param:tVREFDQE:max
+tVREFDQX|min|param:tVREFDQX:min
+tVREFDQX|max|param:tVREFDQX:max
+Vref_time|min|param:Vref_time:min
+Vref_time|max|param:Vref_time:max
+tMPX_HH|min|param:tMPX_HH:min
+tMPX_HH|max|param:tMPX_HH:max
+tMPX_LH|min|param:tMPX_LH:min
+tMPX_LH|max|param:tMPX_LH:max
+tPGM|min|param:tPGM:min
+tPGM|max|param:tPGM:max
+tPGM_Exit|min|param:tPGM_Exit:min
+tPGM_Exit|max|param:tPGM_Exit:max
+tPGMPST|min|param:tPGMPST:min
+tPGMPST|max|param:tPGMPST:max
+tCT_Enable|min|param:tCT_Enable:min
+tCT_Enable|max|param:tCT_Enable:max
+tCT_Valid|min|param:tCT_Valid:min
+tCT_Valid|max|param:tCT_Valid:max
+tCT_IS|min|param:tCT_IS:min
+tCT_IS|max|param:tCT_IS:max
+use ca_parity.rs|min|param:PL:min@features/ca_parity.rs
+use ca_parity.rs|max|param:PL:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tCKESR:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tCKESR:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tCKESR_PAR:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tCKESR_PAR:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tCKSRE:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tCKSRE:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tCKSRE_PAR:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tCKSRE_PAR:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tJIT(per)_tot:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tJIT(per)_tot:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tMOD:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tMOD:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tMRD:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tMRD:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tPAR_ALERT_PW:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tPAR_ALERT_PW:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tPAR_ALERT_RSP:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tPAR_ALERT_RSP:max@features/ca_parity.rs
+use ca_parity.rs|min|param:tXP:min@features/ca_parity.rs
+use ca_parity.rs|max|param:tXP:max@features/ca_parity.rs
+use cal.rs|min|param:tCAL:min@features/cal.rs
+use cal.rs|max|param:tCAL:max@features/cal.rs
+use cal.rs|min|param:tMOD:min@features/cal.rs
+use cal.rs|max|param:tMOD:max@features/cal.rs
+use cal.rs|min|param:tMOD_tCAL:min@features/cal.rs
+use cal.rs|max|param:tMOD_tCAL:max@features/cal.rs
+use cal.rs|min|param:tMRD_tCAL:min@features/cal.rs
+use cal.rs|max|param:tMRD_tCAL:max@features/cal.rs
+use crc.rs|min|param:tCCD_S:min@features/crc.rs
+use crc.rs|max|param:tCCD_S:max@features/crc.rs
+use crc.rs|min|param:tCRC_ALERT:min@features/crc.rs
+use crc.rs|max|param:tCRC_ALERT:max@features/crc.rs
+use crc.rs|min|param:tCRC_ALERT_PW:min@features/crc.rs
+use crc.rs|max|param:tCRC_ALERT_PW:max@features/crc.rs
+use crc.rs|min|param:tWR_CRC_DM:min@features/crc.rs
+use crc.rs|max|param:tWR_CRC_DM:max@features/crc.rs
+use crc.rs|min|param:tWTR_L_CRC_DM:min@features/crc.rs
+use crc.rs|max|param:tWTR_L_CRC_DM:max@features/crc.rs
+use crc.rs|min|param:tWTR_S_CRC_DM:min@features/crc.rs
+use crc.rs|max|param:tWTR_S_CRC_DM:max@features/crc.rs
+use dll.rs|min|param:tCK(DLL_OFF):min@features/dll.rs
+use dll.rs|max|param:tCK(DLL_OFF):max@features/dll.rs
+use dll.rs|min|param:tDLLK:min@features/dll.rs
+use dll.rs|max|param:tDLLK:max@features/dll.rs
+use freq_change.rs|min|param:tCCD_L:min@features/freq_change.rs
+use freq_change.rs|max|param:tCCD_L:max@features/freq_change.rs
+use freq_change.rs|min|param:tJIT(per)_tot:min@features/freq_change.rs
+use freq_change.rs|max|param:tJIT(per)_tot:max@features/freq_change.rs
+use freq_change.rs|min|param:tRTP:min@features/freq_change.rs
+use freq_change.rs|max|param:tRTP:max@features/freq_change.rs
+use freq_change.rs|min|param:tWR:min@features/freq_change.rs
+use freq_change.rs|max|param:tWR:max@features/freq_change.rs
+use gear_down.rs|min|param:tCMD_GEAR:min@features/gear_down.rs
+use gear_down.rs|max|param:tCMD_GEAR:max@features/gear_down.rs
+use gear_down.rs|min|param:tDLLK:min@features/gear_down.rs
+use gear_down.rs|max|param:tDLLK:max@features/gear_down.rs
+use gear_down.rs|min|param:tGEAR_hold:min@features/gear_down.rs
+use gear_down.rs|max|param:tGEAR_hold:max@features/gear_down.rs
+use gear_down.rs|min|param:tGEAR_setup:min@features/gear_down.rs
+use gear_down.rs|max|param:tGEAR_setup:max@features/gear_down.rs
+use gear_down.rs|min|param:tMOD:min@features/gear_down.rs
+use gear_down.rs|max|param:tMOD:max@features/gear_down.rs
+use gear_down.rs|min|param:tSYNC_GEAR:min@features/gear_down.rs
+use gear_down.rs|max|param:tSYNC_GEAR:max@features/gear_down.rs
+use gear_down.rs|min|param:tXPR:min@features/gear_down.rs
+use gear_down.rs|max|param:tXPR:max@features/gear_down.rs
+use gear_down.rs|min|param:tXPR_GEAR:min@features/gear_down.rs
+use gear_down.rs|max|param:tXPR_GEAR:max@features/gear_down.rs
+use gear_down.rs|min|param:tXS:min@features/gear_down.rs
+use gear_down.rs|max|param:tXS:max@features/gear_down.rs
+use gear_down.rs|min|param:tXS_ABORT(min):min@features/gear_down.rs
+use gear_down.rs|max|param:tXS_ABORT(min):max@features/gear_down.rs
+use gear_down.rs|min|param:tXS_GEAR:min@features/gear_down.rs
+use gear_down.rs|max|param:tXS_GEAR:max@features/gear_down.rs
+use mpr.rs|min|param:tCCD_L:min@features/mpr.rs
+use mpr.rs|max|param:tCCD_L:max@features/mpr.rs
+use mpr.rs|min|param:tMPRR:min@features/mpr.rs
+use mpr.rs|max|param:tMPRR:max@features/mpr.rs
+use mpr.rs|min|param:tWR_MPR:min@features/mpr.rs
+use mpr.rs|max|param:tWR_MPR:max@features/mpr.rs
+use mpsm.rs|min|param:tCKMPE:min@features/mpsm.rs
+use mpsm.rs|max|param:tCKMPE:max@features/mpsm.rs
+use mpsm.rs|min|param:tCKMPX:min@features/mpsm.rs
+use mpsm.rs|max|param:tCKMPX:max@features/mpsm.rs
+use mpsm.rs|min|param:tJIT(per)_tot:min@features/mpsm.rs
+use mpsm.rs|max|param:tJIT(per)_tot:max@features/mpsm.rs
+use mpsm.rs|min|param:tMPED:min@features/mpsm.rs
+use mpsm.rs|max|param:tMPED:max@features/mpsm.rs
+use mpsm.rs|min|param:tMPX_S:min@features/mpsm.rs
+use mpsm.rs|max|param:tMPX_S:max@features/mpsm.rs
+use mpsm.rs|min|param:tXMP:min@features/mpsm.rs
+use mpsm.rs|max|param:tXMP:max@features/mpsm.rs
+use mpsm.rs|min|param:tXMPDLL:min@features/mpsm.rs
+use mpsm.rs|max|param:tXMPDLL:max@features/mpsm.rs
+use mpsm.rs|min|param:tXP:min@features/mpsm.rs
+use mpsm.rs|max|param:tXP:max@features/mpsm.rs
+use odt.rs|min|param:tADC:min@features/odt.rs
+use odt.rs|max|param:tADC:max@features/odt.rs
+use odt.rs|min|param:tAOFAS:min@features/odt.rs
+use odt.rs|max|param:tAOFAS:max@features/odt.rs
+use odt.rs|min|param:tAONAS:min@features/odt.rs
+use odt.rs|max|param:tAONAS:max@features/odt.rs
+use odt.rs|min|param:tCPDED:min@features/odt.rs
+use odt.rs|max|param:tCPDED:max@features/odt.rs
+use odt.rs|min|param:tMOD:min@features/odt.rs
+use odt.rs|max|param:tMOD:max@features/odt.rs
+use odt.rs|min|param:tXP:min@features/odt.rs
+use odt.rs|max|param:tXP:max@features/odt.rs
+use odt.rs|min|param:tXSDLL:min@features/odt.rs
+use odt.rs|max|param:tXSDLL:max@features/odt.rs
+use odt.rs|min|param:tZQCS:min@features/odt.rs
+use odt.rs|max|param:tZQCS:max@features/odt.rs
+use odt.rs|min|param:tZQinit:min@features/odt.rs
+use odt.rs|max|param:tZQinit:max@features/odt.rs
+use odt.rs|min|param:tZQoper:min@features/odt.rs
+use odt.rs|max|param:tZQoper:max@features/odt.rs
+use pda.rs|min|param:tMOD:min@features/pda.rs
+use pda.rs|max|param:tMOD:max@features/pda.rs
+use pda.rs|min|param:tMOD_PDA:min@features/pda.rs
+use pda.rs|max|param:tMOD_PDA:max@features/pda.rs
+use pda.rs|min|param:tMRD_PDA:min@features/pda.rs
+use pda.rs|max|param:tMRD_PDA:max@features/pda.rs
+use pda.rs|min|param:tPDA_H:min@features/pda.rs
+use pda.rs|max|param:tPDA_H:max@features/pda.rs
+use pda.rs|min|param:tPDA_S:min@features/pda.rs
+use pda.rs|max|param:tPDA_S:max@features/pda.rs
+use ppr.rs|min|param:tMOD:min@features/ppr.rs
+use ppr.rs|max|param:tMOD:max@features/ppr.rs
+use ppr.rs|min|param:tREFI1:min@features/ppr.rs
+use ppr.rs|max|param:tREFI1:max@features/ppr.rs
+use ppr.rs|min|param:tWR:min@features/ppr.rs
+use ppr.rs|max|param:tWR:max@features/ppr.rs
+use read_preamble_training.rs|min|param:tMOD:min@features/read_preamble_training.rs
+use read_preamble_training.rs|max|param:tMOD:max@features/read_preamble_training.rs
+use write_leveling.rs|min|param:tADC:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tADC:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tAONAS:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tAONAS:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tDQSH:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tDQSH:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tDQSL:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tDQSL:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tMOD:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tMOD:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tWLDQSEN:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tWLDQSEN:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tWLH:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tWLH:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tWLMRD:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tWLMRD:max@features/write_leveling.rs
+use write_leveling.rs|min|param:tWLS:min@features/write_leveling.rs
+use write_leveling.rs|max|param:tWLS:max@features/write_leveling.rs
+site device.rs:1237|min|param:TdIPW:min@device.rs:1237
+site device.rs:1237|max|param:TdIPW:max@device.rs:1237
+site device.rs:1236|min|param:TdIVW:min@device.rs:1236
+site device.rs:1236|max|param:TdIVW:max@device.rs:1236
+site device.rs:2188|min|param:tCCD_L:min@device.rs:2188
+site device.rs:2188|max|param:tCCD_L:max@device.rs:2188
+site device.rs:2870|min|param:tCCD_L:min@device.rs:2870
+site device.rs:2870|max|param:tCCD_L:max@device.rs:2870
+site device.rs:2187|min|param:tCCD_S:min@device.rs:2187
+site device.rs:2187|max|param:tCCD_S:max@device.rs:2187
+site device.rs:1572|min|param:tCH(abs):min@device.rs:1572
+site device.rs:1572|max|param:tCH(abs):max@device.rs:1572
+site device.rs:2994|min|param:tCKE:min@device.rs:2994
+site device.rs:2994|max|param:tCKE:max@device.rs:2994
+site device.rs:3065|min|param:tCKESR:min@device.rs:3065
+site device.rs:3065|max|param:tCKESR:max@device.rs:3065
+site device.rs:1489|min|param:tCKSRE:min@device.rs:1489
+site device.rs:1489|max|param:tCKSRE:max@device.rs:1489
+site device.rs:3074|min|param:tCKSRX:min@device.rs:3074
+site device.rs:3074|max|param:tCKSRX:max@device.rs:3074
+site device.rs:1481|min|param:tCL(abs):min@device.rs:1481
+site device.rs:1481|max|param:tCL(abs):max@device.rs:1481
+site device.rs:1777|min|param:tCPDED:min@device.rs:1777
+site device.rs:1777|max|param:tCPDED:max@device.rs:1777
+site device.rs:2741|min|param:tDLLK:min@device.rs:2741
+site device.rs:2741|max|param:tDLLK:max@device.rs:2741
+site device.rs:1156|min|param:tDQ2DQ:min@device.rs:1156
+site device.rs:1156|max|param:tDQ2DQ:max@device.rs:1156
+site device.rs:1155|min|param:tDQS2DQ:min@device.rs:1155
+site device.rs:1155|max|param:tDQS2DQ:max@device.rs:1155
+site device.rs:3268|min|param:tDQSH:min@device.rs:3268
+site device.rs:3268|max|param:tDQSH:max@device.rs:3268
+site device.rs:3269|min|param:tDQSL:min@device.rs:3269
+site device.rs:3269|max|param:tDQSL:max@device.rs:3269
+site device.rs:1157|min|param:tDQSQ:min@device.rs:1157
+site device.rs:1157|max|param:tDQSQ:max@device.rs:1157
+site device.rs:3264|min|param:tDQSS:min@device.rs:3264
+site device.rs:3264|max|param:tDQSS:max@device.rs:3264
+site device.rs:3261|min|param:tDQSS2:min@device.rs:3261
+site device.rs:3261|max|param:tDQSS2:max@device.rs:3261
+site device.rs:3262|min|param:tDQSS2:min@device.rs:3262
+site device.rs:3262|max|param:tDQSS2:max@device.rs:3262
+site device.rs:3267|min|param:tDSH:min@device.rs:3267
+site device.rs:3267|max|param:tDSH:max@device.rs:3267
+site device.rs:3266|min|param:tDSS:min@device.rs:3266
+site device.rs:3266|max|param:tDSS:max@device.rs:3266
+site device.rs:2131|min|param:tFAW:min@device.rs:2131
+site device.rs:2131|max|param:tFAW:max@device.rs:2131
+site device.rs:1071|min|param:tIH(Vref):min@device.rs:1071
+site device.rs:1071|max|param:tIH(Vref):max@device.rs:1071
+site device.rs:1072|min|param:tIPW:min@device.rs:1072
+site device.rs:1072|max|param:tIPW:max@device.rs:1072
+site device.rs:1625|min|param:tIS(Vref):min@device.rs:1625
+site device.rs:1625|max|param:tIS(Vref):max@device.rs:1625
+site device.rs:1409|min|param:tJIT(per)_tot:min@device.rs:1409
+site device.rs:1409|max|param:tJIT(per)_tot:max@device.rs:1409
+site device.rs:2004|min|param:tMOD:min@device.rs:2004
+site device.rs:2004|max|param:tMOD:max@device.rs:2004
+site device.rs:2663|min|param:tMRD:min@device.rs:2663
+site device.rs:2663|max|param:tMRD:max@device.rs:2663
+site device.rs:3038|min|param:tPD:min@device.rs:3038
+site device.rs:3038|max|param:tPD:max@device.rs:3038
+site device.rs:1158|min|param:tQH:min@device.rs:1158
+site device.rs:1158|max|param:tQH:max@device.rs:1158
+site device.rs:1716|min|param:tREFI1:min@device.rs:1716
+site device.rs:1716|max|param:tREFI1:max@device.rs:1716
+site device.rs:1754|min|param:tREFI1:min@device.rs:1754
+site device.rs:1754|max|param:tREFI1:max@device.rs:1754
+site device.rs:2589|min|param:tREFI1:min@device.rs:2589
+site device.rs:2589|max|param:tREFI1:max@device.rs:2589
+site device.rs:2609|min|param:tREFI1:min@device.rs:2609
+site device.rs:2609|max|param:tREFI1:max@device.rs:2609
+site device.rs:2109|min|param:tRRD_L:min@device.rs:2109
+site device.rs:2109|max|param:tRRD_L:max@device.rs:2109
+site device.rs:2108|min|param:tRRD_S:min@device.rs:2108
+site device.rs:2108|max|param:tRRD_S:max@device.rs:2108
+site device.rs:2535|min|param:tRTP:min@device.rs:2535
+site device.rs:2535|max|param:tRTP:max@device.rs:2535
+site device.rs:2801|min|param:tRTP:min@device.rs:2801
+site device.rs:2801|max|param:tRTP:max@device.rs:2801
+site device.rs:3234|min|param:tWPRE:min@device.rs:3234
+site device.rs:3234|max|param:tWPRE:max@device.rs:3234
+site device.rs:3232|min|param:tWPRE2:min@device.rs:3232
+site device.rs:3232|max|param:tWPRE2:max@device.rs:3232
+site device.rs:3117|min|param:tWPST:min@device.rs:3117
+site device.rs:3117|max|param:tWPST:max@device.rs:3117
+site device.rs:2547|min|param:tWR:min@device.rs:2547
+site device.rs:2547|max|param:tWR:max@device.rs:2547
+site device.rs:2797|min|param:tWR:min@device.rs:2797
+site device.rs:2797|max|param:tWR:max@device.rs:2797
+site device.rs:2501|min|param:tWR_CRC_DM:min@device.rs:2501
+site device.rs:2501|max|param:tWR_CRC_DM:max@device.rs:2501
+site device.rs:2244|min|param:tWTR_L:min@device.rs:2244
+site device.rs:2244|max|param:tWTR_L:max@device.rs:2244
+site device.rs:2246|min|param:tWTR_S:min@device.rs:2246
+site device.rs:2246|max|param:tWTR_S:max@device.rs:2246
+site device.rs:2069|min|param:tXP:min@device.rs:2069
+site device.rs:2069|max|param:tXP:max@device.rs:2069
+site device.rs:1920|min|param:tXPR:min@device.rs:1920
+site device.rs:1920|max|param:tXPR:max@device.rs:1920
+site device.rs:2016|min|param:tXS:min@device.rs:2016
+site device.rs:2016|max|param:tXS:max@device.rs:2016
+site device.rs:2017|min|param:tXSDLL:min@device.rs:2017
+site device.rs:2017|max|param:tXSDLL:max@device.rs:2017
+site device.rs:2969|min|param:tXSDLL:min@device.rs:2969
+site device.rs:2969|max|param:tXSDLL:max@device.rs:2969
+site device.rs:3093|min|param:tXSDLL:min@device.rs:3093
+site device.rs:3093|max|param:tXSDLL:max@device.rs:3093
+site device.rs:2019|min|param:tXS_ABORT(min):min@device.rs:2019
+site device.rs:2019|max|param:tXS_ABORT(min):max@device.rs:2019
+site device.rs:2018|min|param:tXS_FAST(min):min@device.rs:2018
+site device.rs:2018|max|param:tXS_FAST(min):max@device.rs:2018
+site device.rs:1734|min|param:tZQinit:min@device.rs:1734
+site device.rs:1734|max|param:tZQinit:max@device.rs:1734
+site features/ca_parity.rs:454|min|param:PL:min@features/ca_parity.rs:454
+site features/ca_parity.rs:454|max|param:PL:max@features/ca_parity.rs:454
+site features/ca_parity.rs:461|min|param:PL:min@features/ca_parity.rs:461
+site features/ca_parity.rs:461|max|param:PL:max@features/ca_parity.rs:461
+site features/ca_parity.rs:258|min|param:tPAR_ALERT_PW:min@features/ca_parity.rs:258
+site features/ca_parity.rs:258|max|param:tPAR_ALERT_PW:max@features/ca_parity.rs:258
+site features/ca_parity.rs:259|min|param:tPAR_ALERT_PW:min@features/ca_parity.rs:259
+site features/ca_parity.rs:259|max|param:tPAR_ALERT_PW:max@features/ca_parity.rs:259
+site features/cal.rs:90|min|param:tCAL:min@features/cal.rs:90
+site features/cal.rs:90|max|param:tCAL:max@features/cal.rs:90
+site features/cal.rs:130|min|param:tCAL:min@features/cal.rs:130
+site features/cal.rs:130|max|param:tCAL:max@features/cal.rs:130
+site features/crc.rs:437|min|param:tCRC_ALERT_PW:min@features/crc.rs:437
+site features/crc.rs:437|max|param:tCRC_ALERT_PW:max@features/crc.rs:437
+site features/crc.rs:438|min|param:tCRC_ALERT_PW:min@features/crc.rs:438
+site features/crc.rs:438|max|param:tCRC_ALERT_PW:max@features/crc.rs:438
+site features/freq_change.rs:77|min|param:tCCD_L:min@features/freq_change.rs:77
+site features/freq_change.rs:77|max|param:tCCD_L:max@features/freq_change.rs:77
+site features/freq_change.rs:79|min|param:tCCD_L:min@features/freq_change.rs:79
+site features/freq_change.rs:79|max|param:tCCD_L:max@features/freq_change.rs:79
+site features/freq_change.rs:72|min|param:tRTP:min@features/freq_change.rs:72
+site features/freq_change.rs:72|max|param:tRTP:max@features/freq_change.rs:72
+site features/freq_change.rs:73|min|param:tRTP:min@features/freq_change.rs:73
+site features/freq_change.rs:73|max|param:tRTP:max@features/freq_change.rs:73
+site features/gear_down.rs:341|min|param:tCMD_GEAR:min@features/gear_down.rs:341
+site features/gear_down.rs:341|max|param:tCMD_GEAR:max@features/gear_down.rs:341
+site features/gear_down.rs:486|min|param:tCMD_GEAR:min@features/gear_down.rs:486
+site features/gear_down.rs:486|max|param:tCMD_GEAR:max@features/gear_down.rs:486
+site features/gear_down.rs:341|min|param:tMOD:min@features/gear_down.rs:341
+site features/gear_down.rs:341|max|param:tMOD:max@features/gear_down.rs:341
+site features/gear_down.rs:486|min|param:tMOD:min@features/gear_down.rs:486
+site features/gear_down.rs:486|max|param:tMOD:max@features/gear_down.rs:486
+site features/mpr.rs:247|min|param:tMPRR:min@features/mpr.rs:247
+site features/mpr.rs:247|max|param:tMPRR:max@features/mpr.rs:247
+site features/mpr.rs:275|min|param:tMPRR:min@features/mpr.rs:275
+site features/mpr.rs:275|max|param:tMPRR:max@features/mpr.rs:275
+site features/mpsm.rs:122|min|param:tCKMPE:min@features/mpsm.rs:122
+site features/mpsm.rs:122|max|param:tCKMPE:max@features/mpsm.rs:122
+site features/mpsm.rs:185|min|param:tCKMPE:min@features/mpsm.rs:185
+site features/mpsm.rs:185|max|param:tCKMPE:max@features/mpsm.rs:185
+site features/odt.rs:386|min|param:tMOD:min@features/odt.rs:386
+site features/odt.rs:386|max|param:tMOD:max@features/odt.rs:386
+site features/odt.rs:451|min|param:tMOD:min@features/odt.rs:451
+site features/odt.rs:451|max|param:tMOD:max@features/odt.rs:451
+site features/ppr.rs:343|min|param:tMOD:min@features/ppr.rs:343
+site features/ppr.rs:343|max|param:tMOD:max@features/ppr.rs:343
+site features/ppr.rs:510|min|param:tMOD:min@features/ppr.rs:510
+site features/ppr.rs:510|max|param:tMOD:max@features/ppr.rs:510
+site features/ppr.rs:304|min|param:tREFI1:min@features/ppr.rs:304
+site features/ppr.rs:304|max|param:tREFI1:max@features/ppr.rs:304
+site features/ppr.rs:677|min|param:tREFI1:min@features/ppr.rs:677
+site features/ppr.rs:677|max|param:tREFI1:max@features/ppr.rs:677
+site features/ppr.rs:292|min|param:tWR:min@features/ppr.rs:292
+site features/ppr.rs:292|max|param:tWR:max@features/ppr.rs:292
+site features/ppr.rs:628|min|param:tWR:min@features/ppr.rs:628
+site features/ppr.rs:628|max|param:tWR:max@features/ppr.rs:628

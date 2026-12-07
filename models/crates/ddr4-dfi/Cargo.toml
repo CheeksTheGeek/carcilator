@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ddr4-dfi"
+description = "DFI layer for DDR4: DFI types and timing, a DFI PHY model (DFI to DRAM pin events for crates/ddr4), a DFI-level fast memory and the DFI protocol checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ddr4 = { path = "../ddr4" }
+
+[features]
+# Test-only limit offsets (src/mutation.rs, tools/dfi/mutate.sh MODE=ddr4). Never enable in a normal build.
+mutation = []

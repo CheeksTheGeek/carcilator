@@ -1,0 +1,784 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-4C for internal use; the specification itself is not reproduced.
+#
+# DDR4 mode registers MR0-MR6 (JESD79-4C §3.5 Tables 13-34, printed pp.18-28), MR3 programming
+# (§4.10.2 Table 44, p.43), MPR (§3.5 Table 25 p.23-24, §4.10 Tables 45-58 pp.43-54).
+# Printed page N = PDF page N+8; the "Page N" line in the pdftotext output is a page HEADER.
+# Encodings: `code` lists the bit values in the order given by the field's `bits` list (first bit
+# listed = leftmost). Each mr.field has `bits` (address pins, MSB first as printed in the spec),
+# `name`, optional `note`, and `encoding` = array of {code, meaning} (same structure as
+# [[mr.field.encoding]]). Every MR also carries the three common fields BG1 / MR Select / A17.
+
+[meta]
+src = "JESD79-4C §3.4, §3.5 (Tables 13-34), §4.10 (Tables 44-58)"
+mr7 = "DRAM must ignore any access to MR7; bit settings in MR7 may have no effect (§3.5 p.28)."
+mr_select_note = "MR select = {BG0, BA1, BA0}; BG1 must be 0 during MRS. Code 111 is reserved for register control words (RCW); the DRAM ignores an MRS with BG0,BA1,BA0 = 111 and does not respond. Entering an RFU MR code leaves DRAM operation undefined."
+
+[mr_select]
+bits = ["BG0", "BA1", "BA0"]
+encoding = [
+  {code = "000", meaning = "MR0"},
+  {code = "001", meaning = "MR1"},
+  {code = "010", meaning = "MR2"},
+  {code = "011", meaning = "MR3"},
+  {code = "100", meaning = "MR4"},
+  {code = "101", meaning = "MR5"},
+  {code = "110", meaning = "MR6"},
+  {code = "111", meaning = "RCW (register control word); DRAM ignores the MRS (MR1 table labels it RCW3, the others RCW1; footnote text is identical)"},
+]
+
+# ============================================================ MR0
+[[mr]]
+index = 0
+name = "Mode Register 0"
+src = "JESD79-4C §3.5 Table 13 (p.18)"
+select = "000"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 000 selects MR0"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "WR and RTP"
+bits = ["A13", "A11", "A10", "A9"]
+note = "Write recovery and read-to-precharge for auto precharge, cycles (Table 14, p.18). WRmin in clocks is computed per §13.5 rounding; the programmed WR must be >= WRmin; it is combined with tRP to give tDAL. A13 is optional for 4Gb devices (WR/RTP of 26/13 needs A13). Actual write recovery timing is in the AC table."
+encoding = [
+  {code = "0000", meaning = "WR=10, RTP=5"},
+  {code = "0001", meaning = "WR=12, RTP=6"},
+  {code = "0010", meaning = "WR=14, RTP=7"},
+  {code = "0011", meaning = "WR=16, RTP=8"},
+  {code = "0100", meaning = "WR=18, RTP=9"},
+  {code = "0101", meaning = "WR=20, RTP=10"},
+  {code = "0110", meaning = "WR=24, RTP=12"},
+  {code = "0111", meaning = "WR=22, RTP=11"},
+  {code = "1000", meaning = "WR=26, RTP=13"},
+  {code = "1001", meaning = "Reserved"},
+  {code = "1010", meaning = "Reserved"},
+  {code = "1011", meaning = "Reserved"},
+  {code = "1100", meaning = "Reserved"},
+  {code = "1101", meaning = "Reserved"},
+  {code = "1110", meaning = "Reserved"},
+  {code = "1111", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "DLL Reset"
+bits = ["A8"]
+encoding = [{code = "0", meaning = "No"}, {code = "1", meaning = "Yes"}]
+
+[[mr.field]]
+name = "TM (test mode)"
+bits = ["A7"]
+encoding = [{code = "0", meaning = "Normal"}, {code = "1", meaning = "Test"}]
+
+[[mr.field]]
+name = "CAS Latency"
+bits = ["A12", "A6", "A5", "A4", "A2"]
+note = "Table 15 (p.19). Only shows encodings; supported CL per speed bin. CL via A12 is optional for 4Gb devices. Codes not listed below (A12=1 with A6A5A4A2 >= 1001, i.e. 11001..11111) are not shown in the table."
+encoding = [
+  {code = "00000", meaning = "CL 9"},
+  {code = "00001", meaning = "CL 10"},
+  {code = "00010", meaning = "CL 11"},
+  {code = "00011", meaning = "CL 12"},
+  {code = "00100", meaning = "CL 13"},
+  {code = "00101", meaning = "CL 14"},
+  {code = "00110", meaning = "CL 15"},
+  {code = "00111", meaning = "CL 16"},
+  {code = "01000", meaning = "CL 18"},
+  {code = "01001", meaning = "CL 20"},
+  {code = "01010", meaning = "CL 22"},
+  {code = "01011", meaning = "CL 24"},
+  {code = "01100", meaning = "CL 23"},
+  {code = "01101", meaning = "CL 17"},
+  {code = "01110", meaning = "CL 19"},
+  {code = "01111", meaning = "CL 21"},
+  {code = "10000", meaning = "CL 25"},
+  {code = "10001", meaning = "CL 26"},
+  {code = "10010", meaning = "CL 27 (only 3DS available)"},
+  {code = "10011", meaning = "CL 28"},
+  {code = "10100", meaning = "reserved for CL 29"},
+  {code = "10101", meaning = "CL 30"},
+  {code = "10110", meaning = "reserved for CL 31"},
+  {code = "10111", meaning = "CL 32"},
+  {code = "11000", meaning = "reserved"},
+]
+
+[[mr.field]]
+name = "Read Burst Type"
+bits = ["A3"]
+encoding = [{code = "0", meaning = "Sequential"}, {code = "1", meaning = "Interleave"}]
+
+[[mr.field]]
+name = "Burst Length"
+bits = ["A1", "A0"]
+encoding = [
+  {code = "00", meaning = "BL8 fixed (BL8MRS)"},
+  {code = "01", meaning = "BC4 or BL8 on the fly (BC4OTF / BL8OTF)"},
+  {code = "10", meaning = "BC4 fixed (BC4MRS)"},
+  {code = "11", meaning = "Reserved"},
+]
+
+# ============================================================ MR1
+[[mr]]
+index = 1
+name = "Mode Register 1"
+src = "JESD79-4C §3.5 Table 16 (p.20), Tables 17-18"
+select = "001"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 001 selects MR1"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "Rx CTLE control"
+bits = ["A13", "A6", "A5"]
+note = "default is the vendor-optimized setting"
+encoding = [
+  {code = "000", meaning = "Vendor optimized setting (default)"},
+  {code = "001", meaning = "vendor defined"},
+  {code = "010", meaning = "vendor defined"},
+  {code = "011", meaning = "vendor defined"},
+  {code = "100", meaning = "vendor defined"},
+  {code = "101", meaning = "vendor defined"},
+  {code = "110", meaning = "vendor defined"},
+  {code = "111", meaning = "vendor defined"},
+]
+
+[[mr.field]]
+name = "Qoff"
+bits = ["A12"]
+note = "outputs disabled means DQs, DQS_t and DQS_c"
+encoding = [{code = "0", meaning = "Output buffer enabled"}, {code = "1", meaning = "Output buffer disabled"}]
+
+[[mr.field]]
+name = "TDQS enable"
+bits = ["A11"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "RTT_NOM"
+bits = ["A10", "A9", "A8"]
+note = "Table 17 (p.20)"
+encoding = [
+  {code = "000", meaning = "RTT_NOM disabled"},
+  {code = "001", meaning = "RZQ/4"},
+  {code = "010", meaning = "RZQ/2"},
+  {code = "011", meaning = "RZQ/6"},
+  {code = "100", meaning = "RZQ/1"},
+  {code = "101", meaning = "RZQ/5"},
+  {code = "110", meaning = "RZQ/3"},
+  {code = "111", meaning = "RZQ/7"},
+]
+
+[[mr.field]]
+name = "Write Leveling Enable"
+bits = ["A7"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Additive Latency"
+bits = ["A4", "A3"]
+encoding = [
+  {code = "00", meaning = "0 (AL disabled)"},
+  {code = "01", meaning = "CL-1"},
+  {code = "10", meaning = "CL-2"},
+  {code = "11", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "Output Driver Impedance Control"
+bits = ["A2", "A1"]
+note = "Table 18 (p.20)"
+encoding = [
+  {code = "00", meaning = "RZQ/7"},
+  {code = "01", meaning = "RZQ/5"},
+  {code = "10", meaning = "Reserved"},
+  {code = "11", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "DLL Enable"
+bits = ["A0"]
+note = "footnote: the sense is reversed relative to the earlier generation's encoding; here 0 = disable, 1 = enable"
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+# ============================================================ MR2
+[[mr]]
+index = 2
+name = "Mode Register 2"
+src = "JESD79-4C §3.5 Table 19 (p.21), Tables 20-21"
+select = "010"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 010 selects MR2"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A13"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "Write CRC"
+bits = ["A12"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "RTT_WR"
+bits = ["A11", "A10", "A9"]
+note = "Table 20 (p.21)"
+encoding = [
+  {code = "000", meaning = "Dynamic ODT off"},
+  {code = "001", meaning = "RZQ/2"},
+  {code = "010", meaning = "RZQ/1"},
+  {code = "011", meaning = "Hi-Z"},
+  {code = "100", meaning = "RZQ/3"},
+  {code = "101", meaning = "Reserved"},
+  {code = "110", meaning = "Reserved"},
+  {code = "111", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "RFU"
+bits = ["A8", "A2"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "Low Power Auto Self Refresh (LP ASR)"
+bits = ["A7", "A6"]
+encoding = [
+  {code = "00", meaning = "Manual mode, normal operating temperature range"},
+  {code = "01", meaning = "Manual mode, reduced operating temperature range"},
+  {code = "10", meaning = "Manual mode, extended operating temperature range"},
+  {code = "11", meaning = "ASR mode (auto self refresh)"},
+]
+
+[[mr.field]]
+name = "CAS Write Latency (CWL)"
+bits = ["A5", "A4", "A3"]
+note = "Table 21 (p.21). Data rates in MT/s. For the 2 tCK write preamble (valid for DDR4-2400/2666/2933/3200 only) the 2nd set needs no additional CWL. 1st set / 2nd set columns are as printed; blank cells mean the code is not used for that preamble/set."
+encoding = [
+  {code = "000", meaning = "CWL 9: 1tCK preamble 1st set 1600"},
+  {code = "001", meaning = "CWL 10: 1tCK preamble 1st set 1866"},
+  {code = "010", meaning = "CWL 11: 1tCK 1st set 2133; 1tCK 2nd set 1600"},
+  {code = "011", meaning = "CWL 12: 1tCK 1st set 2400; 1tCK 2nd set 1866"},
+  {code = "100", meaning = "CWL 14: 1tCK 1st set 2666; 1tCK 2nd set 2133; 2tCK 1st set 2400"},
+  {code = "101", meaning = "CWL 16: 1tCK 1st set 2933/3200; 1tCK 2nd set 2400; 2tCK 1st set 2666; 2tCK 2nd set 2400"},
+  {code = "110", meaning = "CWL 18: 1tCK 2nd set 2666; 2tCK 1st set 2933/3200; 2tCK 2nd set 2666"},
+  {code = "111", meaning = "CWL 20: 1tCK 2nd set 2933/3200; 2tCK 2nd set 2933/3200"},
+]
+
+[[mr.field]]
+name = "RFU"
+bits = ["A1", "A0"]
+note = "must be programmed to 0 during MRS"
+
+# ============================================================ MR3
+[[mr]]
+index = 3
+name = "Mode Register 3"
+src = "JESD79-4C §3.5 Table 22 (p.22), Tables 23-24; §4.10.2 Table 44 (p.43)"
+select = "011"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 011 selects MR3 (MR3 is written with CS_n,RAS_n,CAS_n,WE_n low, ACT_n high, BG0/BG1 low, BA0/BA1 high per §4.10.2)"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A13"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MPR Read Format"
+bits = ["A12", "A11"]
+encoding = [
+  {code = "00", meaning = "Serial"},
+  {code = "01", meaning = "Parallel"},
+  {code = "10", meaning = "Staggered"},
+  {code = "11", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "Write CMD Latency when CRC and DM are both enabled"
+bits = ["A10", "A9"]
+note = "Table 24 (p.22): <=1600 MT/s uses 4nCK; >1600 and <=2666 uses 5nCK; >2666 and <=3200 uses 6nCK; no other value is allowed in each range."
+encoding = [
+  {code = "00", meaning = "4nCK (data rate 1600)"},
+  {code = "01", meaning = "5nCK (1866, 2133, 2400, 2666)"},
+  {code = "10", meaning = "6nCK (2933, 3200)"},
+  {code = "11", meaning = "RFU"},
+]
+
+[[mr.field]]
+name = "Fine Granularity Refresh Mode"
+bits = ["A8", "A7", "A6"]
+note = "Table 23 (p.22)"
+encoding = [
+  {code = "000", meaning = "Normal (fixed 1x)"},
+  {code = "001", meaning = "Fixed 2x"},
+  {code = "010", meaning = "Fixed 4x"},
+  {code = "011", meaning = "Reserved"},
+  {code = "100", meaning = "Reserved"},
+  {code = "101", meaning = "Enable on the fly 2x"},
+  {code = "110", meaning = "Enable on the fly 4x"},
+  {code = "111", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "Temperature sensor readout"
+bits = ["A5"]
+note = "1: DRAM updates the temperature sensor status bits in MPR page 2 MPR0 [4:3], data guaranteed no older than 32 ms at the time of the MPR read; 0: updates disabled"
+encoding = [{code = "0", meaning = "Disabled"}, {code = "1", meaning = "Enabled"}]
+
+[[mr.field]]
+name = "Per DRAM Addressability"
+bits = ["A4"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Geardown Mode"
+bits = ["A3"]
+encoding = [{code = "0", meaning = "1/2 rate"}, {code = "1", meaning = "1/4 rate"}]
+
+[[mr.field]]
+name = "MPR Operation"
+bits = ["A2"]
+note = "1 redirects all reads/writes to the MPR; only MRS, RD, RDA, WR, WRA, DES, REF and reset are accepted while enabled (§4.10.1)"
+encoding = [{code = "0", meaning = "Normal"}, {code = "1", meaning = "Dataflow from/to MPR"}]
+
+[[mr.field]]
+name = "MPR Page Selection"
+bits = ["A1", "A0"]
+encoding = [
+  {code = "00", meaning = "Page 0"},
+  {code = "01", meaning = "Page 1"},
+  {code = "10", meaning = "Page 2"},
+  {code = "11", meaning = "Page 3"},
+]
+
+# ============================================================ MR4
+[[mr]]
+index = 4
+name = "Mode Register 4"
+src = "JESD79-4C §3.5 Table 26 (p.25), Table 27"
+select = "100"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 100 selects MR4"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "hPPR"
+bits = ["A13"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Write Preamble"
+bits = ["A12"]
+encoding = [{code = "0", meaning = "1 nCK"}, {code = "1", meaning = "2 nCK"}]
+
+[[mr.field]]
+name = "Read Preamble"
+bits = ["A11"]
+encoding = [{code = "0", meaning = "1 nCK"}, {code = "1", meaning = "2 nCK"}]
+
+[[mr.field]]
+name = "Read Preamble Training Mode"
+bits = ["A10"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Self Refresh Abort"
+bits = ["A9"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "CS to CMD/ADDR Latency Mode (CAL)"
+bits = ["A8", "A7", "A6"]
+note = "Table 27 (p.25), cycles"
+encoding = [
+  {code = "000", meaning = "Disable"},
+  {code = "001", meaning = "3"},
+  {code = "010", meaning = "4"},
+  {code = "011", meaning = "5"},
+  {code = "100", meaning = "6"},
+  {code = "101", meaning = "8"},
+  {code = "110", meaning = "Reserved"},
+  {code = "111", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "sPPR"
+bits = ["A5"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Internal Vref Monitor"
+bits = ["A4"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Temperature Controlled Refresh Mode"
+bits = ["A3"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Temperature Controlled Refresh Range"
+bits = ["A2"]
+encoding = [{code = "0", meaning = "Normal"}, {code = "1", meaning = "Extended"}]
+
+[[mr.field]]
+name = "Maximum Power Down Mode"
+bits = ["A1"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "RFU"
+bits = ["A0"]
+note = "must be programmed to 0 during MRS"
+
+# ============================================================ MR5
+[[mr]]
+index = 5
+name = "Mode Register 5"
+src = "JESD79-4C §3.5 Table 28 (p.26), Tables 29-30"
+select = "101"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 101 selects MR5"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A13"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "Read DBI"
+bits = ["A12"]
+note = "ignored by the DRAM during MPR reads (DBI not allowed in MPR reads, §4.10.3)"
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Write DBI"
+bits = ["A11"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "Data Mask"
+bits = ["A10"]
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "CA parity Persistent Error"
+bits = ["A9"]
+note = "table prints '0 = Disable1 = Enable' (spacing garbled in source; interpreted as 0 disable, 1 enable)"
+encoding = [{code = "0", meaning = "Disable"}, {code = "1", meaning = "Enable"}]
+
+[[mr.field]]
+name = "RTT_PARK"
+bits = ["A8", "A7", "A6"]
+note = "Table 29 (p.26)"
+encoding = [
+  {code = "000", meaning = "RTT_PARK disabled"},
+  {code = "001", meaning = "RZQ/4"},
+  {code = "010", meaning = "RZQ/2"},
+  {code = "011", meaning = "RZQ/6"},
+  {code = "100", meaning = "RZQ/1"},
+  {code = "101", meaning = "RZQ/5"},
+  {code = "110", meaning = "RZQ/3"},
+  {code = "111", meaning = "RZQ/7"},
+]
+
+[[mr.field]]
+name = "ODT Input Buffer during Power Down mode"
+bits = ["A5"]
+note = "ignored when RTT_NOM is disabled in MR1"
+encoding = [{code = "0", meaning = "ODT input buffer activated"}, {code = "1", meaning = "ODT input buffer deactivated"}]
+
+[[mr.field]]
+name = "C/A Parity Error Status"
+bits = ["A4"]
+encoding = [{code = "0", meaning = "Clear"}, {code = "1", meaning = "Error"}]
+
+[[mr.field]]
+name = "CRC Error Clear"
+bits = ["A3"]
+encoding = [{code = "0", meaning = "Clear"}, {code = "1", meaning = "Error"}]
+
+[[mr.field]]
+name = "C/A Parity Latency Mode"
+bits = ["A2", "A1", "A0"]
+note = "Table 30 (p.26); the parity latency must be programmed per the speed-grade timing table"
+encoding = [
+  {code = "000", meaning = "Disable"},
+  {code = "001", meaning = "PL=4 (speed bins 1600, 1866, 2133)"},
+  {code = "010", meaning = "PL=5 (2400, 2666)"},
+  {code = "011", meaning = "PL=6 (2933, 3200)"},
+  {code = "100", meaning = "PL=8 (speed bin RFU)"},
+  {code = "101", meaning = "Reserved"},
+  {code = "110", meaning = "Reserved"},
+  {code = "111", meaning = "Reserved"},
+]
+
+# ============================================================ MR6
+[[mr]]
+index = 6
+name = "Mode Register 6"
+src = "JESD79-4C §3.5 Table 31 (p.27), Tables 32-34 (pp.27-28)"
+select = "110"
+
+[[mr.field]]
+name = "RFU"
+bits = ["BG1"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "MR Select"
+bits = ["BG0", "BA1", "BA0"]
+note = "see [mr_select]; value 110 selects MR6"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A17"]
+note = "must be programmed to 0 during MRS"
+
+[[mr.field]]
+name = "RFU"
+bits = ["A13", "A9", "A8"]
+note = "listed RFU; the table gives no required value"
+
+[[mr.field]]
+name = "tCCD_L"
+bits = ["A12", "A11", "A10"]
+note = "Table 32 (p.27). tCCD_L/tDLLK must be programmed per the AC table for the operating frequency. tDLLKmin in nCK."
+encoding = [
+  {code = "000", meaning = "tCCD_L min 4 nCK; tDLLK 597; data rate <= 1333 Mbps"},
+  {code = "001", meaning = "tCCD_L min 5 nCK; tDLLK 597; 1333 < rate <= 1866 (1600/1866)"},
+  {code = "010", meaning = "tCCD_L min 6 nCK; tDLLK 768; 1866 < rate <= 2400 (2133/2400)"},
+  {code = "011", meaning = "tCCD_L min 7 nCK; tDLLK 1024; 2400 < rate <= 2666 (2666)"},
+  {code = "100", meaning = "tCCD_L min 8 nCK; tDLLK 1024; 2666 < rate <= 3200 (2933/3200)"},
+  {code = "101", meaning = "Reserved"},
+  {code = "110", meaning = "Reserved"},
+  {code = "111", meaning = "Reserved"},
+]
+
+[[mr.field]]
+name = "VrefDQ Training Enable"
+bits = ["A7"]
+encoding = [{code = "0", meaning = "Disable (normal operation mode)"}, {code = "1", meaning = "Enable (training mode)"}]
+
+[[mr.field]]
+name = "VrefDQ Training Range"
+bits = ["A6"]
+note = "Table 33 (p.28)"
+encoding = [{code = "0", meaning = "Range 1"}, {code = "1", meaning = "Range 2"}]
+
+[[mr.field]]
+name = "VrefDQ Training Value"
+bits = ["A5", "A4", "A3", "A2", "A1", "A0"]
+note = "Table 34 (p.28). Percent of VDDQ. Range1 = 60.00% + 0.65% * n; Range2 = 45.00% + 0.65% * n, where n = code as integer 0..50 (formula derived from, and checked against, the printed table; all 51 rows listed in `table`). Codes 110011 (n=51) through 111111 are reserved for both ranges."
+encoding = [
+  {code = "110011-111111", meaning = "Reserved (both ranges)"},
+]
+table_format = "code:range1_percent/range2_percent"
+table = ["000000:60.00/45.00", "000001:60.65/45.65", "000010:61.30/46.30", "000011:61.95/46.95", "000100:62.60/47.60", "000101:63.25/48.25", "000110:63.90/48.90", "000111:64.55/49.55", "001000:65.20/50.20", "001001:65.85/50.85", "001010:66.50/51.50", "001011:67.15/52.15", "001100:67.80/52.80", "001101:68.45/53.45", "001110:69.10/54.10", "001111:69.75/54.75", "010000:70.40/55.40", "010001:71.05/56.05", "010010:71.70/56.70", "010011:72.35/57.35", "010100:73.00/58.00", "010101:73.65/58.65", "010110:74.30/59.30", "010111:74.95/59.95", "011000:75.60/60.60", "011001:76.25/61.25", "011010:76.90/61.90", "011011:77.55/62.55", "011100:78.20/63.20", "011101:78.85/63.85", "011110:79.50/64.50", "011111:80.15/65.15", "100000:80.80/65.80", "100001:81.45/66.45", "100010:82.10/67.10", "100011:82.75/67.75", "100100:83.40/68.40", "100101:84.05/69.05", "100110:84.70/69.70", "100111:85.35/70.35", "101000:86.00/71.00", "101001:86.65/71.65", "101010:87.30/72.30", "101011:87.95/72.95", "101100:88.60/73.60", "101101:89.25/74.25", "101110:89.90/74.90", "101111:90.55/75.55", "110000:91.20/76.20", "110001:91.85/76.85", "110010:92.50/77.50"]
+
+# ============================================================ MRS access rules
+[access_rules]
+src = "JESD79-4C §3.4.1 (pp.15-18)"
+rules = [
+  "Seven mode registers (MR0-MR6) are written with MRS. Not all have defined default values, so all must be written after power-up/reset; they may be rewritten any time during normal operation.",
+  "An MRS rewrites the whole register: every address field of the accessed MR must be (re)specified even if only a subset changes.",
+  "MRS and DLL reset do not affect array contents and can be issued any time after power-up.",
+  "MRS may be issued only when the DRAM is idle: all banks precharged with tRP met, no data bursts in progress, CKE high.",
+  "tMRD is the MRS-to-MRS minimum time (Figure 9, diagram not transcribed). Exceptions (tMRD does not apply to the next MRS): Gear Down mode, C/A Parity Latency mode, CS to Command/Address Latency mode, Per DRAM Addressability mode, VrefDQ training value / training mode / training range. These have their own setting procedures.",
+  "tMOD is the minimum MRS-to-non-MRS-command delay (DES excluded) (Figure 10, not transcribed). Exceptions (tMOD does not apply to the next command): DLL Enable and DLL Reset; VrefDQ training value, internal Vref monitor, VrefDQ training mode, VrefDQ training range; Gear Down mode; Per DRAM Addressability mode; Maximum Power Saving mode; CA Parity mode. These have unique procedures.",
+  "Some settings change command/address/control input behaviour; for these the next MRS is allowed only after the function updated by the current MRS completes.",
+  "MR settings that affect RTT_NOM turn-on/turn-off timing or value need ODT low (Figure 11, not transcribed): ODT must be low for at least DODTLoff+1 clocks before the MRS and remain low until tMOD expires. The MR changes covered: DLL control for precharge power-down, additive latency and CAS read latency, DLL enable/disable, CAS write latency, CA Parity mode, Gear Down mode, RTT_NOM. If none of those values change, ODT need not be low. ODT may go high again after tMOD. ODT is a don't care during MRS if RTT_NOM is disabled both before and after.",
+  "If RTT_NOM is being changed (enable<->disable) or is already enabled in the MR, ODT must be registered low so RTT_NOM is off before the MRS affecting it.",
+  "MR7 accesses are ignored by the DRAM. MRS with BG0,BA1,BA0 = 111 (RCW) is ignored with no response.",
+  "MRS command pins: CS_n=L, ACT_n=H, RAS_n/CAS_n/WE_n=L; BG1=0 and {BG0,BA1,BA0} select the MR; opcode on A17..A0 with A17 reserved/0 (Table 35 note 12).",
+]
+
+# ============================================================ MPR
+[mpr]
+src = "JESD79-4C §4.10.1-§4.10.5 (pp.43-54), Table 25 (pp.23-24), Table 56 (pp.53-54)"
+count_locations = 4
+width_bits = 8
+enable = "MR3 A2 = 1; page via MR3 A1:A0; read format via MR3 A12:A11; location via BA1:BA0 of the RD/WR command"
+allowed_commands_in_mpr_mode = ["MRS", "RD", "RDA", "WR", "WRA", "DES", "REF", "RESET"]
+mpr_notes = [
+  "RDA/WRA behave as RD/WR in MPR mode (auto precharge ignored).",
+  "Power-down and self refresh are not allowed in MPR mode. After REF no other command within tRFC; only 1x refresh is allowed when MPR mode is enabled; an MPR read/write must complete before a REF.",
+  "MPR reads use BL8 or BC4 fixed only; BC4 on-the-fly is not supported. When MR0 A1:A0 = 01 (on the fly), A12/BC_n must be 1 on MPR read commands (BL8 only). A12 is a don't care for MR0 A1:A0 = 00 or 10.",
+  "Read column address: A1:A0 = 00; A2 = 0 gives order 0..7 (BL8) or 0,1,2,3 (BC4); A2 = 1 is allowed only for BC4 (4,5,6,7); BL8 with A2 = 1 not supported. BC4 starting addresses supported: A2:A0 = 000 and 100. A10 and other address pins including BG1/BG0 are don't care.",
+  "Back-to-back MPR reads from page 0 may use tCCD_S or tCCD_L; reads from pages 1, 2, 3 must use tCCD_L (no tCCD_S).",
+  "DBI is not allowed during MPR reads; the DRAM ignores MR5 A12 (Read DBI) in MPR mode.",
+  "Read data returns after RL = AL + CL (plus PL if C/A parity latency is enabled).",
+  "Read sequence: DLL locked (MR1 A0=1 if DLL enabled); PREA; wait tRP; MRS MR3 with A2=1; wait tMRD and tMOD; RD; repeat; wait tMPRR after the last MPR read burst; MRS MR3 with A2=0; wait tMRD and tMOD; resume normal commands.",
+  "MPR writes: 8-bit writes to an MPR location using A7:A0 (A7 maps to bit [7] = UI0 ... A0 maps to bit [0] = UI7 per Table 45); BA1:BA0 select the location; A10 and other pins are don't care. Wait tWR_MPR after a write. Sequence mirrors the read sequence (PREA, tRP, MRS MR3 A2=1, tMRD/tMOD, WR, tWR_MPR, ..., tMPRR after last MPR read, MRS MR3 A2=0).",
+  "Only page 0 is writable. Page 0 holds the default pattern after power-up and the DRAM must never change it on its own. A write to a read-only page (1, 2, 3) is ignored.",
+  "Reading page 0: all three formats (serial, parallel, staggered). Pages 1, 2, 3: serial format only; parallel and staggered are not allowed for them.",
+  "Timing figures 19-26 (MPR read, back-to-back read, read-to-write, write, back-to-back write, REF timing, read-to-refresh, write-to-refresh): diagrams not transcribed.",
+]
+page0_defaults = "MPR0=01010101, MPR1=00110011, MPR2=00001111, MPR3=00000000 (bits [7:0])"
+
+[[mpr_page]]
+page = 0
+name = "Training pattern"
+access = "read/write"
+src = "JESD79-4C Table 25 (p.23), Table 56 (p.53)"
+locations = [
+  {loc = "MPR0 (BA1:BA0=00)", bits_7_to_0 = "0 1 0 1 0 1 0 1", note = "default"},
+  {loc = "MPR1 (BA1:BA0=01)", bits_7_to_0 = "0 0 1 1 0 0 1 1", note = "default"},
+  {loc = "MPR2 (BA1:BA0=10)", bits_7_to_0 = "0 0 0 0 1 1 1 1", note = "default"},
+  {loc = "MPR3 (BA1:BA0=11)", bits_7_to_0 = "0 0 0 0 0 0 0 0", note = "default"},
+]
+
+[[mpr_page]]
+page = 1
+name = "CA parity error log"
+access = "read-only"
+src = "JESD79-4C Table 25 (p.23), Table 56 (p.53)"
+notes = [
+  "Enabled for readout by MR3 A2 = 1 (with page 1 selected).",
+  "For higher-density parts where A17 is unused, MPR2[1] is a don't care.",
+  "In monolithic parts where C[2:0] are unused, MPR3[2:0] are don't care.",
+  "MPR3 bits [5:3] (CA parity latency) reflect the latest programmed value of MR5 A[2], A[1], A[0] respectively.",
+]
+locations = [
+  {loc = "MPR0", bits_7_to_0 = "A[7] A[6] A[5] A[4] A[3] A[2] A[1] A[0]"},
+  {loc = "MPR1", bits_7_to_0 = "CAS_n/A15 WE_n/A14 A[13] A[12] A[11] A[10] A[9] A[8]"},
+  {loc = "MPR2", bits_7_to_0 = "PAR ACT_n BG[1] BG[0] BA[1] BA[0] A[17] RAS_n/A16"},
+  {loc = "MPR3", bits_7_to_0 = "CRC_Error_Status CA_Parity_Error_Status MR5.A[2] MR5.A[1] MR5.A[0] C[2] C[1] C[0]"},
+]
+
+[[mpr_page]]
+page = 2
+name = "MRS readout"
+access = "read-only"
+src = "JESD79-4C Table 25 (p.24, PDF p.32), Table 56 (p.53, PDF p.61)"
+notes = [
+  "Each bit mirrors the listed MR bit (source MR.A-bit shown after each position).",
+  "MPR0 [7] hPPR, [6] sPPR, [4:3] temperature sensor status have no source MR bit shown ('-'): they are status outputs.",
+  "Temperature sensor status (MPR0 [4:3]) updates only while MR3 A5 = 1; data no older than 32 ms at the time of the MPR read. Encoding: 00 sub-1X refresh (> tREFI); 01 1X refresh (= tREFI); 10 2X refresh (1/2 tREFI); 11 reserved.",
+  "DISCREPANCY: Table 25 (§3.5) and Table 56 (§4.10.5) differ for MPR2. Table 25 maps [7:3] = CL as MR0 A6,A5,A4,A2,A12 and [2:0] = CWL as MR2 A5,A4,A3. Table 56 maps [7:4] = CL as MR0 A6,A5,A4,A2, [3] = RFU, [2:0] = CWL as MR2 A5,A4,A3. Resolved: the model uses Table 25 (MPR2 [3] = MR0 A12); see unresolved_list comment.",
+  "Both tables label the RTT_NOM bits of MPR3 [7:5] as MR1 A10,A9,A6; RTT_NOM is A10,A9,A8 in MR1 (Table 16), so the 'A6' label is a misprint; the model uses A8.",
+]
+locations = [
+  {loc = "MPR0", bits_7_to_0 = "hPPR(-) sPPR(-) RTT_WR(MR2.A11) TempSensor(-) TempSensor(-) CRC_Write_Enable(MR2.A12) RTT_WR(MR2.A10) RTT_WR(MR2.A9)"},
+  {loc = "MPR1", bits_7_to_0 = "VrefDQ_range(MR6.A6) VrefDQ_value(MR6.A5) VrefDQ_value(MR6.A4) VrefDQ_value(MR6.A3) VrefDQ_value(MR6.A2) VrefDQ_value(MR6.A1) VrefDQ_value(MR6.A0) Geardown_Enable(MR3.A3)"},
+  {loc = "MPR2 per Table 25", bits_7_to_0 = "CL(MR0.A6) CL(MR0.A5) CL(MR0.A4) CL(MR0.A2) CL(MR0.A12) CWL(MR2.A5) CWL(MR2.A4) CWL(MR2.A3)"},
+  {loc = "MPR2 per Table 56", bits_7_to_0 = "CL(MR0.A6) CL(MR0.A5) CL(MR0.A4) CL(MR0.A2) RFU CWL(MR2.A5) CWL(MR2.A4) CWL(MR2.A3)"},
+  {loc = "MPR3", bits_7_to_0 = "RTT_NOM(MR1.A10) RTT_NOM(MR1.A9) RTT_NOM(MR1.A8) RTT_PARK(MR5.A8) RTT_PARK(MR5.A7) RTT_PARK(MR5.A6) DriverImpedance(MR1.A2) DriverImpedance(MR1.A1)"},
+]
+
+[[mpr_page]]
+page = 3
+name = "Vendor use only (MAC)"
+access = "read-only"
+src = "JESD79-4C Table 25 (p.24), Table 56 (p.54), Tables 57-58"
+notes = [
+  "MPR0-MPR2 on page 3 are vendor-specific (all bits don't care); encoding is vendor defined.",
+  "MPR3 [3:0] carry the maximum-activate-count (MAC) value; [7:4] are don't care.",
+  "Table 57 MAC decode (bits A7:A4 = X): A2 A1 A0 = 111 Reserved; 110 Reserved; 101 MAC>300K; 100 MAC>400K; 011 MAC>500K; 010 MAC>600K; 001 MAC>700K; 000 Unknown (device not tested for MAC, pass/fail unknown). Reserved codes are for future devices.",
+  "Table 58 Unlimited MAC: A3 = 1 with A2:A0 = 0 means no limit on activates per refresh period, provided DDR4 specifications (tRCmin, refresh) are met.",
+]
+locations = [
+  {loc = "MPR0", bits_7_to_0 = "X X X X X X X X"},
+  {loc = "MPR1", bits_7_to_0 = "X X X X X X X X"},
+  {loc = "MPR2", bits_7_to_0 = "X X X X X X X X"},
+  {loc = "MPR3", bits_7_to_0 = "X X X X MAC[3] MAC[2] MAC[1] MAC[0]"},
+]
+
+[mpr_read_format]
+src = "JESD79-4C §4.10.5 Tables 46-54 (pp.49-52), Table 55 (p.52)"
+selection = "MR3 A12:A11: 00 serial, 01 parallel, 10 staggered, 11 reserved"
+serial = "Same 8-bit pattern, UI0..UI7 = MPR bit [7]..[0] (A7 -> UI0 ... A0 -> UI7), driven on every DQ lane (x4: DQ0-3, x8: DQ0-7, x16: DQ0-15). Example in the spec: pattern 0111_1111 gives UI0=0, UI1..UI7=1 on all lanes. Allowed for pages 0-3."
+parallel = "Pattern bit [7..0] is placed on DQ0..DQ7 and held for all UIs (UI0..UI7 identical); x4 uses only the first four bits [7:4] on DQ0..DQ3; x16 repeats the same byte pattern on DQ8..DQ15. Example pattern 0111_1111: DQ0=0, DQ1..DQ7=1 (x16: DQ8=0, DQ9..DQ15=1). Page 0 only."
+staggered = "Lane DQ(k) returns MPR((j + k) mod 4) for a read of MPR j, held UI0-7 (x4: DQ0..DQ3). Read MPR0: DQ0..3 = MPR0,MPR1,MPR2,MPR3; read MPR1: MPR1,MPR2,MPR3,MPR0; read MPR2: MPR2,MPR3,MPR0,MPR1; read MPR3: MPR3,MPR0,MPR1,MPR2. x8 and x16: the same 4-lane pattern repeats on DQ4-7, DQ8-11, DQ12-15 (read MPR0: DQ0..DQ15 = MPR0,1,2,3 repeated four times). Back-to-back reads MPR0,1,2,3,0,1,2,3 stream with no gaps (UI0-7 per read). Page 0 only; DRAM must support back-to-back MPR reads at all DDR4 frequencies."
+unresolved = [
+  "Table 46-54 data lanes: only the stated example pattern is recorded; the exact UI/lane mapping for patterns other than 0111_1111 follows the stated rules (serial/parallel/staggered) rather than additional printed tables.",
+]
+
+[table44_mr3_programming]
+src = "JESD79-4C §4.10.2 Table 44 (p.43)"
+text = "MR3 is written by driving CS_n, RAS_n/A16, CAS_n/A15, WE_n/A14 low, ACT_n high, BA0 and BA1 high, BG0 and BG1 low, with the A pins as: A12:A11 = MPR read format, A2 = MPR enable, A1:A0 = page. Page selection for read/write with MPR location; the printed table has a footnote 'x4/x8 only' whose attachment point is not legible. Default page-0 values are listed in [mpr].page0_defaults."
+unresolved = ["Table 44 header/graphic is garbled in the text layer (A-bit positions of the 'x4/x8 only' footnote not determined); Table 22 is used as the authoritative MR3 layout."]
+
+[unresolved_list]
+items = [
+  # Resolved (confirmed by the DDR4 implementation, crates/ddr4): MPR2 [3] = MR0 A12 per Table 25 (p.24); Table 56 (p.53) prints RFU; the model uses Table 25. MPR3 [7:5] RTT_NOM = MR1 A10:A8; Tables 25/56 print A6 (misprint); the model uses A8.
+  "MR1 table labels the 111 MR-select code RCW3 while the other MRs label it RCW1; treated as a labelling inconsistency (all mean 'ignored by the DRAM').",
+  "MR0 CL codes 11001-11111 (A12=1, A6A5A4A2 above 1000) are not listed in Table 15.",
+  "MR6 A13,A9,A8 are labelled RFU without a stated required programming value.",
+  "No power-up/default values are stated for MR0-MR6 in §3.4/§3.5 other than MR1 Rx CTLE 000 (vendor optimized, 'default') and the MPR page-0 defaults; the spec says not all MRs have defaults.",
+  "Timing diagrams (Figures 9-11, 19-26) not transcribed.",
+]

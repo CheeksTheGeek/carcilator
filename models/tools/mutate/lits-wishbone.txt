@@ -1,0 +1,7 @@
+# label|kind|spec ; limits of crates/wishbone/src/check.rs offset by +-1 (`crate::lim`)
+SYS-1 timeout|lit|lit:timeout
+CTI-1 reserved low (011)|lit|lit:cti_res_lo
+CTI-1 reserved high (110)|lit|lit:cti_res_hi
+ARB-4 masters granted per slave (> 1)|lit|lit:arb_one_master
+RST-1 first reset sample (>= 1)|lit|lit:reset_first_sample
+TM-1 terminations per cycle (> 1)|lit|lit:one_term

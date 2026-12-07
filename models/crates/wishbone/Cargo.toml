@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "wishbone"
+description = "Simulator-independent Wishbone B4 models: protocol checker, master, slave (classic, pipelined, registered feedback bursts), bridges to AXI4"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+amba = { path = "../amba" }
+
+
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut", "amba/mutation"]

@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The pcie4_uscale_plus-shaped transaction-level shell core (docs/design/pcie-tl-shell.md) as a Carcilator foreign module.
+# Cargo.toml is GENERATED from this template by tools/pcie4/build.sh (or tools/pcie4/test.sh): @CARC_RT@ becomes the
+# carcilator-rt directory of the Carcilator source tree the carcilator binary was built from (the generated model links that
+# copy; both must be the same package). Not a member of the carc-models workspace.
+[package]
+name = "pcie4-carc"
+description = "pcie4_uscale_plus-shaped transaction-level shell: two Rust pcieVhost engines behind the PG213 AXI4-Stream ports"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+pcievhost = { path = "../pcievhost" }
+pcie4-axis = { path = "../pcie4-axis" }
+pcie-rev = { path = "../pcie-rev" }
+vfio-user = { path = "../vfio-user" }
+
+[profile.release]
+debug = 1

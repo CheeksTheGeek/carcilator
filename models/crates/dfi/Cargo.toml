@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "dfi"
+description = "DFI 5.x / 6.0 interface definitions (DDR5, LPDDR5, LPDDR6) and a protocol checker generic over the memory type"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only limit offsets (src/mutation.rs, tools/dfi/mutate.sh). Never enable in a normal build.
+mutation = []

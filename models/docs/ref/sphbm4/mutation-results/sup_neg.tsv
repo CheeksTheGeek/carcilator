@@ -1,0 +1,42 @@
+tRCDWR	rule:tRCDWR:-2	killed	chk::chk_every_core_rule 
+tWTRS	rule:tWTRS:-2	killed	chk::chk_every_core_rule 
+tRFCab	rule:tRFCab:-2	killed	chk::chk_every_core_rule 
+tPRPDER	rule:tPRPDER:-2	survived	
+tCKSR	rule:tCKSR:-2	killed	chk::chk_every_core_rule 
+tINIT5	rule:tINIT5:-2	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:-2	killed	chk::chk_every_core_rule 
+tDAL	rule:tDAL:-2	killed	chk::chk_every_core_rule 
+tACTPDE	rule:tACTPDE:-2	survived	
+tWRAPDE	rule:tWRAPDE:-2	killed	chk::chk_every_core_rule 
+tCKSRX	rule:tCKSRX:-2	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:-2	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:-2	killed	chk::chk_every_core_rule 
+tRREFD	rule:tRREFD:-2	killed	chk::chk_every_core_rule 
+tREFPDE	rule:tREFPDE:-2	survived	
+tWRSRE	rule:tWRSRE:-2	killed	chk::chk_every_core_rule 
+tRCDRD	rule:tRCDRD:-2	killed	chk::chk_every_core_rule 
+tCCDS	rule:tCCDS:-2	killed	chk::chk_every_core_rule 
+tMOD	rule:tMOD:-2	killed	chk::chk_every_core_rule 
+tPRPDEF	rule:tPRPDEF:-2	killed	chk::chk_every_core_rule 
+tRDSRE	rule:tRDSRE:-2	killed	chk::chk_every_core_rule 
+tINIT4	rule:tINIT4:-2	killed	chk::chk_every_core_rule 
+tRRDL	rule:tRRDL:-2	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:-2	killed	chk::chk_every_core_rule 
+tPD	rule:tPD:-2	killed	chk::chk_every_core_rule 
+tMRSPDE	rule:tMRSPDE:-2	killed	chk::chk_every_core_rule 
+tXS	rule:tXS:-2	killed	chk::chk_every_core_rule 
+tRP	rule:tRP:-2	killed	chk::chk_every_core_rule 
+tCCDR	rule:tCCDR:-2	killed	chk::chk_every_core_rule 
+tRFCpb	rule:tRFCpb:-2	killed	chk::chk_every_core_rule 
+tREFPBPDE	rule:tREFPBPDE:-2	survived	
+tWRASRE	rule:tWRASRE:-2	killed	chk::chk_every_core_rule 
+tCCDL	rule:tCCDL:-2	killed	chk::chk_every_core_rule 
+tRDMRS	rule:tRDMRS:-2	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:-2	killed	chk::chk_every_core_rule 
+tWRPDE	rule:tWRPDE:-2	killed	chk::chk_every_core_rule 
+tXSMRSF	rule:tXSMRSF:-2	killed	chk::chk_every_core_rule 
+tRRDS	rule:tRRDS:-2	killed	chk::chk_every_core_rule 
+tWTRL	rule:tWTRL:-2	killed	chk::chk_every_core_rule 
+tDRFM	rule:tDRFM:-2	killed	chk::chk_every_core_rule 
+tRDPDE	rule:tRDPDE:-2	killed	chk::chk_every_core_rule 
+tXSMRS	rule:tXSMRS:-2	killed	chk::chk_every_core_rule 

@@ -1,0 +1,190 @@
+tWCK	rule:tWCK:+1	killed	chk::chk_every_core_rule 
+tWCKH	rule:tWCKH:+1	killed	chk::chk_every_core_rule 
+tWCKL	rule:tWCKL:+1	killed	chk::chk_every_core_rule 
+EW(CA)	rule:EW(CA):+1	killed	chk::chk_every_core_rule 
+X(clock)	rule:X(clock):+1	na	
+X(write data)	rule:X(write data):+1	na	
+BUS(contention)	rule:BUS(contention):+1	killed	chk::chk_every_core_rule 
+tRCDWR	rule:tRCDWR:+1	killed	chk::chk_every_core_rule 
+tRAS	rule:tRAS:+1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:+1	killed	chk::chk_every_core_rule 
+tRRDL	rule:tRRDL:+1	killed	chk::chk_every_core_rule 
+tPPD	rule:tPPD:+1	killed	chk::chk_every_core_rule 
+tCCDL	rule:tCCDL:+1	killed	chk::chk_every_core_rule 
+tWTRS	rule:tWTRS:+1	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:+1	killed	chk::chk_every_core_rule 
+tWR	rule:tWR:+1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:+1	killed	chk::chk_every_core_rule 
+tRDMRS	rule:tRDMRS:+1	killed	chk::chk_every_core_rule 
+MR(reserved)	rule:MR(reserved):+1	na	
+MR(WL)(max)	rule:MR(WL):hi:+1	killed	chk::chk_every_core_rule 
+MR(RL)(max)	rule:MR(RL):hi:+1	killed	chk::chk_every_core_rule 
+MR(RAS)	rule:MR(RAS):+1	killed	chk::chk_every_core_rule 
+tRFCab	rule:tRFCab:+1	killed	chk::chk_every_core_rule 
+tRREFD	rule:tRREFD:+1	killed	chk::chk_every_core_rule 
+REFpb(order)	rule:REFpb(order):+1	na	
+tDRFM2PRE	rule:tDRFM2PRE:+1	killed	chk::chk_every_core_rule 
+DRFM(ACT)	rule:DRFM(ACT):+1	na	
+tPD	rule:tPD:+1	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:+1	killed	chk::chk_every_core_rule 
+tPRPDER	rule:tPRPDER:+1	killed	chk::chk_every_core_rule 
+tREFPDE	rule:tREFPDE:+1	killed	chk::chk_every_core_rule 
+tMRSPDE	rule:tMRSPDE:+1	killed	chk::chk_every_core_rule 
+tWRPDE	rule:tWRPDE:+1	killed	chk::chk_every_core_rule 
+tCKSR	rule:tCKSR:+1	killed	chk::chk_every_core_rule 
+tWRSRE	rule:tWRSRE:+1	killed	chk::chk_every_core_rule 
+tXS	rule:tXS:+1	killed	chk::chk_every_core_rule 
+tXSMRSF	rule:tXSMRSF:+1	killed	chk::chk_every_core_rule 
+PD(content)	rule:PD(content):+1	na	
+CMD(RFU)	rule:CMD(RFU):+1	na	
+tINIT1	rule:tINIT1:+1	killed	chk::chk_every_core_rule 
+tINIT3	rule:tINIT3:+1	killed	chk::chk_every_core_rule 
+tINIT5	rule:tINIT5:+1	killed	chk::chk_every_core_rule 
+tINIT10	rule:tINIT10:+1	killed	chk::chk_every_core_rule 
+INIT(incomplete)	rule:INIT(incomplete):+1	na	
+tCKTPH	rule:tCKTPH:+1	killed	chk::chk_every_core_rule 
+tWRSTL	rule:tWRSTL:+1	killed	chk::chk_every_core_rule 
+tRES	rule:tRES:+1	killed	chk::chk_every_core_rule 
+1500(sequence)	rule:1500(sequence):+1	na	
+tWCK	rule:tWCK:-1	killed	chk::chk_every_core_rule 
+tWCKH	rule:tWCKH:-1	killed	chk::chk_every_core_rule 
+tWCKL	rule:tWCKL:-1	killed	chk::chk_every_core_rule 
+EW(CA)	rule:EW(CA):-1	killed	chk::chk_every_core_rule 
+X(clock)	rule:X(clock):-1	na	
+X(write data)	rule:X(write data):-1	na	
+BUS(contention)	rule:BUS(contention):-1	survived	
+tRCDWR	rule:tRCDWR:-1	survived	
+tRAS	rule:tRAS:-1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:-1	survived	
+tRRDL	rule:tRRDL:-1	survived	
+tPPD	rule:tPPD:-1	killed	chk::chk_every_core_rule 
+tCCDL	rule:tCCDL:-1	survived	
+tWTRS	rule:tWTRS:-1	survived	
+tRTW	rule:tRTW:-1	survived	
+tWR	rule:tWR:-1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:-1	survived	
+tRDMRS	rule:tRDMRS:-1	survived	
+MR(reserved)	rule:MR(reserved):-1	na	
+MR(WL)(max)	rule:MR(WL):hi:-1	killed	chk::chk_every_core_rule 
+MR(RL)(max)	rule:MR(RL):hi:-1	killed	chk::chk_every_core_rule 
+MR(RAS)	rule:MR(RAS):-1	killed	chk::chk_every_core_rule 
+tRFCab	rule:tRFCab:-1	survived	
+tRREFD	rule:tRREFD:-1	survived	
+REFpb(order)	rule:REFpb(order):-1	na	
+tDRFM2PRE	rule:tDRFM2PRE:-1	killed	chk::chk_every_core_rule 
+DRFM(ACT)	rule:DRFM(ACT):-1	na	
+tPD	rule:tPD:-1	survived	
+tXP	rule:tXP:-1	survived	
+tPRPDER	rule:tPRPDER:-1	survived	
+tREFPDE	rule:tREFPDE:-1	survived	
+tMRSPDE	rule:tMRSPDE:-1	survived	
+tWRPDE	rule:tWRPDE:-1	survived	
+tCKSR	rule:tCKSR:-1	survived	
+tWRSRE	rule:tWRSRE:-1	survived	
+tXS	rule:tXS:-1	survived	
+tXSMRSF	rule:tXSMRSF:-1	survived	
+PD(content)	rule:PD(content):-1	na	
+CMD(RFU)	rule:CMD(RFU):-1	na	
+tINIT1	rule:tINIT1:-1	killed	chk::chk_every_core_rule 
+tINIT3	rule:tINIT3:-1	killed	chk::chk_every_core_rule 
+tINIT5	rule:tINIT5:-1	survived	
+tINIT10	rule:tINIT10:-1	survived	
+INIT(incomplete)	rule:INIT(incomplete):-1	na	
+tCKTPH	rule:tCKTPH:-1	killed	chk::chk_every_core_rule 
+tWRSTL	rule:tWRSTL:-1	killed	chk::chk_every_core_rule 
+tRES	rule:tRES:-1	killed	chk::chk_every_core_rule 
+1500(sequence)	rule:1500(sequence):-1	na	
+tWCK(max)	rule:tWCK:hi:+1	killed	chk::chk_every_core_rule 
+tWCKH(max)	rule:tWCKH:hi:+1	killed	chk::chk_every_core_rule 
+tWCKL(max)	rule:tWCKL:hi:+1	killed	chk::chk_every_core_rule 
+EW(DQ)	rule:EW(DQ):+1	killed	chk::chk_every_core_rule 
+X(CA)	rule:X(CA):+1	na	
+FEC(UE)	rule:FEC(UE):+1	na	
+tRCDRD	rule:tRCDRD:+1	killed	chk::chk_every_core_rule 
+tRP	rule:tRP:+1	killed	chk::chk_every_core_rule 
+tRAS(max)	rule:tRAS(max):+1	survived	
+tRRDS	rule:tRRDS:+1	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:+1	killed	chk::chk_every_core_rule 
+tCCDS	rule:tCCDS:+1	killed	chk::chk_every_core_rule 
+tCCDR	rule:tCCDR:+1	killed	chk::chk_every_core_rule 
+tWTRL	rule:tWTRL:+1	killed	chk::chk_every_core_rule 
+tRTP	rule:tRTP:+1	killed	chk::chk_every_core_rule 
+tDAL	rule:tDAL:+1	killed	chk::chk_every_core_rule 
+tMOD	rule:tMOD:+1	killed	chk::chk_every_core_rule 
+tWRMRS	rule:tWRMRS:+1	na	
+MR(WL)	rule:MR(WL):+1	killed	chk::chk_every_core_rule 
+MR(RL)	rule:MR(RL):+1	killed	chk::chk_every_core_rule 
+MR(WR)	rule:MR(WR):+1	killed	chk::chk_every_core_rule 
+MR(RTP)	rule:MR(RTP):+1	killed	chk::chk_every_core_rule 
+tRFCpb	rule:tRFCpb:+1	killed	chk::chk_every_core_rule 
+tREFI(postpone)	rule:tREFI(postpone):+1	killed	chk::chk_every_core_rule 
+RAA(max)	rule:RAA(max):+1	killed	chk::chk_every_core_rule 
+tDRFM	rule:tDRFM:+1	killed	chk::chk_every_core_rule 
+tCPDED	rule:tCPDED:+1	killed	chk::chk_every_core_rule 
+tPD(max)	rule:tPD(max):+1	survived	
+tACTPDE	rule:tACTPDE:+1	killed	chk::chk_every_core_rule 
+tPRPDEF	rule:tPRPDEF:+1	killed	chk::chk_every_core_rule 
+tREFPBPDE	rule:tREFPBPDE:+1	killed	chk::chk_every_core_rule 
+tRDPDE	rule:tRDPDE:+1	killed	chk::chk_every_core_rule 
+tWRAPDE	rule:tWRAPDE:+1	killed	chk::chk_every_core_rule 
+tRDSRE	rule:tRDSRE:+1	killed	chk::chk_every_core_rule 
+tWRASRE	rule:tWRASRE:+1	killed	chk::chk_every_core_rule 
+tXSMRS	rule:tXSMRS:+1	killed	chk::chk_every_core_rule 
+tCKSRX	rule:tCKSRX:+1	killed	chk::chk_every_core_rule 
+STATE	rule:STATE:+1	na	
+CMD(illegal)	rule:CMD(illegal):+1	na	
+tINIT2	rule:tINIT2:+1	killed	chk::chk_every_core_rule 
+tINIT4	rule:tINIT4:+1	killed	chk::chk_every_core_rule 
+tINIT7	rule:tINIT7:+1	killed	chk::chk_every_core_rule 
+tPW_RESET	rule:tPW_RESET:+1	killed	chk::chk_every_core_rule 
+tCKTP	rule:tCKTP:+1	killed	chk::chk_every_core_rule 
+tCKTPL	rule:tCKTPL:+1	killed	chk::chk_every_core_rule 
+tWINIT1	rule:tWINIT1:+1	killed	chk::chk_every_core_rule 
+tMRSS	rule:tMRSS:+1	killed	chk::chk_every_core_rule 
+tWCK(max)	rule:tWCK:hi:-1	killed	chk::chk_every_core_rule 
+tWCKH(max)	rule:tWCKH:hi:-1	killed	chk::chk_every_core_rule 
+tWCKL(max)	rule:tWCKL:hi:-1	killed	chk::chk_every_core_rule 
+EW(DQ)	rule:EW(DQ):-1	killed	chk::chk_every_core_rule 
+X(CA)	rule:X(CA):-1	na	
+FEC(UE)	rule:FEC(UE):-1	na	
+tRCDRD	rule:tRCDRD:-1	survived	
+tRP	rule:tRP:-1	survived	
+tRAS(max)	rule:tRAS(max):-1	killed	chk::chk_every_core_rule 
+tRRDS	rule:tRRDS:-1	survived	
+tFAW	rule:tFAW:-1	survived	
+tCCDS	rule:tCCDS:-1	survived	
+tCCDR	rule:tCCDR:-1	survived	
+tWTRL	rule:tWTRL:-1	survived	
+tRTP	rule:tRTP:-1	killed	chk::chk_every_core_rule 
+tDAL	rule:tDAL:-1	survived	
+tMOD	rule:tMOD:-1	survived	
+tWRMRS	rule:tWRMRS:-1	na	
+MR(WL)	rule:MR(WL):-1	killed	chk::chk_every_core_rule 
+MR(RL)	rule:MR(RL):-1	killed	chk::chk_every_core_rule 
+MR(WR)	rule:MR(WR):-1	killed	chk::chk_every_core_rule 
+MR(RTP)	rule:MR(RTP):-1	killed	chk::chk_every_core_rule 
+tRFCpb	rule:tRFCpb:-1	survived	
+tREFI(postpone)	rule:tREFI(postpone):-1	killed	chk::chk_every_core_rule 
+RAA(max)	rule:RAA(max):-1	killed	chk::chk_every_core_rule 
+tDRFM	rule:tDRFM:-1	survived	
+tCPDED	rule:tCPDED:-1	killed	chk::chk_every_core_rule 
+tPD(max)	rule:tPD(max):-1	killed	chk::chk_every_core_rule 
+tACTPDE	rule:tACTPDE:-1	survived	
+tPRPDEF	rule:tPRPDEF:-1	survived	
+tREFPBPDE	rule:tREFPBPDE:-1	survived	
+tRDPDE	rule:tRDPDE:-1	survived	
+tWRAPDE	rule:tWRAPDE:-1	survived	
+tRDSRE	rule:tRDSRE:-1	survived	
+tWRASRE	rule:tWRASRE:-1	survived	
+tXSMRS	rule:tXSMRS:-1	survived	
+tCKSRX	rule:tCKSRX:-1	survived	
+STATE	rule:STATE:-1	na	
+CMD(illegal)	rule:CMD(illegal):-1	na	
+tINIT2	rule:tINIT2:-1	killed	chk::chk_every_core_rule 
+tINIT4	rule:tINIT4:-1	survived	
+tINIT7	rule:tINIT7:-1	killed	chk::chk_every_core_rule 
+tPW_RESET	rule:tPW_RESET:-1	killed	chk::chk_every_core_rule 
+tCKTP	rule:tCKTP:-1	killed	chk::chk_every_core_rule 
+tCKTPL	rule:tCKTPL:-1	killed	chk::chk_every_core_rule 
+tWINIT1	rule:tWINIT1:-1	killed	chk::chk_every_core_rule 
+tMRSS	rule:tMRSS:-1	killed	chk::chk_every_core_rule 

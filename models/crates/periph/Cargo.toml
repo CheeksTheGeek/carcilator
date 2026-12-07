@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "periph"
+description = "Simulator-independent low-speed peripheral protocol models: I2C, SPI (with a NOR flash target), UART (with a 16550), JTAG (IEEE 1149.1 TAP): pin-level models, checkers, scan driver"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only mutation hook of the SD checker (src/sd/mutation.rs, tools/sd/mutate.sh): offsets one named limit by +-1 or switches one rule off
+sd-mutation = []

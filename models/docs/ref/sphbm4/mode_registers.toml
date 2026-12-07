@@ -1,0 +1,560 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD330-4 for internal use; the specification itself is not reproduced.
+# Mode registers MR0-MR19 (8 bits each, common to both pseudo channels of a channel) and the SPHBM training/lane registers.
+# JESD330-4 §5.1 Tables 9-30 (p.23-35), §5.2 Tables 31-36 (p.35-37). `hi`/`lo` = OP bit range. `kind`: enum | range | flag | rfu | vendor.
+# For `range` rows: code `lo_code`..`hi_code` maps to value = code + offset (unit given). `default` is printed only where the standard says so.
+# `support`: mandatory | optional (DEVICE_ID bit named) | unsupported-in-SPHBM4 (HBM4 copy-paste, see README errata E1-E3).
+
+[meta]
+source = "JESD330-4 §5.1 Tables 9-30, §5.2 Tables 31-36"
+registers = 20
+note = "Mode registers are written by MRS (column bus, MA[4:0] + OP[7:0]) or by IEEE 1500 MODE_REGISTER_DUMP_SET. No defaults except where noted: the controller must program all registers after reset (§5.1)."
+
+[[reg]]
+mr = 0
+ma = "00000"
+table = "Table 10 (p.24)"
+[[reg.field]]
+name = "TM"
+hi = 7
+lo = 7
+desc = "Test mode (vendor specific)"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "CAPAR"
+hi = 6
+lo = 6
+desc = "Command Address Parity enable. SPHBM4 has no CA parity (FEC instead, §6.4): HBM4 copy-paste, model treats 1 as a reserved setting (rule MR(reserved), erratum E1)"
+kind = "flag"
+default = 0
+support = "unsupported-in-SPHBM4"
+[[reg.field]]
+name = "WPAR"
+hi = 5
+lo = 5
+desc = "Write data parity (HBM4); not supported (§6.4: no data parity)"
+kind = "flag"
+support = "unsupported-in-SPHBM4"
+[[reg.field]]
+name = "RPAR"
+hi = 4
+lo = 4
+desc = "Read data parity (HBM4); not supported"
+kind = "flag"
+support = "unsupported-in-SPHBM4"
+[[reg.field]]
+name = "DRFM"
+hi = 3
+lo = 3
+desc = "Directed Refresh Management enable"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "TCSR"
+hi = 2
+lo = 2
+desc = "Temperature Compensated Self Refresh"
+kind = "flag"
+default = 1
+[[reg.field]]
+name = "WDBI"
+hi = 1
+lo = 1
+desc = "Write DBI; SPHBM4 supports no DBI (§2, §6.2): reserved setting"
+kind = "flag"
+support = "unsupported-in-SPHBM4"
+[[reg.field]]
+name = "RDBI"
+hi = 0
+lo = 0
+desc = "Read DBI; not supported (§6.2)"
+kind = "flag"
+support = "unsupported-in-SPHBM4"
+
+[[reg]]
+mr = 1
+ma = "00001"
+table = "Table 11 (p.24)"
+[[reg.field]]
+name = "PL"
+hi = 7
+lo = 5
+desc = "Parity Latency 0..4 nCK (code = nCK). Parity is not supported in SPHBM4, so PL is state-only and enters RL/WL-derived formulas as given"
+kind = "range"
+lo_code = 0
+hi_code = 4
+offset = 0
+unit = "nCK"
+[[reg.field]]
+name = "WL"
+hi = 4
+lo = 0
+desc = "Write Latency 4..19 nCK (code = nCK)"
+kind = "range"
+lo_code = 4
+hi_code = 19
+offset = 0
+unit = "nCK"
+
+[[reg]]
+mr = 2
+ma = "00010"
+table = "Table 12 (p.25)"
+[[reg.field]]
+name = "RL"
+hi = 7
+lo = 0
+desc = "Read Latency 17..90 nCK (code 0x11..0x5A = nCK)"
+kind = "range"
+lo_code = 17
+hi_code = 90
+offset = 0
+unit = "nCK"
+
+[[reg]]
+mr = 3
+ma = "00011"
+table = "Table 13 (p.25)"
+[[reg.field]]
+name = "WR"
+hi = 7
+lo = 0
+desc = "Write recovery for auto precharge 4..63 nCK; must be >= RU(tWR/tCK) (note 2)"
+kind = "range"
+lo_code = 4
+hi_code = 63
+offset = 0
+unit = "nCK"
+
+[[reg]]
+mr = 4
+ma = "00100"
+table = "Table 14 (p.25)"
+[[reg.field]]
+name = "RAS"
+hi = 7
+lo = 0
+desc = "Activate to precharge (auto-precharge hold-off) 4..63 nCK; must be >= RU(tRAS/tCK) (note 2)"
+kind = "range"
+lo_code = 4
+hi_code = 63
+offset = 0
+unit = "nCK"
+
+[[reg]]
+mr = 5
+ma = "00101"
+table = "Table 15 (p.26)"
+[[reg.field]]
+name = "RFU"
+hi = 7
+lo = 4
+desc = "RFU, must be 0"
+kind = "rfu"
+[[reg.field]]
+name = "RTP"
+hi = 3
+lo = 0
+desc = "Read to auto precharge 2..15 nCK; must be >= RU(tRTP/tCK) (note 2)"
+kind = "range"
+lo_code = 2
+hi_code = 15
+offset = 0
+unit = "nCK"
+
+[[reg]]
+mr = 6
+ma = "00110"
+table = "Table 16 (p.26)"
+[[reg.field]]
+name = "DCM_FLIP"
+hi = 7
+lo = 7
+desc = "Duty Cycle Monitor flip (state-only)"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "DCM"
+hi = 6
+lo = 6
+desc = "Duty Cycle Monitor enable (state-only)"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "PULLUP"
+hi = 5
+lo = 3
+desc = "Pull-up driver strength: 000 25 ohm, 001 20, 010 16.7 (default), 011 14.3; others reserved"
+kind = "enum"
+default = 2
+valid = [0, 1, 2, 3]
+[[reg.field]]
+name = "PULLDOWN"
+hi = 2
+lo = 0
+desc = "Pull-down driver strength: same encoding"
+kind = "enum"
+default = 2
+valid = [0, 1, 2, 3]
+
+[[reg]]
+mr = 7
+ma = "00111"
+table = "Table 17 (p.27), Table 18 (p.28)"
+[[reg.field]]
+name = "CATTRIP"
+hi = 7
+lo = 7
+desc = "1 = the CATTRIP pin drives a static HIGH (test; sticky pin otherwise reports the sensor)"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "RDQS_PST"
+hi = 6
+lo = 6
+desc = "Programmable RDQS postamble: 0 = 2 tWDQS, 1 = 4 tWDQS (optional, DEVICE_ID[181]; internal strobe, no pin effect)"
+kind = "flag"
+default = 0
+support = "optional"
+[[reg.field]]
+name = "MISR_CTRL"
+hi = 5
+lo = 3
+desc = "DWORD MISR control (loopback only): 000 preset, 001 LFSR read, 010 register, 011 MISR, 100 LFSR compare"
+kind = "enum"
+valid = [0, 1, 2, 3, 4]
+[[reg.field]]
+name = "RFU"
+hi = 2
+lo = 2
+desc = "RFU, must be 0"
+kind = "rfu"
+[[reg.field]]
+name = "MISR_RDMUX"
+hi = 1
+lo = 1
+desc = "DWORD read mux (loopback): 0 MISR, 1 LFSR_COMPARE_STICKY"
+kind = "flag"
+[[reg.field]]
+name = "LOOPBACK"
+hi = 0
+lo = 0
+desc = "DWORD loopback enable: writes and reads go to/from the MISR, no row activation needed"
+kind = "flag"
+default = 0
+
+[[reg]]
+mr = 8
+ma = "01000"
+table = "Table 19 (p.29)"
+[[reg.field]]
+name = "BRC"
+hi = 7
+lo = 6
+desc = "DRFM bounded refresh configuration: 00 BRC2 (tDRFM = 4 tRRF), 01 BRC3 (6 tRRF, optional), 10 BRC4 (8 tRRF, optional), 11 RFU"
+kind = "enum"
+valid = [0, 1, 2]
+[[reg.field]]
+name = "RFML"
+hi = 5
+lo = 4
+desc = "Adaptive RFM level: 00 default, 01 A, 10 B, 11 C (ARFM, DEVICE_ID[129]; otherwise RFU = must be 00)"
+kind = "enum"
+valid = [0, 1, 2, 3]
+[[reg.field]]
+name = "WDQS2CK"
+hi = 3
+lo = 3
+desc = "WDQS-to-CK training (HBM4). SPHBM4 does not support it (§6.1.7): must be 0, rule MR(reserved), erratum E2"
+kind = "flag"
+default = 0
+support = "unsupported-in-SPHBM4"
+[[reg.field]]
+name = "ECSLOG"
+hi = 2
+lo = 2
+desc = "ECS error log auto reset on read-out"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "RXOFFC"
+hi = 1
+lo = 1
+desc = "Rx offset calibration start/stop (optional, DEVICE_ID[177])"
+kind = "flag"
+default = 0
+support = "optional"
+[[reg.field]]
+name = "DA_LOCK"
+hi = 0
+lo = 0
+desc = "DA port lockout (channels 0 and 4 only; once set, cleared only by power-off; not settable via 1500)"
+kind = "flag"
+default = 0
+
+[[reg]]
+mr = 9
+ma = "01001"
+table = "Table 20 (p.30)"
+[[reg.field]]
+name = "ECSRES"
+hi = 7
+lo = 7
+desc = "ECS error type and address log reset (self clearing)"
+kind = "flag"
+[[reg.field]]
+name = "ECSCEM"
+hi = 6
+lo = 6
+desc = "correct multi-bit errors during ECS"
+kind = "flag"
+[[reg.field]]
+name = "ECSSRF"
+hi = 5
+lo = 5
+desc = "auto ECS during self refresh"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "ECSREF"
+hi = 4
+lo = 4
+desc = "auto ECS via REFab"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "ECCVEC"
+hi = 3
+lo = 3
+desc = "error vector pattern (ECC engine test mode): 0 CW0 (1 = error bit), 1 CW1 (0 = error bit)"
+kind = "flag"
+[[reg.field]]
+name = "ECCTM"
+hi = 2
+lo = 2
+desc = "ECC engine test mode: WR injects the error vector, RD returns the outcome"
+kind = "flag"
+default = 0
+[[reg.field]]
+name = "SEVR"
+hi = 1
+lo = 1
+desc = "severity reporting on the SEV lanes during reads (otherwise Hi-Z)"
+kind = "flag"
+[[reg.field]]
+name = "MD"
+hi = 0
+lo = 0
+desc = "meta data: ECC lanes carry meta data on reads and writes"
+kind = "flag"
+
+[[reg]]
+mr = 10
+ma = "01010"
+table = "Table 21 (p.31)"
+[[reg.field]]
+name = "RDQS1_DCA"
+hi = 7
+lo = 4
+desc = "read DCA code PC1: 0000 0 steps, 0001..0111 -1..-7, 1000 reserved, 1001..1111 +1..+7 (optional, DEVICE_ID[178]; state-only)"
+kind = "enum"
+support = "optional"
+[[reg.field]]
+name = "RDQS0_DCA"
+hi = 3
+lo = 0
+desc = "read DCA code PC0"
+kind = "enum"
+support = "optional"
+
+[[reg]]
+mr = 11
+ma = "01011"
+table = "Table 22 (p.32)"
+[[reg.field]]
+name = "WDQS1_DCA"
+hi = 7
+lo = 4
+desc = "write DCA code PC1 (state-only)"
+kind = "enum"
+[[reg.field]]
+name = "WDQS0_DCA"
+hi = 3
+lo = 0
+desc = "write DCA code PC0 (state-only)"
+kind = "enum"
+
+[[reg]]
+mr = 12
+ma = "01100"
+table = "Table 23 (p.32)"
+[[reg.field]]
+name = "VENDOR"
+hi = 7
+lo = 0
+desc = "vendor specific"
+kind = "vendor"
+
+[[reg]]
+mr = 13
+ma = "01101"
+table = "Table 24 (p.33)"
+[[reg.field]]
+name = "RFU7"
+hi = 7
+lo = 7
+desc = "RFU"
+kind = "rfu"
+[[reg.field]]
+name = "VREFCA"
+hi = 6
+lo = 1
+desc = "VREFCA for the CA inputs: code c = (0.18 + 0.01 c) x VDDQ/2, 0..63 (default 100000 = 0.50). Analog; state-only"
+kind = "range"
+lo_code = 0
+hi_code = 63
+default = 32
+[[reg.field]]
+name = "RFU0"
+hi = 0
+lo = 0
+desc = "RFU"
+kind = "rfu"
+
+[[reg]]
+mr = 14
+ma = "01110"
+table = "Table 25 (p.33)"
+[[reg.field]]
+name = "RFU7"
+hi = 7
+lo = 7
+desc = "RFU"
+kind = "rfu"
+[[reg.field]]
+name = "VREFD"
+hi = 6
+lo = 1
+desc = "VREFD for the DWORD inputs (PC0, or both PCs when PER_PC_VREFD = 0); same code as VREFCA; state-only"
+kind = "range"
+lo_code = 0
+hi_code = 63
+default = 32
+[[reg.field]]
+name = "RFU0"
+hi = 0
+lo = 0
+desc = "RFU"
+kind = "rfu"
+
+[[reg]]
+mr = 15
+ma = "01111"
+table = "Table 26 (p.34)"
+[[reg.field]]
+name = "RFU"
+hi = 7
+lo = 4
+desc = "RFU, 0000"
+kind = "rfu"
+[[reg.field]]
+name = "DFE_PC1"
+hi = 3
+lo = 2
+desc = "DFE code PC1: 00 off, 01..11 step +1..+3 (state-only)"
+kind = "enum"
+[[reg.field]]
+name = "DFE_PC0"
+hi = 1
+lo = 0
+desc = "DFE code PC0"
+kind = "enum"
+
+[[reg]]
+mr = 16
+ma = "10000"
+table = "Table 27 (p.34)"
+[[reg.field]]
+name = "DFE"
+hi = 7
+lo = 0
+desc = "reserved for DFE (TBD in the standard); optional register (DEVICE_ID[179])"
+kind = "vendor"
+support = "optional"
+
+[[reg]]
+mr = 17
+ma = "10001"
+table = "Table 28 (p.34)"
+[[reg.field]]
+name = "VENDOR"
+hi = 7
+lo = 0
+desc = "vendor specific; optional register (DEVICE_ID[179])"
+kind = "vendor"
+support = "optional"
+
+[[reg]]
+mr = 18
+ma = "10010"
+table = "Table 29 (p.34)"
+[[reg.field]]
+name = "RFU7"
+hi = 7
+lo = 7
+desc = "RFU"
+kind = "rfu"
+[[reg.field]]
+name = "VREFD_PC1"
+hi = 6
+lo = 1
+desc = "VREFD for PC1 when PER_PC_VREFD (DEVICE_ID[172]) = 1"
+kind = "range"
+lo_code = 0
+hi_code = 63
+default = 32
+support = "optional"
+[[reg.field]]
+name = "RFU0"
+hi = 0
+lo = 0
+desc = "RFU"
+kind = "rfu"
+
+[[reg]]
+mr = 19
+ma = "10011"
+table = "Table 30 (p.35)"
+[[reg.field]]
+name = "RFU"
+hi = 7
+lo = 0
+desc = "RFU 00000000; optional register (DEVICE_ID[179])"
+kind = "rfu"
+support = "optional"
+
+# ---- SPHBM training / lane registers (written through IEEE 1500, §5.2) -------------------------------------------------------------
+[[train_reg]]
+name = "SPHBM_TRAINING_CNTRL_0"
+table = "Table 33 (p.36)"
+bits = [
+  { name = "WRITE_GROUP_TRAIN", hi = 7, lo = 7 },
+  { name = "WRITE_LANE_TIME_TRAIN", hi = 6, lo = 6 },
+  { name = "WRITE_LANE_OFFSET_TRAIN", hi = 5, lo = 5 },
+  { name = "READ_GROUP_TRAIN", hi = 4, lo = 4 },
+  { name = "READ_LANE_TIME_TRAIN", hi = 3, lo = 3 },
+  { name = "READ_LANE_OFFSET_TRAIN", hi = 2, lo = 2 },
+  { name = "PATTERN_SELECT", hi = 1, lo = 0, desc = "00 fixed byte of TRAINING_CNTRL_1, 01 LFSR x^7+x^6+x^5+x^4+1, 10 x^15+x^14+x^13+x^11+1, 11 x^31+x^30+x^29+x^28+1" },
+]
+[[train_reg]]
+name = "SPHBM_TRAINING_CNTRL_1"
+table = "Table 34 (p.37)"
+bits = [{ name = "PATTERN", hi = 7, lo = 0, desc = "fixed training byte, default 11110000" }]
+[[train_reg]]
+name = "SPHBM_LANE_TIMING"
+table = "Table 35 (p.37)"
+bits = [{ name = "CODE", hi = 7, lo = 0, desc = "write lane RX sampling time code, default 0x7F" }]
+[[train_reg]]
+name = "SPHBM_LANE_OFFSET"
+table = "Table 36 (p.37)"
+bits = [{ name = "CODE", hi = 7, lo = 0, desc = "write lane RX sampling offset code, default 0x7F" }]

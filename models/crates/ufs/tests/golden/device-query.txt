@@ -1,0 +1,2365 @@
+flag 00 read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 00 set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 00 clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 00 toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 00 toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 01 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 01 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 01 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 01 set idx 0 sel 0: 00 value 0 | read 00 1 | again 00
+flag 01 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 01 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 01 clear idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 01 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 01 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 01 toggle idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 01 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 01 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 02 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 02 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 02 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 02 set idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 02 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 02 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 02 clear idx 0 sel 0: 00 value 0 | read 00 0 | again f8
+flag 02 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 02 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 02 toggle idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 02 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 02 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 03 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 03 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 03 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 03 set idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 03 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 03 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 03 clear idx 0 sel 0: 00 value 0 | read 00 0 | again f8
+flag 03 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 03 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 03 toggle idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 03 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 03 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 04 read idx 0 sel 0: 00 value 1 | read 00 1 | again 00
+flag 04 read idx 1 sel 0: fc value 0 | read 00 1 | again fc
+flag 04 read idx 0 sel 1: fb value 0 | read 00 1 | again fb
+flag 04 set idx 0 sel 0: 00 value 0 | read 00 1 | again 00
+flag 04 set idx 1 sel 0: fc value 0 | read 00 1 | again fc
+flag 04 set idx 0 sel 1: fb value 0 | read 00 1 | again fb
+flag 04 clear idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 04 clear idx 1 sel 0: fc value 0 | read 00 1 | again fc
+flag 04 clear idx 0 sel 1: fb value 0 | read 00 1 | again fb
+flag 04 toggle idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 04 toggle idx 1 sel 0: fc value 0 | read 00 1 | again fc
+flag 04 toggle idx 0 sel 1: fb value 0 | read 00 1 | again fb
+flag 05 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 05 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 05 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 05 set idx 0 sel 0: 00 value 0 | read 00 1 | again 00
+flag 05 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 05 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 05 clear idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 05 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 05 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 05 toggle idx 0 sel 0: 00 value 0 | read 00 1 | again 00
+flag 05 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 05 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 06 read idx 0 sel 0: f6 value 0 | read f6 0 | again f6
+flag 06 read idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 06 read idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 06 set idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 06 set idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 06 set idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 06 clear idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 06 clear idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 06 clear idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 06 toggle idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 06 toggle idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 06 toggle idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 07 read idx 0 sel 0: f6 value 0 | read f6 0 | again f6
+flag 07 read idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 07 read idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 07 set idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 07 set idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 07 set idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 07 clear idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 07 clear idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 07 clear idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 07 toggle idx 0 sel 0: 00 value 0 | read f6 0 | again 00
+flag 07 toggle idx 1 sel 0: fc value 0 | read f6 0 | again fc
+flag 07 toggle idx 0 sel 1: fb value 0 | read f6 0 | again fb
+flag 08 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 08 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 08 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 08 set idx 0 sel 0: 00 value 0 | read 00 1 | again 00
+flag 08 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 08 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 08 clear idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 08 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 08 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 08 toggle idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 08 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 08 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 09 read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 09 read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 09 read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 09 set idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 09 set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 09 set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 09 clear idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 09 clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 09 clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 09 toggle idx 0 sel 0: f7 value 0 | read 00 0 | again f7
+flag 09 toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 09 toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 0a read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0a set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0a clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0a toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0a toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0b read idx 0 sel 0: 00 value 0 | read 00 0 | again 00
+flag 0b read idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 0b read idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 0b set idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 0b set idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 0b set idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 0b clear idx 0 sel 0: 00 value 0 | read 00 0 | again f8
+flag 0b clear idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 0b clear idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 0b toggle idx 0 sel 0: 00 value 0 | read 00 1 | again f8
+flag 0b toggle idx 1 sel 0: fc value 0 | read 00 0 | again fc
+flag 0b toggle idx 0 sel 1: fb value 0 | read 00 0 | again fb
+flag 0c read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0c set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0c clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0c toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0c toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0d read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0d set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0d clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0d toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 0d toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 0e read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0e set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0e clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0e toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0e toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0f read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0f set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0f clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 0f toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 0f toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 10 read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 10 set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 10 clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 10 toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 10 toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 11 read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 11 set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 11 clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 11 toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 11 toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 12 read idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 read idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 read idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 12 set idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 set idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 set idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 12 clear idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 clear idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 clear idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 12 toggle idx 0 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 toggle idx 1 sel 0: fd value 0 | read fd 0 | again fd
+flag 12 toggle idx 0 sel 1: fd value 0 | read fd 0 | again fd
+flag 13 read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 13 set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 13 clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 13 toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 13 toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 14 read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 14 set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 14 clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 14 toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 14 toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2a read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2a set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2a clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2a toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2a toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2b read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2b set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2b clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag 2b toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag 2b toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag ff read idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag ff read idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag ff read idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag ff set idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag ff set idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag ff set idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag ff clear idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag ff clear idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag ff clear idx 0 sel 1: ff value 0 | read ff 0 | again ff
+flag ff toggle idx 0 sel 0: ff value 0 | read ff 0 | again ff
+flag ff toggle idx 1 sel 0: ff value 0 | read ff 0 | again ff
+flag ff toggle idx 0 sel 1: ff value 0 | read ff 0 | again ff
+attr 00 write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite 00
+attr 00 write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite 00
+attr 00 write 0x2: read 00 0x0 | write 00 | read 00 0x2 | rewrite fa
+attr 00 write 0x3: read 00 0x0 | write fa | read 00 0x0 | rewrite 00
+attr 00 write 0x4: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0x5: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0xf: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0x10: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0x20: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0x21: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 write 0xff: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 00 read idx 1 sel 0: fc
+attr 00 read idx 0 sel 1: fb
+attr 01 write 0x0: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x1: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x2: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x3: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x4: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x5: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0xf: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x10: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x20: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0x21: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 write 0xff: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 01 read idx 1 sel 0: fd
+attr 01 read idx 0 sel 1: fd
+attr 02 write 0x0: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x1: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x2: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x3: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x4: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x5: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0xf: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x10: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x20: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0x21: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 write 0xff: read 00 0x11 | write f7 | read 00 0x11 | rewrite f7
+attr 02 read idx 1 sel 0: fc
+attr 02 read idx 0 sel 1: fb
+attr 03 write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite 00
+attr 03 write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite 00
+attr 03 write 0x2: read 00 0x0 | write 00 | read 00 0x2 | rewrite 00
+attr 03 write 0x3: read 00 0x0 | write 00 | read 00 0x3 | rewrite 00
+attr 03 write 0x4: read 00 0x0 | write 00 | read 00 0x4 | rewrite 00
+attr 03 write 0x5: read 00 0x0 | write 00 | read 00 0x5 | rewrite 00
+attr 03 write 0xf: read 00 0x0 | write 00 | read 00 0xf | rewrite 00
+attr 03 write 0x10: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 03 write 0x20: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 03 write 0x21: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 03 write 0xff: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 03 read idx 1 sel 0: fc
+attr 03 read idx 0 sel 1: fb
+attr 04 write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite f8
+attr 04 write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite f8
+attr 04 write 0x2: read 00 0x0 | write 00 | read 00 0x2 | rewrite f8
+attr 04 write 0x3: read 00 0x0 | write 00 | read 00 0x3 | rewrite f8
+attr 04 write 0x4: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0x5: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0xf: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0x10: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0x20: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0x21: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 write 0xff: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 04 read idx 1 sel 0: fc
+attr 04 read idx 0 sel 1: fb
+attr 05 write 0x0: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x1: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x2: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x3: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x4: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x5: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0xf: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x10: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x20: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0x21: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 write 0xff: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 05 read idx 1 sel 0: fc
+attr 05 read idx 0 sel 1: fb
+attr 06 write 0x0: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x1: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x2: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x3: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x4: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x5: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0xf: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x10: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x20: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0x21: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 write 0xff: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 06 read idx 1 sel 0: fc
+attr 06 read idx 0 sel 1: fb
+attr 07 write 0x0: read 00 0x20 | write 00 | read 00 0x0 | rewrite 00
+attr 07 write 0x1: read 00 0x20 | write 00 | read 00 0x1 | rewrite 00
+attr 07 write 0x2: read 00 0x20 | write 00 | read 00 0x2 | rewrite 00
+attr 07 write 0x3: read 00 0x20 | write 00 | read 00 0x3 | rewrite 00
+attr 07 write 0x4: read 00 0x20 | write 00 | read 00 0x4 | rewrite 00
+attr 07 write 0x5: read 00 0x20 | write 00 | read 00 0x5 | rewrite 00
+attr 07 write 0xf: read 00 0x20 | write 00 | read 00 0xf | rewrite 00
+attr 07 write 0x10: read 00 0x20 | write 00 | read 00 0x10 | rewrite 00
+attr 07 write 0x20: read 00 0x20 | write 00 | read 00 0x20 | rewrite fa
+attr 07 write 0x21: read 00 0x20 | write fa | read 00 0x20 | rewrite 00
+attr 07 write 0xff: read 00 0x20 | write fa | read 00 0x20 | rewrite fa
+attr 07 read idx 1 sel 0: fc
+attr 07 read idx 0 sel 1: fb
+attr 08 write 0x0: read 00 0x20 | write 00 | read 00 0x0 | rewrite 00
+attr 08 write 0x1: read 00 0x20 | write 00 | read 00 0x1 | rewrite 00
+attr 08 write 0x2: read 00 0x20 | write 00 | read 00 0x2 | rewrite 00
+attr 08 write 0x3: read 00 0x20 | write 00 | read 00 0x3 | rewrite 00
+attr 08 write 0x4: read 00 0x20 | write 00 | read 00 0x4 | rewrite 00
+attr 08 write 0x5: read 00 0x20 | write 00 | read 00 0x5 | rewrite 00
+attr 08 write 0xf: read 00 0x20 | write 00 | read 00 0xf | rewrite 00
+attr 08 write 0x10: read 00 0x20 | write 00 | read 00 0x10 | rewrite 00
+attr 08 write 0x20: read 00 0x20 | write 00 | read 00 0x20 | rewrite fa
+attr 08 write 0x21: read 00 0x20 | write fa | read 00 0x20 | rewrite 00
+attr 08 write 0xff: read 00 0x20 | write fa | read 00 0x20 | rewrite fa
+attr 08 read idx 1 sel 0: fc
+attr 08 read idx 0 sel 1: fb
+attr 09 write 0x0: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x1: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x2: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x3: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x4: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x5: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0xf: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x10: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x20: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0x21: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 write 0xff: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 09 read idx 1 sel 0: ff
+attr 09 read idx 0 sel 1: ff
+attr 0a write 0x0: read 00 0x3 | write 00 | read 00 0x0 | rewrite 00
+attr 0a write 0x1: read 00 0x3 | write 00 | read 00 0x1 | rewrite 00
+attr 0a write 0x2: read 00 0x3 | write 00 | read 00 0x2 | rewrite 00
+attr 0a write 0x3: read 00 0x3 | write 00 | read 00 0x3 | rewrite 00
+attr 0a write 0x4: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0x5: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0xf: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0x10: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0x20: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0x21: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a write 0xff: read 00 0x3 | write fa | read 00 0x3 | rewrite fa
+attr 0a read idx 1 sel 0: fc
+attr 0a read idx 0 sel 1: fb
+attr 0b write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite f8
+attr 0b write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite f8
+attr 0b write 0x2: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x3: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x4: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x5: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0xf: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x10: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x20: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0x21: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b write 0xff: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 0b read idx 1 sel 0: fc
+attr 0b read idx 0 sel 1: fb
+attr 0c write 0x0: read 00 0x2 | write 00 | read 00 0x0 | rewrite 00
+attr 0c write 0x1: read 00 0x2 | write 00 | read 00 0x1 | rewrite 00
+attr 0c write 0x2: read 00 0x2 | write 00 | read 00 0x2 | rewrite 00
+attr 0c write 0x3: read 00 0x2 | write 00 | read 00 0x3 | rewrite 00
+attr 0c write 0x4: read 00 0x2 | write 00 | read 00 0x4 | rewrite fa
+attr 0c write 0x5: read 00 0x2 | write fa | read 00 0x2 | rewrite 00
+attr 0c write 0xf: read 00 0x2 | write fa | read 00 0x2 | rewrite fa
+attr 0c write 0x10: read 00 0x2 | write fa | read 00 0x2 | rewrite fa
+attr 0c write 0x20: read 00 0x2 | write fa | read 00 0x2 | rewrite fa
+attr 0c write 0x21: read 00 0x2 | write fa | read 00 0x2 | rewrite fa
+attr 0c write 0xff: read 00 0x2 | write fa | read 00 0x2 | rewrite fa
+attr 0c read idx 1 sel 0: fc
+attr 0c read idx 0 sel 1: fb
+attr 0d write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite 00
+attr 0d write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite 00
+attr 0d write 0x2: read 00 0x0 | write 00 | read 00 0x2 | rewrite 00
+attr 0d write 0x3: read 00 0x0 | write 00 | read 00 0x3 | rewrite 00
+attr 0d write 0x4: read 00 0x0 | write 00 | read 00 0x4 | rewrite 00
+attr 0d write 0x5: read 00 0x0 | write 00 | read 00 0x5 | rewrite 00
+attr 0d write 0xf: read 00 0x0 | write 00 | read 00 0xf | rewrite 00
+attr 0d write 0x10: read 00 0x0 | write 00 | read 00 0x10 | rewrite 00
+attr 0d write 0x20: read 00 0x0 | write 00 | read 00 0x20 | rewrite 00
+attr 0d write 0x21: read 00 0x0 | write 00 | read 00 0x21 | rewrite 00
+attr 0d write 0xff: read 00 0x0 | write 00 | read 00 0xff | rewrite 00
+attr 0d read idx 1 sel 0: fc
+attr 0d read idx 0 sel 1: fb
+attr 0e write 0x0: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x1: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x2: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x3: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x4: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x5: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0xf: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x10: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x20: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0x21: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e write 0xff: read 00 0x0 | write f7 | read 00 0x0 | rewrite f7
+attr 0e read idx 1 sel 0: fc
+attr 0e read idx 0 sel 1: fb
+attr 0f write 0x0: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x1: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x2: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x3: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x4: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x5: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0xf: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x10: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x20: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0x21: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f write 0xff: read f6 0x0 | write 00 | read f6 0x0 | rewrite 00
+attr 0f read idx 1 sel 0: fc
+attr 0f read idx 0 sel 1: fb
+attr 10 write 0x0: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x1: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x2: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x3: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x4: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x5: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0xf: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x10: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x20: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0x21: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 write 0xff: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 10 read idx 1 sel 0: ff
+attr 10 read idx 0 sel 1: ff
+attr 11 write 0x0: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x1: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x2: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x3: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x4: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x5: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0xf: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x10: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x20: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0x21: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 write 0xff: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 11 read idx 1 sel 0: fd
+attr 11 read idx 0 sel 1: fd
+attr 12 write 0x0: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x1: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x2: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x3: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x4: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x5: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0xf: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x10: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x20: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0x21: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 write 0xff: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 12 read idx 1 sel 0: fd
+attr 12 read idx 0 sel 1: fd
+attr 13 write 0x0: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x1: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x2: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x3: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x4: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x5: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0xf: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x10: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x20: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0x21: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 write 0xff: read fd 0x0 | write fd | read fd 0x0 | rewrite fd
+attr 13 read idx 1 sel 0: fd
+attr 13 read idx 0 sel 1: fd
+attr 14 write 0x0: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x1: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x2: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x3: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x4: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x5: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0xf: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x10: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x20: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0x21: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 write 0xff: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 14 read idx 1 sel 0: ff
+attr 14 read idx 0 sel 1: ff
+attr 2a write 0x0: read 00 0x0 | write 00 | read 00 0x0 | rewrite f8
+attr 2a write 0x1: read 00 0x0 | write 00 | read 00 0x1 | rewrite f8
+attr 2a write 0x2: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x3: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x4: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x5: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0xf: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x10: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x20: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0x21: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a write 0xff: read 00 0x0 | write fa | read 00 0x0 | rewrite fa
+attr 2a read idx 1 sel 0: fc
+attr 2a read idx 0 sel 1: fb
+attr 2b write 0x0: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x1: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x2: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x3: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x4: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x5: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0xf: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x10: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x20: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0x21: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b write 0xff: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr 2b read idx 1 sel 0: ff
+attr 2b read idx 0 sel 1: ff
+attr ff write 0x0: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x1: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x2: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x3: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x4: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x5: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0xf: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x10: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x20: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0x21: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff write 0xff: read ff 0x0 | write ff | read ff 0x0 | rewrite ff
+attr ff read idx 1 sel 0: ff
+attr ff read idx 0 sel 1: ff
+descriptor 00 idx 0 len 0x0: f9 0 
+descriptor 00 idx 0 len 0x1: 00 1 59
+descriptor 00 idx 0 len 0x2: 00 2 5900
+descriptor 00 idx 0 len 0x4: 00 4 59000000
+descriptor 00 idx 0 len 0x2d: 00 45 59000000000002040000017f0001000004000000010200000000161a0400000000200000000000000000000000
+descriptor 00 idx 0 len 0x57: 00 87 59000000000002040000017f0001000004000000010200000000161a0400000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0x58: 00 88 59000000000002040000017f0001000004000000010200000000161a040000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0x59: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0x62: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0xe6: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0xe7: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0xff: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 0 len 0xffff: 00 89 59000000000002040000017f0001000004000000010200000000161a04000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 00 idx 1 len 0x0: fc 0 
+descriptor 00 idx 1 len 0x1: fc 0 
+descriptor 00 idx 1 len 0x2: fc 0 
+descriptor 00 idx 1 len 0x4: fc 0 
+descriptor 00 idx 1 len 0x2d: fc 0 
+descriptor 00 idx 1 len 0x57: fc 0 
+descriptor 00 idx 1 len 0x58: fc 0 
+descriptor 00 idx 1 len 0x59: fc 0 
+descriptor 00 idx 1 len 0x62: fc 0 
+descriptor 00 idx 1 len 0xe6: fc 0 
+descriptor 00 idx 1 len 0xe7: fc 0 
+descriptor 00 idx 1 len 0xff: fc 0 
+descriptor 00 idx 1 len 0xffff: fc 0 
+descriptor 00 idx 2 len 0x0: fc 0 
+descriptor 00 idx 2 len 0x1: fc 0 
+descriptor 00 idx 2 len 0x2: fc 0 
+descriptor 00 idx 2 len 0x4: fc 0 
+descriptor 00 idx 2 len 0x2d: fc 0 
+descriptor 00 idx 2 len 0x57: fc 0 
+descriptor 00 idx 2 len 0x58: fc 0 
+descriptor 00 idx 2 len 0x59: fc 0 
+descriptor 00 idx 2 len 0x62: fc 0 
+descriptor 00 idx 2 len 0xe6: fc 0 
+descriptor 00 idx 2 len 0xe7: fc 0 
+descriptor 00 idx 2 len 0xff: fc 0 
+descriptor 00 idx 2 len 0xffff: fc 0 
+descriptor 00 idx 3 len 0x0: fc 0 
+descriptor 00 idx 3 len 0x1: fc 0 
+descriptor 00 idx 3 len 0x2: fc 0 
+descriptor 00 idx 3 len 0x4: fc 0 
+descriptor 00 idx 3 len 0x2d: fc 0 
+descriptor 00 idx 3 len 0x57: fc 0 
+descriptor 00 idx 3 len 0x58: fc 0 
+descriptor 00 idx 3 len 0x59: fc 0 
+descriptor 00 idx 3 len 0x62: fc 0 
+descriptor 00 idx 3 len 0xe6: fc 0 
+descriptor 00 idx 3 len 0xe7: fc 0 
+descriptor 00 idx 3 len 0xff: fc 0 
+descriptor 00 idx 3 len 0xffff: fc 0 
+descriptor 00 idx 4 len 0x0: fc 0 
+descriptor 00 idx 4 len 0x1: fc 0 
+descriptor 00 idx 4 len 0x2: fc 0 
+descriptor 00 idx 4 len 0x4: fc 0 
+descriptor 00 idx 4 len 0x2d: fc 0 
+descriptor 00 idx 4 len 0x57: fc 0 
+descriptor 00 idx 4 len 0x58: fc 0 
+descriptor 00 idx 4 len 0x59: fc 0 
+descriptor 00 idx 4 len 0x62: fc 0 
+descriptor 00 idx 4 len 0xe6: fc 0 
+descriptor 00 idx 4 len 0xe7: fc 0 
+descriptor 00 idx 4 len 0xff: fc 0 
+descriptor 00 idx 4 len 0xffff: fc 0 
+descriptor 00 idx 5 len 0x0: fc 0 
+descriptor 00 idx 5 len 0x1: fc 0 
+descriptor 00 idx 5 len 0x2: fc 0 
+descriptor 00 idx 5 len 0x4: fc 0 
+descriptor 00 idx 5 len 0x2d: fc 0 
+descriptor 00 idx 5 len 0x57: fc 0 
+descriptor 00 idx 5 len 0x58: fc 0 
+descriptor 00 idx 5 len 0x59: fc 0 
+descriptor 00 idx 5 len 0x62: fc 0 
+descriptor 00 idx 5 len 0xe6: fc 0 
+descriptor 00 idx 5 len 0xe7: fc 0 
+descriptor 00 idx 5 len 0xff: fc 0 
+descriptor 00 idx 5 len 0xffff: fc 0 
+descriptor 00 idx 77 len 0x0: fc 0 
+descriptor 00 idx 77 len 0x1: fc 0 
+descriptor 00 idx 77 len 0x2: fc 0 
+descriptor 00 idx 77 len 0x4: fc 0 
+descriptor 00 idx 77 len 0x2d: fc 0 
+descriptor 00 idx 77 len 0x57: fc 0 
+descriptor 00 idx 77 len 0x58: fc 0 
+descriptor 00 idx 77 len 0x59: fc 0 
+descriptor 00 idx 77 len 0x62: fc 0 
+descriptor 00 idx 77 len 0xe6: fc 0 
+descriptor 00 idx 77 len 0xe7: fc 0 
+descriptor 00 idx 77 len 0xff: fc 0 
+descriptor 00 idx 77 len 0xffff: fc 0 
+descriptor 00 idx 196 len 0x0: fc 0 
+descriptor 00 idx 196 len 0x1: fc 0 
+descriptor 00 idx 196 len 0x2: fc 0 
+descriptor 00 idx 196 len 0x4: fc 0 
+descriptor 00 idx 196 len 0x2d: fc 0 
+descriptor 00 idx 196 len 0x57: fc 0 
+descriptor 00 idx 196 len 0x58: fc 0 
+descriptor 00 idx 196 len 0x59: fc 0 
+descriptor 00 idx 196 len 0x62: fc 0 
+descriptor 00 idx 196 len 0xe6: fc 0 
+descriptor 00 idx 196 len 0xe7: fc 0 
+descriptor 00 idx 196 len 0xff: fc 0 
+descriptor 00 idx 196 len 0xffff: fc 0 
+write descriptor 00 idx 0 sel 0 len 0x0: f7 | read back 00 59000000
+write descriptor 00 idx 0 sel 0 len 0xe6: f7 | read back 00 59000000
+write descriptor 00 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 00 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 00 idx 0 sel 1 len 0xe6: fb | read back 00 59000000
+write descriptor 00 idx 0 sel 0 len 0xe5: f7 | read back 00 59000000
+descriptor 01 idx 0 len 0x0: f9 0 
+descriptor 01 idx 0 len 0x1: 00 1 00
+descriptor 01 idx 0 len 0x2: 00 2 0000
+descriptor 01 idx 0 len 0x4: 00 4 00000000
+descriptor 01 idx 0 len 0x2d: 00 45 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0x57: 00 87 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0x58: 00 88 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0x59: 00 89 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0x62: 00 98 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0xe6: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0xe7: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0xff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 0 len 0xffff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0x0: f9 0 
+descriptor 01 idx 1 len 0x1: 00 1 00
+descriptor 01 idx 1 len 0x2: 00 2 0000
+descriptor 01 idx 1 len 0x4: 00 4 00000000
+descriptor 01 idx 1 len 0x2d: 00 45 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0x57: 00 87 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0x58: 00 88 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0x59: 00 89 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0x62: 00 98 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0xe6: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0xe7: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0xff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 1 len 0xffff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0x0: f9 0 
+descriptor 01 idx 2 len 0x1: 00 1 00
+descriptor 01 idx 2 len 0x2: 00 2 0000
+descriptor 01 idx 2 len 0x4: 00 4 00000000
+descriptor 01 idx 2 len 0x2d: 00 45 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0x57: 00 87 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0x58: 00 88 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0x59: 00 89 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0x62: 00 98 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0xe6: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0xe7: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0xff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 2 len 0xffff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0x0: f9 0 
+descriptor 01 idx 3 len 0x1: 00 1 00
+descriptor 01 idx 3 len 0x2: 00 2 0000
+descriptor 01 idx 3 len 0x4: 00 4 00000000
+descriptor 01 idx 3 len 0x2d: 00 45 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0x57: 00 87 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0x58: 00 88 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0x59: 00 89 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0x62: 00 98 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0xe6: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0xe7: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0xff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 3 len 0xffff: 00 230 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 01 idx 4 len 0x0: fc 0 
+descriptor 01 idx 4 len 0x1: fc 0 
+descriptor 01 idx 4 len 0x2: fc 0 
+descriptor 01 idx 4 len 0x4: fc 0 
+descriptor 01 idx 4 len 0x2d: fc 0 
+descriptor 01 idx 4 len 0x57: fc 0 
+descriptor 01 idx 4 len 0x58: fc 0 
+descriptor 01 idx 4 len 0x59: fc 0 
+descriptor 01 idx 4 len 0x62: fc 0 
+descriptor 01 idx 4 len 0xe6: fc 0 
+descriptor 01 idx 4 len 0xe7: fc 0 
+descriptor 01 idx 4 len 0xff: fc 0 
+descriptor 01 idx 4 len 0xffff: fc 0 
+descriptor 01 idx 5 len 0x0: fc 0 
+descriptor 01 idx 5 len 0x1: fc 0 
+descriptor 01 idx 5 len 0x2: fc 0 
+descriptor 01 idx 5 len 0x4: fc 0 
+descriptor 01 idx 5 len 0x2d: fc 0 
+descriptor 01 idx 5 len 0x57: fc 0 
+descriptor 01 idx 5 len 0x58: fc 0 
+descriptor 01 idx 5 len 0x59: fc 0 
+descriptor 01 idx 5 len 0x62: fc 0 
+descriptor 01 idx 5 len 0xe6: fc 0 
+descriptor 01 idx 5 len 0xe7: fc 0 
+descriptor 01 idx 5 len 0xff: fc 0 
+descriptor 01 idx 5 len 0xffff: fc 0 
+descriptor 01 idx 77 len 0x0: fc 0 
+descriptor 01 idx 77 len 0x1: fc 0 
+descriptor 01 idx 77 len 0x2: fc 0 
+descriptor 01 idx 77 len 0x4: fc 0 
+descriptor 01 idx 77 len 0x2d: fc 0 
+descriptor 01 idx 77 len 0x57: fc 0 
+descriptor 01 idx 77 len 0x58: fc 0 
+descriptor 01 idx 77 len 0x59: fc 0 
+descriptor 01 idx 77 len 0x62: fc 0 
+descriptor 01 idx 77 len 0xe6: fc 0 
+descriptor 01 idx 77 len 0xe7: fc 0 
+descriptor 01 idx 77 len 0xff: fc 0 
+descriptor 01 idx 77 len 0xffff: fc 0 
+descriptor 01 idx 196 len 0x0: fc 0 
+descriptor 01 idx 196 len 0x1: fc 0 
+descriptor 01 idx 196 len 0x2: fc 0 
+descriptor 01 idx 196 len 0x4: fc 0 
+descriptor 01 idx 196 len 0x2d: fc 0 
+descriptor 01 idx 196 len 0x57: fc 0 
+descriptor 01 idx 196 len 0x58: fc 0 
+descriptor 01 idx 196 len 0x59: fc 0 
+descriptor 01 idx 196 len 0x62: fc 0 
+descriptor 01 idx 196 len 0xe6: fc 0 
+descriptor 01 idx 196 len 0xe7: fc 0 
+descriptor 01 idx 196 len 0xff: fc 0 
+descriptor 01 idx 196 len 0xffff: fc 0 
+write descriptor 01 idx 0 sel 0 len 0x0: f9 | read back 00 00000000
+write descriptor 01 idx 0 sel 0 len 0xe6: 00 | read back 00 5a5a5a5a
+write descriptor 01 idx 3 sel 0 len 0xe6: 00 | read back 00 5a5a5a5a
+write descriptor 01 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 01 idx 0 sel 1 len 0xe6: fb | read back 00 00000000
+write descriptor 01 idx 0 sel 0 len 0xe5: f9 | read back 00 00000000
+descriptor 02 idx 0 len 0x0: f9 0 
+descriptor 02 idx 0 len 0x1: 00 1 2d
+descriptor 02 idx 0 len 0x2: 00 2 2d02
+descriptor 02 idx 0 len 0x4: 00 4 2d020001
+descriptor 02 idx 0 len 0x2d: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0x57: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0x58: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0x59: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0x62: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0xe6: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0xe7: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0xff: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 0 len 0xffff: 00 45 2d0200010000000000000c00000000000001000000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0x0: f9 0 
+descriptor 02 idx 1 len 0x1: 00 1 2d
+descriptor 02 idx 1 len 0x2: 00 2 2d02
+descriptor 02 idx 1 len 0x4: 00 4 2d020101
+descriptor 02 idx 1 len 0x2d: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0x57: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0x58: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0x59: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0x62: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0xe6: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0xe7: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0xff: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 1 len 0xffff: 00 45 2d0201010000000000000c00000000000000400000000000000000000000000000000000000000000000000000
+descriptor 02 idx 2 len 0x0: fc 0 
+descriptor 02 idx 2 len 0x1: fc 0 
+descriptor 02 idx 2 len 0x2: fc 0 
+descriptor 02 idx 2 len 0x4: fc 0 
+descriptor 02 idx 2 len 0x2d: fc 0 
+descriptor 02 idx 2 len 0x57: fc 0 
+descriptor 02 idx 2 len 0x58: fc 0 
+descriptor 02 idx 2 len 0x59: fc 0 
+descriptor 02 idx 2 len 0x62: fc 0 
+descriptor 02 idx 2 len 0xe6: fc 0 
+descriptor 02 idx 2 len 0xe7: fc 0 
+descriptor 02 idx 2 len 0xff: fc 0 
+descriptor 02 idx 2 len 0xffff: fc 0 
+descriptor 02 idx 3 len 0x0: fc 0 
+descriptor 02 idx 3 len 0x1: fc 0 
+descriptor 02 idx 3 len 0x2: fc 0 
+descriptor 02 idx 3 len 0x4: fc 0 
+descriptor 02 idx 3 len 0x2d: fc 0 
+descriptor 02 idx 3 len 0x57: fc 0 
+descriptor 02 idx 3 len 0x58: fc 0 
+descriptor 02 idx 3 len 0x59: fc 0 
+descriptor 02 idx 3 len 0x62: fc 0 
+descriptor 02 idx 3 len 0xe6: fc 0 
+descriptor 02 idx 3 len 0xe7: fc 0 
+descriptor 02 idx 3 len 0xff: fc 0 
+descriptor 02 idx 3 len 0xffff: fc 0 
+descriptor 02 idx 4 len 0x0: fc 0 
+descriptor 02 idx 4 len 0x1: fc 0 
+descriptor 02 idx 4 len 0x2: fc 0 
+descriptor 02 idx 4 len 0x4: fc 0 
+descriptor 02 idx 4 len 0x2d: fc 0 
+descriptor 02 idx 4 len 0x57: fc 0 
+descriptor 02 idx 4 len 0x58: fc 0 
+descriptor 02 idx 4 len 0x59: fc 0 
+descriptor 02 idx 4 len 0x62: fc 0 
+descriptor 02 idx 4 len 0xe6: fc 0 
+descriptor 02 idx 4 len 0xe7: fc 0 
+descriptor 02 idx 4 len 0xff: fc 0 
+descriptor 02 idx 4 len 0xffff: fc 0 
+descriptor 02 idx 5 len 0x0: fc 0 
+descriptor 02 idx 5 len 0x1: fc 0 
+descriptor 02 idx 5 len 0x2: fc 0 
+descriptor 02 idx 5 len 0x4: fc 0 
+descriptor 02 idx 5 len 0x2d: fc 0 
+descriptor 02 idx 5 len 0x57: fc 0 
+descriptor 02 idx 5 len 0x58: fc 0 
+descriptor 02 idx 5 len 0x59: fc 0 
+descriptor 02 idx 5 len 0x62: fc 0 
+descriptor 02 idx 5 len 0xe6: fc 0 
+descriptor 02 idx 5 len 0xe7: fc 0 
+descriptor 02 idx 5 len 0xff: fc 0 
+descriptor 02 idx 5 len 0xffff: fc 0 
+descriptor 02 idx 77 len 0x0: fc 0 
+descriptor 02 idx 77 len 0x1: fc 0 
+descriptor 02 idx 77 len 0x2: fc 0 
+descriptor 02 idx 77 len 0x4: fc 0 
+descriptor 02 idx 77 len 0x2d: fc 0 
+descriptor 02 idx 77 len 0x57: fc 0 
+descriptor 02 idx 77 len 0x58: fc 0 
+descriptor 02 idx 77 len 0x59: fc 0 
+descriptor 02 idx 77 len 0x62: fc 0 
+descriptor 02 idx 77 len 0xe6: fc 0 
+descriptor 02 idx 77 len 0xe7: fc 0 
+descriptor 02 idx 77 len 0xff: fc 0 
+descriptor 02 idx 77 len 0xffff: fc 0 
+descriptor 02 idx 196 len 0x0: f9 0 
+descriptor 02 idx 196 len 0x1: 00 1 2d
+descriptor 02 idx 196 len 0x2: 00 2 2d02
+descriptor 02 idx 196 len 0x4: 00 4 2d02c401
+descriptor 02 idx 196 len 0x2d: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0x57: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0x58: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0x59: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0x62: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0xe6: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0xe7: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0xff: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+descriptor 02 idx 196 len 0xffff: 00 45 2d02c4010000000000000c00000000000000100000000000000000000000000000000000000000000000000000
+write descriptor 02 idx 0 sel 0 len 0x0: f7 | read back 00 2d020001
+write descriptor 02 idx 0 sel 0 len 0xe6: f7 | read back 00 2d020001
+write descriptor 02 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 02 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 02 idx 0 sel 1 len 0xe6: fb | read back 00 2d020001
+write descriptor 02 idx 0 sel 0 len 0xe5: f7 | read back 00 2d020001
+descriptor 03 idx 0 len 0x0: fd 0 
+descriptor 03 idx 0 len 0x1: fd 0 
+descriptor 03 idx 0 len 0x2: fd 0 
+descriptor 03 idx 0 len 0x4: fd 0 
+descriptor 03 idx 0 len 0x2d: fd 0 
+descriptor 03 idx 0 len 0x57: fd 0 
+descriptor 03 idx 0 len 0x58: fd 0 
+descriptor 03 idx 0 len 0x59: fd 0 
+descriptor 03 idx 0 len 0x62: fd 0 
+descriptor 03 idx 0 len 0xe6: fd 0 
+descriptor 03 idx 0 len 0xe7: fd 0 
+descriptor 03 idx 0 len 0xff: fd 0 
+descriptor 03 idx 0 len 0xffff: fd 0 
+descriptor 03 idx 1 len 0x0: fd 0 
+descriptor 03 idx 1 len 0x1: fd 0 
+descriptor 03 idx 1 len 0x2: fd 0 
+descriptor 03 idx 1 len 0x4: fd 0 
+descriptor 03 idx 1 len 0x2d: fd 0 
+descriptor 03 idx 1 len 0x57: fd 0 
+descriptor 03 idx 1 len 0x58: fd 0 
+descriptor 03 idx 1 len 0x59: fd 0 
+descriptor 03 idx 1 len 0x62: fd 0 
+descriptor 03 idx 1 len 0xe6: fd 0 
+descriptor 03 idx 1 len 0xe7: fd 0 
+descriptor 03 idx 1 len 0xff: fd 0 
+descriptor 03 idx 1 len 0xffff: fd 0 
+descriptor 03 idx 2 len 0x0: fd 0 
+descriptor 03 idx 2 len 0x1: fd 0 
+descriptor 03 idx 2 len 0x2: fd 0 
+descriptor 03 idx 2 len 0x4: fd 0 
+descriptor 03 idx 2 len 0x2d: fd 0 
+descriptor 03 idx 2 len 0x57: fd 0 
+descriptor 03 idx 2 len 0x58: fd 0 
+descriptor 03 idx 2 len 0x59: fd 0 
+descriptor 03 idx 2 len 0x62: fd 0 
+descriptor 03 idx 2 len 0xe6: fd 0 
+descriptor 03 idx 2 len 0xe7: fd 0 
+descriptor 03 idx 2 len 0xff: fd 0 
+descriptor 03 idx 2 len 0xffff: fd 0 
+descriptor 03 idx 3 len 0x0: fd 0 
+descriptor 03 idx 3 len 0x1: fd 0 
+descriptor 03 idx 3 len 0x2: fd 0 
+descriptor 03 idx 3 len 0x4: fd 0 
+descriptor 03 idx 3 len 0x2d: fd 0 
+descriptor 03 idx 3 len 0x57: fd 0 
+descriptor 03 idx 3 len 0x58: fd 0 
+descriptor 03 idx 3 len 0x59: fd 0 
+descriptor 03 idx 3 len 0x62: fd 0 
+descriptor 03 idx 3 len 0xe6: fd 0 
+descriptor 03 idx 3 len 0xe7: fd 0 
+descriptor 03 idx 3 len 0xff: fd 0 
+descriptor 03 idx 3 len 0xffff: fd 0 
+descriptor 03 idx 4 len 0x0: fd 0 
+descriptor 03 idx 4 len 0x1: fd 0 
+descriptor 03 idx 4 len 0x2: fd 0 
+descriptor 03 idx 4 len 0x4: fd 0 
+descriptor 03 idx 4 len 0x2d: fd 0 
+descriptor 03 idx 4 len 0x57: fd 0 
+descriptor 03 idx 4 len 0x58: fd 0 
+descriptor 03 idx 4 len 0x59: fd 0 
+descriptor 03 idx 4 len 0x62: fd 0 
+descriptor 03 idx 4 len 0xe6: fd 0 
+descriptor 03 idx 4 len 0xe7: fd 0 
+descriptor 03 idx 4 len 0xff: fd 0 
+descriptor 03 idx 4 len 0xffff: fd 0 
+descriptor 03 idx 5 len 0x0: fd 0 
+descriptor 03 idx 5 len 0x1: fd 0 
+descriptor 03 idx 5 len 0x2: fd 0 
+descriptor 03 idx 5 len 0x4: fd 0 
+descriptor 03 idx 5 len 0x2d: fd 0 
+descriptor 03 idx 5 len 0x57: fd 0 
+descriptor 03 idx 5 len 0x58: fd 0 
+descriptor 03 idx 5 len 0x59: fd 0 
+descriptor 03 idx 5 len 0x62: fd 0 
+descriptor 03 idx 5 len 0xe6: fd 0 
+descriptor 03 idx 5 len 0xe7: fd 0 
+descriptor 03 idx 5 len 0xff: fd 0 
+descriptor 03 idx 5 len 0xffff: fd 0 
+descriptor 03 idx 77 len 0x0: fd 0 
+descriptor 03 idx 77 len 0x1: fd 0 
+descriptor 03 idx 77 len 0x2: fd 0 
+descriptor 03 idx 77 len 0x4: fd 0 
+descriptor 03 idx 77 len 0x2d: fd 0 
+descriptor 03 idx 77 len 0x57: fd 0 
+descriptor 03 idx 77 len 0x58: fd 0 
+descriptor 03 idx 77 len 0x59: fd 0 
+descriptor 03 idx 77 len 0x62: fd 0 
+descriptor 03 idx 77 len 0xe6: fd 0 
+descriptor 03 idx 77 len 0xe7: fd 0 
+descriptor 03 idx 77 len 0xff: fd 0 
+descriptor 03 idx 77 len 0xffff: fd 0 
+descriptor 03 idx 196 len 0x0: fd 0 
+descriptor 03 idx 196 len 0x1: fd 0 
+descriptor 03 idx 196 len 0x2: fd 0 
+descriptor 03 idx 196 len 0x4: fd 0 
+descriptor 03 idx 196 len 0x2d: fd 0 
+descriptor 03 idx 196 len 0x57: fd 0 
+descriptor 03 idx 196 len 0x58: fd 0 
+descriptor 03 idx 196 len 0x59: fd 0 
+descriptor 03 idx 196 len 0x62: fd 0 
+descriptor 03 idx 196 len 0xe6: fd 0 
+descriptor 03 idx 196 len 0xe7: fd 0 
+descriptor 03 idx 196 len 0xff: fd 0 
+descriptor 03 idx 196 len 0xffff: fd 0 
+write descriptor 03 idx 0 sel 0 len 0x0: fd | read back fd 
+write descriptor 03 idx 0 sel 0 len 0xe6: fd | read back fd 
+write descriptor 03 idx 3 sel 0 len 0xe6: fd | read back fd 
+write descriptor 03 idx 4 sel 0 len 0xe6: fd | read back fd 
+write descriptor 03 idx 0 sel 1 len 0xe6: fb | read back fd 
+write descriptor 03 idx 0 sel 0 len 0xe5: fd | read back fd 
+descriptor 04 idx 0 len 0x0: f9 0 
+descriptor 04 idx 0 len 0x1: 00 1 06
+descriptor 04 idx 0 len 0x2: 00 2 0604
+descriptor 04 idx 0 len 0x4: 00 4 06040200
+descriptor 04 idx 0 len 0x2d: 00 6 060402000500
+descriptor 04 idx 0 len 0x57: 00 6 060402000500
+descriptor 04 idx 0 len 0x58: 00 6 060402000500
+descriptor 04 idx 0 len 0x59: 00 6 060402000500
+descriptor 04 idx 0 len 0x62: 00 6 060402000500
+descriptor 04 idx 0 len 0xe6: 00 6 060402000500
+descriptor 04 idx 0 len 0xe7: 00 6 060402000500
+descriptor 04 idx 0 len 0xff: 00 6 060402000500
+descriptor 04 idx 0 len 0xffff: 00 6 060402000500
+descriptor 04 idx 1 len 0x0: fc 0 
+descriptor 04 idx 1 len 0x1: fc 0 
+descriptor 04 idx 1 len 0x2: fc 0 
+descriptor 04 idx 1 len 0x4: fc 0 
+descriptor 04 idx 1 len 0x2d: fc 0 
+descriptor 04 idx 1 len 0x57: fc 0 
+descriptor 04 idx 1 len 0x58: fc 0 
+descriptor 04 idx 1 len 0x59: fc 0 
+descriptor 04 idx 1 len 0x62: fc 0 
+descriptor 04 idx 1 len 0xe6: fc 0 
+descriptor 04 idx 1 len 0xe7: fc 0 
+descriptor 04 idx 1 len 0xff: fc 0 
+descriptor 04 idx 1 len 0xffff: fc 0 
+descriptor 04 idx 2 len 0x0: fc 0 
+descriptor 04 idx 2 len 0x1: fc 0 
+descriptor 04 idx 2 len 0x2: fc 0 
+descriptor 04 idx 2 len 0x4: fc 0 
+descriptor 04 idx 2 len 0x2d: fc 0 
+descriptor 04 idx 2 len 0x57: fc 0 
+descriptor 04 idx 2 len 0x58: fc 0 
+descriptor 04 idx 2 len 0x59: fc 0 
+descriptor 04 idx 2 len 0x62: fc 0 
+descriptor 04 idx 2 len 0xe6: fc 0 
+descriptor 04 idx 2 len 0xe7: fc 0 
+descriptor 04 idx 2 len 0xff: fc 0 
+descriptor 04 idx 2 len 0xffff: fc 0 
+descriptor 04 idx 3 len 0x0: fc 0 
+descriptor 04 idx 3 len 0x1: fc 0 
+descriptor 04 idx 3 len 0x2: fc 0 
+descriptor 04 idx 3 len 0x4: fc 0 
+descriptor 04 idx 3 len 0x2d: fc 0 
+descriptor 04 idx 3 len 0x57: fc 0 
+descriptor 04 idx 3 len 0x58: fc 0 
+descriptor 04 idx 3 len 0x59: fc 0 
+descriptor 04 idx 3 len 0x62: fc 0 
+descriptor 04 idx 3 len 0xe6: fc 0 
+descriptor 04 idx 3 len 0xe7: fc 0 
+descriptor 04 idx 3 len 0xff: fc 0 
+descriptor 04 idx 3 len 0xffff: fc 0 
+descriptor 04 idx 4 len 0x0: fc 0 
+descriptor 04 idx 4 len 0x1: fc 0 
+descriptor 04 idx 4 len 0x2: fc 0 
+descriptor 04 idx 4 len 0x4: fc 0 
+descriptor 04 idx 4 len 0x2d: fc 0 
+descriptor 04 idx 4 len 0x57: fc 0 
+descriptor 04 idx 4 len 0x58: fc 0 
+descriptor 04 idx 4 len 0x59: fc 0 
+descriptor 04 idx 4 len 0x62: fc 0 
+descriptor 04 idx 4 len 0xe6: fc 0 
+descriptor 04 idx 4 len 0xe7: fc 0 
+descriptor 04 idx 4 len 0xff: fc 0 
+descriptor 04 idx 4 len 0xffff: fc 0 
+descriptor 04 idx 5 len 0x0: fc 0 
+descriptor 04 idx 5 len 0x1: fc 0 
+descriptor 04 idx 5 len 0x2: fc 0 
+descriptor 04 idx 5 len 0x4: fc 0 
+descriptor 04 idx 5 len 0x2d: fc 0 
+descriptor 04 idx 5 len 0x57: fc 0 
+descriptor 04 idx 5 len 0x58: fc 0 
+descriptor 04 idx 5 len 0x59: fc 0 
+descriptor 04 idx 5 len 0x62: fc 0 
+descriptor 04 idx 5 len 0xe6: fc 0 
+descriptor 04 idx 5 len 0xe7: fc 0 
+descriptor 04 idx 5 len 0xff: fc 0 
+descriptor 04 idx 5 len 0xffff: fc 0 
+descriptor 04 idx 77 len 0x0: fc 0 
+descriptor 04 idx 77 len 0x1: fc 0 
+descriptor 04 idx 77 len 0x2: fc 0 
+descriptor 04 idx 77 len 0x4: fc 0 
+descriptor 04 idx 77 len 0x2d: fc 0 
+descriptor 04 idx 77 len 0x57: fc 0 
+descriptor 04 idx 77 len 0x58: fc 0 
+descriptor 04 idx 77 len 0x59: fc 0 
+descriptor 04 idx 77 len 0x62: fc 0 
+descriptor 04 idx 77 len 0xe6: fc 0 
+descriptor 04 idx 77 len 0xe7: fc 0 
+descriptor 04 idx 77 len 0xff: fc 0 
+descriptor 04 idx 77 len 0xffff: fc 0 
+descriptor 04 idx 196 len 0x0: fc 0 
+descriptor 04 idx 196 len 0x1: fc 0 
+descriptor 04 idx 196 len 0x2: fc 0 
+descriptor 04 idx 196 len 0x4: fc 0 
+descriptor 04 idx 196 len 0x2d: fc 0 
+descriptor 04 idx 196 len 0x57: fc 0 
+descriptor 04 idx 196 len 0x58: fc 0 
+descriptor 04 idx 196 len 0x59: fc 0 
+descriptor 04 idx 196 len 0x62: fc 0 
+descriptor 04 idx 196 len 0xe6: fc 0 
+descriptor 04 idx 196 len 0xe7: fc 0 
+descriptor 04 idx 196 len 0xff: fc 0 
+descriptor 04 idx 196 len 0xffff: fc 0 
+write descriptor 04 idx 0 sel 0 len 0x0: f7 | read back 00 06040200
+write descriptor 04 idx 0 sel 0 len 0xe6: f7 | read back 00 06040200
+write descriptor 04 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 04 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 04 idx 0 sel 1 len 0xe6: fb | read back 00 06040200
+write descriptor 04 idx 0 sel 0 len 0xe5: f7 | read back 00 06040200
+descriptor 05 idx 0 len 0x0: fc 0 
+descriptor 05 idx 0 len 0x1: fc 0 
+descriptor 05 idx 0 len 0x2: fc 0 
+descriptor 05 idx 0 len 0x4: fc 0 
+descriptor 05 idx 0 len 0x2d: fc 0 
+descriptor 05 idx 0 len 0x57: fc 0 
+descriptor 05 idx 0 len 0x58: fc 0 
+descriptor 05 idx 0 len 0x59: fc 0 
+descriptor 05 idx 0 len 0x62: fc 0 
+descriptor 05 idx 0 len 0xe6: fc 0 
+descriptor 05 idx 0 len 0xe7: fc 0 
+descriptor 05 idx 0 len 0xff: fc 0 
+descriptor 05 idx 0 len 0xffff: fc 0 
+descriptor 05 idx 1 len 0x0: f9 0 
+descriptor 05 idx 1 len 0x1: 00 1 12
+descriptor 05 idx 1 len 0x2: 00 2 1205
+descriptor 05 idx 1 len 0x4: 00 4 12050043
+descriptor 05 idx 1 len 0x2d: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0x57: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0x58: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0x59: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0x62: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0xe6: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0xe7: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0xff: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 1 len 0xffff: 00 18 12050043004100520043004d0044004c0053
+descriptor 05 idx 2 len 0x0: f9 0 
+descriptor 05 idx 2 len 0x1: 00 1 14
+descriptor 05 idx 2 len 0x2: 00 2 1405
+descriptor 05 idx 2 len 0x4: 00 4 14050055
+descriptor 05 idx 2 len 0x2d: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0x57: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0x58: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0x59: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0x62: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0xe6: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0xe7: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0xff: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 2 len 0xffff: 00 20 14050055004600530020004d004f00440045004c
+descriptor 05 idx 3 len 0x0: fc 0 
+descriptor 05 idx 3 len 0x1: fc 0 
+descriptor 05 idx 3 len 0x2: fc 0 
+descriptor 05 idx 3 len 0x4: fc 0 
+descriptor 05 idx 3 len 0x2d: fc 0 
+descriptor 05 idx 3 len 0x57: fc 0 
+descriptor 05 idx 3 len 0x58: fc 0 
+descriptor 05 idx 3 len 0x59: fc 0 
+descriptor 05 idx 3 len 0x62: fc 0 
+descriptor 05 idx 3 len 0xe6: fc 0 
+descriptor 05 idx 3 len 0xe7: fc 0 
+descriptor 05 idx 3 len 0xff: fc 0 
+descriptor 05 idx 3 len 0xffff: fc 0 
+descriptor 05 idx 4 len 0x0: fc 0 
+descriptor 05 idx 4 len 0x1: fc 0 
+descriptor 05 idx 4 len 0x2: fc 0 
+descriptor 05 idx 4 len 0x4: fc 0 
+descriptor 05 idx 4 len 0x2d: fc 0 
+descriptor 05 idx 4 len 0x57: fc 0 
+descriptor 05 idx 4 len 0x58: fc 0 
+descriptor 05 idx 4 len 0x59: fc 0 
+descriptor 05 idx 4 len 0x62: fc 0 
+descriptor 05 idx 4 len 0xe6: fc 0 
+descriptor 05 idx 4 len 0xe7: fc 0 
+descriptor 05 idx 4 len 0xff: fc 0 
+descriptor 05 idx 4 len 0xffff: fc 0 
+descriptor 05 idx 5 len 0x0: fc 0 
+descriptor 05 idx 5 len 0x1: fc 0 
+descriptor 05 idx 5 len 0x2: fc 0 
+descriptor 05 idx 5 len 0x4: fc 0 
+descriptor 05 idx 5 len 0x2d: fc 0 
+descriptor 05 idx 5 len 0x57: fc 0 
+descriptor 05 idx 5 len 0x58: fc 0 
+descriptor 05 idx 5 len 0x59: fc 0 
+descriptor 05 idx 5 len 0x62: fc 0 
+descriptor 05 idx 5 len 0xe6: fc 0 
+descriptor 05 idx 5 len 0xe7: fc 0 
+descriptor 05 idx 5 len 0xff: fc 0 
+descriptor 05 idx 5 len 0xffff: fc 0 
+descriptor 05 idx 77 len 0x0: fc 0 
+descriptor 05 idx 77 len 0x1: fc 0 
+descriptor 05 idx 77 len 0x2: fc 0 
+descriptor 05 idx 77 len 0x4: fc 0 
+descriptor 05 idx 77 len 0x2d: fc 0 
+descriptor 05 idx 77 len 0x57: fc 0 
+descriptor 05 idx 77 len 0x58: fc 0 
+descriptor 05 idx 77 len 0x59: fc 0 
+descriptor 05 idx 77 len 0x62: fc 0 
+descriptor 05 idx 77 len 0xe6: fc 0 
+descriptor 05 idx 77 len 0xe7: fc 0 
+descriptor 05 idx 77 len 0xff: fc 0 
+descriptor 05 idx 77 len 0xffff: fc 0 
+descriptor 05 idx 196 len 0x0: fc 0 
+descriptor 05 idx 196 len 0x1: fc 0 
+descriptor 05 idx 196 len 0x2: fc 0 
+descriptor 05 idx 196 len 0x4: fc 0 
+descriptor 05 idx 196 len 0x2d: fc 0 
+descriptor 05 idx 196 len 0x57: fc 0 
+descriptor 05 idx 196 len 0x58: fc 0 
+descriptor 05 idx 196 len 0x59: fc 0 
+descriptor 05 idx 196 len 0x62: fc 0 
+descriptor 05 idx 196 len 0xe6: fc 0 
+descriptor 05 idx 196 len 0xe7: fc 0 
+descriptor 05 idx 196 len 0xff: fc 0 
+descriptor 05 idx 196 len 0xffff: fc 0 
+write descriptor 05 idx 0 sel 0 len 0x0: fc | read back fc 
+write descriptor 05 idx 0 sel 0 len 0xe6: fc | read back fc 
+write descriptor 05 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 05 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 05 idx 0 sel 1 len 0xe6: fb | read back fc 
+write descriptor 05 idx 0 sel 0 len 0xe5: fc | read back fc 
+descriptor 06 idx 0 len 0x0: fd 0 
+descriptor 06 idx 0 len 0x1: fd 0 
+descriptor 06 idx 0 len 0x2: fd 0 
+descriptor 06 idx 0 len 0x4: fd 0 
+descriptor 06 idx 0 len 0x2d: fd 0 
+descriptor 06 idx 0 len 0x57: fd 0 
+descriptor 06 idx 0 len 0x58: fd 0 
+descriptor 06 idx 0 len 0x59: fd 0 
+descriptor 06 idx 0 len 0x62: fd 0 
+descriptor 06 idx 0 len 0xe6: fd 0 
+descriptor 06 idx 0 len 0xe7: fd 0 
+descriptor 06 idx 0 len 0xff: fd 0 
+descriptor 06 idx 0 len 0xffff: fd 0 
+descriptor 06 idx 1 len 0x0: fd 0 
+descriptor 06 idx 1 len 0x1: fd 0 
+descriptor 06 idx 1 len 0x2: fd 0 
+descriptor 06 idx 1 len 0x4: fd 0 
+descriptor 06 idx 1 len 0x2d: fd 0 
+descriptor 06 idx 1 len 0x57: fd 0 
+descriptor 06 idx 1 len 0x58: fd 0 
+descriptor 06 idx 1 len 0x59: fd 0 
+descriptor 06 idx 1 len 0x62: fd 0 
+descriptor 06 idx 1 len 0xe6: fd 0 
+descriptor 06 idx 1 len 0xe7: fd 0 
+descriptor 06 idx 1 len 0xff: fd 0 
+descriptor 06 idx 1 len 0xffff: fd 0 
+descriptor 06 idx 2 len 0x0: fd 0 
+descriptor 06 idx 2 len 0x1: fd 0 
+descriptor 06 idx 2 len 0x2: fd 0 
+descriptor 06 idx 2 len 0x4: fd 0 
+descriptor 06 idx 2 len 0x2d: fd 0 
+descriptor 06 idx 2 len 0x57: fd 0 
+descriptor 06 idx 2 len 0x58: fd 0 
+descriptor 06 idx 2 len 0x59: fd 0 
+descriptor 06 idx 2 len 0x62: fd 0 
+descriptor 06 idx 2 len 0xe6: fd 0 
+descriptor 06 idx 2 len 0xe7: fd 0 
+descriptor 06 idx 2 len 0xff: fd 0 
+descriptor 06 idx 2 len 0xffff: fd 0 
+descriptor 06 idx 3 len 0x0: fd 0 
+descriptor 06 idx 3 len 0x1: fd 0 
+descriptor 06 idx 3 len 0x2: fd 0 
+descriptor 06 idx 3 len 0x4: fd 0 
+descriptor 06 idx 3 len 0x2d: fd 0 
+descriptor 06 idx 3 len 0x57: fd 0 
+descriptor 06 idx 3 len 0x58: fd 0 
+descriptor 06 idx 3 len 0x59: fd 0 
+descriptor 06 idx 3 len 0x62: fd 0 
+descriptor 06 idx 3 len 0xe6: fd 0 
+descriptor 06 idx 3 len 0xe7: fd 0 
+descriptor 06 idx 3 len 0xff: fd 0 
+descriptor 06 idx 3 len 0xffff: fd 0 
+descriptor 06 idx 4 len 0x0: fd 0 
+descriptor 06 idx 4 len 0x1: fd 0 
+descriptor 06 idx 4 len 0x2: fd 0 
+descriptor 06 idx 4 len 0x4: fd 0 
+descriptor 06 idx 4 len 0x2d: fd 0 
+descriptor 06 idx 4 len 0x57: fd 0 
+descriptor 06 idx 4 len 0x58: fd 0 
+descriptor 06 idx 4 len 0x59: fd 0 
+descriptor 06 idx 4 len 0x62: fd 0 
+descriptor 06 idx 4 len 0xe6: fd 0 
+descriptor 06 idx 4 len 0xe7: fd 0 
+descriptor 06 idx 4 len 0xff: fd 0 
+descriptor 06 idx 4 len 0xffff: fd 0 
+descriptor 06 idx 5 len 0x0: fd 0 
+descriptor 06 idx 5 len 0x1: fd 0 
+descriptor 06 idx 5 len 0x2: fd 0 
+descriptor 06 idx 5 len 0x4: fd 0 
+descriptor 06 idx 5 len 0x2d: fd 0 
+descriptor 06 idx 5 len 0x57: fd 0 
+descriptor 06 idx 5 len 0x58: fd 0 
+descriptor 06 idx 5 len 0x59: fd 0 
+descriptor 06 idx 5 len 0x62: fd 0 
+descriptor 06 idx 5 len 0xe6: fd 0 
+descriptor 06 idx 5 len 0xe7: fd 0 
+descriptor 06 idx 5 len 0xff: fd 0 
+descriptor 06 idx 5 len 0xffff: fd 0 
+descriptor 06 idx 77 len 0x0: fd 0 
+descriptor 06 idx 77 len 0x1: fd 0 
+descriptor 06 idx 77 len 0x2: fd 0 
+descriptor 06 idx 77 len 0x4: fd 0 
+descriptor 06 idx 77 len 0x2d: fd 0 
+descriptor 06 idx 77 len 0x57: fd 0 
+descriptor 06 idx 77 len 0x58: fd 0 
+descriptor 06 idx 77 len 0x59: fd 0 
+descriptor 06 idx 77 len 0x62: fd 0 
+descriptor 06 idx 77 len 0xe6: fd 0 
+descriptor 06 idx 77 len 0xe7: fd 0 
+descriptor 06 idx 77 len 0xff: fd 0 
+descriptor 06 idx 77 len 0xffff: fd 0 
+descriptor 06 idx 196 len 0x0: fd 0 
+descriptor 06 idx 196 len 0x1: fd 0 
+descriptor 06 idx 196 len 0x2: fd 0 
+descriptor 06 idx 196 len 0x4: fd 0 
+descriptor 06 idx 196 len 0x2d: fd 0 
+descriptor 06 idx 196 len 0x57: fd 0 
+descriptor 06 idx 196 len 0x58: fd 0 
+descriptor 06 idx 196 len 0x59: fd 0 
+descriptor 06 idx 196 len 0x62: fd 0 
+descriptor 06 idx 196 len 0xe6: fd 0 
+descriptor 06 idx 196 len 0xe7: fd 0 
+descriptor 06 idx 196 len 0xff: fd 0 
+descriptor 06 idx 196 len 0xffff: fd 0 
+write descriptor 06 idx 0 sel 0 len 0x0: fd | read back fd 
+write descriptor 06 idx 0 sel 0 len 0xe6: fd | read back fd 
+write descriptor 06 idx 3 sel 0 len 0xe6: fd | read back fd 
+write descriptor 06 idx 4 sel 0 len 0xe6: fd | read back fd 
+write descriptor 06 idx 0 sel 1 len 0xe6: fb | read back fd 
+write descriptor 06 idx 0 sel 0 len 0xe5: fd | read back fd 
+descriptor 07 idx 0 len 0x0: f9 0 
+descriptor 07 idx 0 len 0x1: 00 1 57
+descriptor 07 idx 0 len 0x2: 00 2 5707
+descriptor 07 idx 0 len 0x4: 00 4 57070000
+descriptor 07 idx 0 len 0x2d: 00 45 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0x57: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0x58: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0x59: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0x62: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0xe6: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0xe7: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0xff: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 0 len 0xffff: 00 87 570700000000000000000a00080000000000000000202001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 07 idx 1 len 0x0: fc 0 
+descriptor 07 idx 1 len 0x1: fc 0 
+descriptor 07 idx 1 len 0x2: fc 0 
+descriptor 07 idx 1 len 0x4: fc 0 
+descriptor 07 idx 1 len 0x2d: fc 0 
+descriptor 07 idx 1 len 0x57: fc 0 
+descriptor 07 idx 1 len 0x58: fc 0 
+descriptor 07 idx 1 len 0x59: fc 0 
+descriptor 07 idx 1 len 0x62: fc 0 
+descriptor 07 idx 1 len 0xe6: fc 0 
+descriptor 07 idx 1 len 0xe7: fc 0 
+descriptor 07 idx 1 len 0xff: fc 0 
+descriptor 07 idx 1 len 0xffff: fc 0 
+descriptor 07 idx 2 len 0x0: fc 0 
+descriptor 07 idx 2 len 0x1: fc 0 
+descriptor 07 idx 2 len 0x2: fc 0 
+descriptor 07 idx 2 len 0x4: fc 0 
+descriptor 07 idx 2 len 0x2d: fc 0 
+descriptor 07 idx 2 len 0x57: fc 0 
+descriptor 07 idx 2 len 0x58: fc 0 
+descriptor 07 idx 2 len 0x59: fc 0 
+descriptor 07 idx 2 len 0x62: fc 0 
+descriptor 07 idx 2 len 0xe6: fc 0 
+descriptor 07 idx 2 len 0xe7: fc 0 
+descriptor 07 idx 2 len 0xff: fc 0 
+descriptor 07 idx 2 len 0xffff: fc 0 
+descriptor 07 idx 3 len 0x0: fc 0 
+descriptor 07 idx 3 len 0x1: fc 0 
+descriptor 07 idx 3 len 0x2: fc 0 
+descriptor 07 idx 3 len 0x4: fc 0 
+descriptor 07 idx 3 len 0x2d: fc 0 
+descriptor 07 idx 3 len 0x57: fc 0 
+descriptor 07 idx 3 len 0x58: fc 0 
+descriptor 07 idx 3 len 0x59: fc 0 
+descriptor 07 idx 3 len 0x62: fc 0 
+descriptor 07 idx 3 len 0xe6: fc 0 
+descriptor 07 idx 3 len 0xe7: fc 0 
+descriptor 07 idx 3 len 0xff: fc 0 
+descriptor 07 idx 3 len 0xffff: fc 0 
+descriptor 07 idx 4 len 0x0: fc 0 
+descriptor 07 idx 4 len 0x1: fc 0 
+descriptor 07 idx 4 len 0x2: fc 0 
+descriptor 07 idx 4 len 0x4: fc 0 
+descriptor 07 idx 4 len 0x2d: fc 0 
+descriptor 07 idx 4 len 0x57: fc 0 
+descriptor 07 idx 4 len 0x58: fc 0 
+descriptor 07 idx 4 len 0x59: fc 0 
+descriptor 07 idx 4 len 0x62: fc 0 
+descriptor 07 idx 4 len 0xe6: fc 0 
+descriptor 07 idx 4 len 0xe7: fc 0 
+descriptor 07 idx 4 len 0xff: fc 0 
+descriptor 07 idx 4 len 0xffff: fc 0 
+descriptor 07 idx 5 len 0x0: fc 0 
+descriptor 07 idx 5 len 0x1: fc 0 
+descriptor 07 idx 5 len 0x2: fc 0 
+descriptor 07 idx 5 len 0x4: fc 0 
+descriptor 07 idx 5 len 0x2d: fc 0 
+descriptor 07 idx 5 len 0x57: fc 0 
+descriptor 07 idx 5 len 0x58: fc 0 
+descriptor 07 idx 5 len 0x59: fc 0 
+descriptor 07 idx 5 len 0x62: fc 0 
+descriptor 07 idx 5 len 0xe6: fc 0 
+descriptor 07 idx 5 len 0xe7: fc 0 
+descriptor 07 idx 5 len 0xff: fc 0 
+descriptor 07 idx 5 len 0xffff: fc 0 
+descriptor 07 idx 77 len 0x0: fc 0 
+descriptor 07 idx 77 len 0x1: fc 0 
+descriptor 07 idx 77 len 0x2: fc 0 
+descriptor 07 idx 77 len 0x4: fc 0 
+descriptor 07 idx 77 len 0x2d: fc 0 
+descriptor 07 idx 77 len 0x57: fc 0 
+descriptor 07 idx 77 len 0x58: fc 0 
+descriptor 07 idx 77 len 0x59: fc 0 
+descriptor 07 idx 77 len 0x62: fc 0 
+descriptor 07 idx 77 len 0xe6: fc 0 
+descriptor 07 idx 77 len 0xe7: fc 0 
+descriptor 07 idx 77 len 0xff: fc 0 
+descriptor 07 idx 77 len 0xffff: fc 0 
+descriptor 07 idx 196 len 0x0: fc 0 
+descriptor 07 idx 196 len 0x1: fc 0 
+descriptor 07 idx 196 len 0x2: fc 0 
+descriptor 07 idx 196 len 0x4: fc 0 
+descriptor 07 idx 196 len 0x2d: fc 0 
+descriptor 07 idx 196 len 0x57: fc 0 
+descriptor 07 idx 196 len 0x58: fc 0 
+descriptor 07 idx 196 len 0x59: fc 0 
+descriptor 07 idx 196 len 0x62: fc 0 
+descriptor 07 idx 196 len 0xe6: fc 0 
+descriptor 07 idx 196 len 0xe7: fc 0 
+descriptor 07 idx 196 len 0xff: fc 0 
+descriptor 07 idx 196 len 0xffff: fc 0 
+write descriptor 07 idx 0 sel 0 len 0x0: f7 | read back 00 57070000
+write descriptor 07 idx 0 sel 0 len 0xe6: f7 | read back 00 57070000
+write descriptor 07 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 07 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 07 idx 0 sel 1 len 0xe6: fb | read back 00 57070000
+write descriptor 07 idx 0 sel 0 len 0xe5: f7 | read back 00 57070000
+descriptor 08 idx 0 len 0x0: f9 0 
+descriptor 08 idx 0 len 0x1: 00 1 62
+descriptor 08 idx 0 len 0x2: 00 2 6208
+descriptor 08 idx 0 len 0x4: 00 4 62080000
+descriptor 08 idx 0 len 0x2d: 00 45 620800000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0x57: 00 87 620800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0x58: 00 88 62080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0x59: 00 89 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0x62: 00 98 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0xe6: 00 98 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0xe7: 00 98 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0xff: 00 98 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 0 len 0xffff: 00 98 6208000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 08 idx 1 len 0x0: fc 0 
+descriptor 08 idx 1 len 0x1: fc 0 
+descriptor 08 idx 1 len 0x2: fc 0 
+descriptor 08 idx 1 len 0x4: fc 0 
+descriptor 08 idx 1 len 0x2d: fc 0 
+descriptor 08 idx 1 len 0x57: fc 0 
+descriptor 08 idx 1 len 0x58: fc 0 
+descriptor 08 idx 1 len 0x59: fc 0 
+descriptor 08 idx 1 len 0x62: fc 0 
+descriptor 08 idx 1 len 0xe6: fc 0 
+descriptor 08 idx 1 len 0xe7: fc 0 
+descriptor 08 idx 1 len 0xff: fc 0 
+descriptor 08 idx 1 len 0xffff: fc 0 
+descriptor 08 idx 2 len 0x0: fc 0 
+descriptor 08 idx 2 len 0x1: fc 0 
+descriptor 08 idx 2 len 0x2: fc 0 
+descriptor 08 idx 2 len 0x4: fc 0 
+descriptor 08 idx 2 len 0x2d: fc 0 
+descriptor 08 idx 2 len 0x57: fc 0 
+descriptor 08 idx 2 len 0x58: fc 0 
+descriptor 08 idx 2 len 0x59: fc 0 
+descriptor 08 idx 2 len 0x62: fc 0 
+descriptor 08 idx 2 len 0xe6: fc 0 
+descriptor 08 idx 2 len 0xe7: fc 0 
+descriptor 08 idx 2 len 0xff: fc 0 
+descriptor 08 idx 2 len 0xffff: fc 0 
+descriptor 08 idx 3 len 0x0: fc 0 
+descriptor 08 idx 3 len 0x1: fc 0 
+descriptor 08 idx 3 len 0x2: fc 0 
+descriptor 08 idx 3 len 0x4: fc 0 
+descriptor 08 idx 3 len 0x2d: fc 0 
+descriptor 08 idx 3 len 0x57: fc 0 
+descriptor 08 idx 3 len 0x58: fc 0 
+descriptor 08 idx 3 len 0x59: fc 0 
+descriptor 08 idx 3 len 0x62: fc 0 
+descriptor 08 idx 3 len 0xe6: fc 0 
+descriptor 08 idx 3 len 0xe7: fc 0 
+descriptor 08 idx 3 len 0xff: fc 0 
+descriptor 08 idx 3 len 0xffff: fc 0 
+descriptor 08 idx 4 len 0x0: fc 0 
+descriptor 08 idx 4 len 0x1: fc 0 
+descriptor 08 idx 4 len 0x2: fc 0 
+descriptor 08 idx 4 len 0x4: fc 0 
+descriptor 08 idx 4 len 0x2d: fc 0 
+descriptor 08 idx 4 len 0x57: fc 0 
+descriptor 08 idx 4 len 0x58: fc 0 
+descriptor 08 idx 4 len 0x59: fc 0 
+descriptor 08 idx 4 len 0x62: fc 0 
+descriptor 08 idx 4 len 0xe6: fc 0 
+descriptor 08 idx 4 len 0xe7: fc 0 
+descriptor 08 idx 4 len 0xff: fc 0 
+descriptor 08 idx 4 len 0xffff: fc 0 
+descriptor 08 idx 5 len 0x0: fc 0 
+descriptor 08 idx 5 len 0x1: fc 0 
+descriptor 08 idx 5 len 0x2: fc 0 
+descriptor 08 idx 5 len 0x4: fc 0 
+descriptor 08 idx 5 len 0x2d: fc 0 
+descriptor 08 idx 5 len 0x57: fc 0 
+descriptor 08 idx 5 len 0x58: fc 0 
+descriptor 08 idx 5 len 0x59: fc 0 
+descriptor 08 idx 5 len 0x62: fc 0 
+descriptor 08 idx 5 len 0xe6: fc 0 
+descriptor 08 idx 5 len 0xe7: fc 0 
+descriptor 08 idx 5 len 0xff: fc 0 
+descriptor 08 idx 5 len 0xffff: fc 0 
+descriptor 08 idx 77 len 0x0: fc 0 
+descriptor 08 idx 77 len 0x1: fc 0 
+descriptor 08 idx 77 len 0x2: fc 0 
+descriptor 08 idx 77 len 0x4: fc 0 
+descriptor 08 idx 77 len 0x2d: fc 0 
+descriptor 08 idx 77 len 0x57: fc 0 
+descriptor 08 idx 77 len 0x58: fc 0 
+descriptor 08 idx 77 len 0x59: fc 0 
+descriptor 08 idx 77 len 0x62: fc 0 
+descriptor 08 idx 77 len 0xe6: fc 0 
+descriptor 08 idx 77 len 0xe7: fc 0 
+descriptor 08 idx 77 len 0xff: fc 0 
+descriptor 08 idx 77 len 0xffff: fc 0 
+descriptor 08 idx 196 len 0x0: fc 0 
+descriptor 08 idx 196 len 0x1: fc 0 
+descriptor 08 idx 196 len 0x2: fc 0 
+descriptor 08 idx 196 len 0x4: fc 0 
+descriptor 08 idx 196 len 0x2d: fc 0 
+descriptor 08 idx 196 len 0x57: fc 0 
+descriptor 08 idx 196 len 0x58: fc 0 
+descriptor 08 idx 196 len 0x59: fc 0 
+descriptor 08 idx 196 len 0x62: fc 0 
+descriptor 08 idx 196 len 0xe6: fc 0 
+descriptor 08 idx 196 len 0xe7: fc 0 
+descriptor 08 idx 196 len 0xff: fc 0 
+descriptor 08 idx 196 len 0xffff: fc 0 
+write descriptor 08 idx 0 sel 0 len 0x0: f7 | read back 00 62080000
+write descriptor 08 idx 0 sel 0 len 0xe6: f7 | read back 00 62080000
+write descriptor 08 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 08 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 08 idx 0 sel 1 len 0xe6: fb | read back 00 62080000
+write descriptor 08 idx 0 sel 0 len 0xe5: f7 | read back 00 62080000
+descriptor 09 idx 0 len 0x0: f9 0 
+descriptor 09 idx 0 len 0x1: 00 1 2d
+descriptor 09 idx 0 len 0x2: 00 2 2d09
+descriptor 09 idx 0 len 0x4: 00 4 2d090000
+descriptor 09 idx 0 len 0x2d: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0x57: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0x58: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0x59: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0x62: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0xe6: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0xe7: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0xff: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 0 len 0xffff: 00 45 2d0900000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+descriptor 09 idx 1 len 0x0: fc 0 
+descriptor 09 idx 1 len 0x1: fc 0 
+descriptor 09 idx 1 len 0x2: fc 0 
+descriptor 09 idx 1 len 0x4: fc 0 
+descriptor 09 idx 1 len 0x2d: fc 0 
+descriptor 09 idx 1 len 0x57: fc 0 
+descriptor 09 idx 1 len 0x58: fc 0 
+descriptor 09 idx 1 len 0x59: fc 0 
+descriptor 09 idx 1 len 0x62: fc 0 
+descriptor 09 idx 1 len 0xe6: fc 0 
+descriptor 09 idx 1 len 0xe7: fc 0 
+descriptor 09 idx 1 len 0xff: fc 0 
+descriptor 09 idx 1 len 0xffff: fc 0 
+descriptor 09 idx 2 len 0x0: fc 0 
+descriptor 09 idx 2 len 0x1: fc 0 
+descriptor 09 idx 2 len 0x2: fc 0 
+descriptor 09 idx 2 len 0x4: fc 0 
+descriptor 09 idx 2 len 0x2d: fc 0 
+descriptor 09 idx 2 len 0x57: fc 0 
+descriptor 09 idx 2 len 0x58: fc 0 
+descriptor 09 idx 2 len 0x59: fc 0 
+descriptor 09 idx 2 len 0x62: fc 0 
+descriptor 09 idx 2 len 0xe6: fc 0 
+descriptor 09 idx 2 len 0xe7: fc 0 
+descriptor 09 idx 2 len 0xff: fc 0 
+descriptor 09 idx 2 len 0xffff: fc 0 
+descriptor 09 idx 3 len 0x0: fc 0 
+descriptor 09 idx 3 len 0x1: fc 0 
+descriptor 09 idx 3 len 0x2: fc 0 
+descriptor 09 idx 3 len 0x4: fc 0 
+descriptor 09 idx 3 len 0x2d: fc 0 
+descriptor 09 idx 3 len 0x57: fc 0 
+descriptor 09 idx 3 len 0x58: fc 0 
+descriptor 09 idx 3 len 0x59: fc 0 
+descriptor 09 idx 3 len 0x62: fc 0 
+descriptor 09 idx 3 len 0xe6: fc 0 
+descriptor 09 idx 3 len 0xe7: fc 0 
+descriptor 09 idx 3 len 0xff: fc 0 
+descriptor 09 idx 3 len 0xffff: fc 0 
+descriptor 09 idx 4 len 0x0: fc 0 
+descriptor 09 idx 4 len 0x1: fc 0 
+descriptor 09 idx 4 len 0x2: fc 0 
+descriptor 09 idx 4 len 0x4: fc 0 
+descriptor 09 idx 4 len 0x2d: fc 0 
+descriptor 09 idx 4 len 0x57: fc 0 
+descriptor 09 idx 4 len 0x58: fc 0 
+descriptor 09 idx 4 len 0x59: fc 0 
+descriptor 09 idx 4 len 0x62: fc 0 
+descriptor 09 idx 4 len 0xe6: fc 0 
+descriptor 09 idx 4 len 0xe7: fc 0 
+descriptor 09 idx 4 len 0xff: fc 0 
+descriptor 09 idx 4 len 0xffff: fc 0 
+descriptor 09 idx 5 len 0x0: fc 0 
+descriptor 09 idx 5 len 0x1: fc 0 
+descriptor 09 idx 5 len 0x2: fc 0 
+descriptor 09 idx 5 len 0x4: fc 0 
+descriptor 09 idx 5 len 0x2d: fc 0 
+descriptor 09 idx 5 len 0x57: fc 0 
+descriptor 09 idx 5 len 0x58: fc 0 
+descriptor 09 idx 5 len 0x59: fc 0 
+descriptor 09 idx 5 len 0x62: fc 0 
+descriptor 09 idx 5 len 0xe6: fc 0 
+descriptor 09 idx 5 len 0xe7: fc 0 
+descriptor 09 idx 5 len 0xff: fc 0 
+descriptor 09 idx 5 len 0xffff: fc 0 
+descriptor 09 idx 77 len 0x0: fc 0 
+descriptor 09 idx 77 len 0x1: fc 0 
+descriptor 09 idx 77 len 0x2: fc 0 
+descriptor 09 idx 77 len 0x4: fc 0 
+descriptor 09 idx 77 len 0x2d: fc 0 
+descriptor 09 idx 77 len 0x57: fc 0 
+descriptor 09 idx 77 len 0x58: fc 0 
+descriptor 09 idx 77 len 0x59: fc 0 
+descriptor 09 idx 77 len 0x62: fc 0 
+descriptor 09 idx 77 len 0xe6: fc 0 
+descriptor 09 idx 77 len 0xe7: fc 0 
+descriptor 09 idx 77 len 0xff: fc 0 
+descriptor 09 idx 77 len 0xffff: fc 0 
+descriptor 09 idx 196 len 0x0: fc 0 
+descriptor 09 idx 196 len 0x1: fc 0 
+descriptor 09 idx 196 len 0x2: fc 0 
+descriptor 09 idx 196 len 0x4: fc 0 
+descriptor 09 idx 196 len 0x2d: fc 0 
+descriptor 09 idx 196 len 0x57: fc 0 
+descriptor 09 idx 196 len 0x58: fc 0 
+descriptor 09 idx 196 len 0x59: fc 0 
+descriptor 09 idx 196 len 0x62: fc 0 
+descriptor 09 idx 196 len 0xe6: fc 0 
+descriptor 09 idx 196 len 0xe7: fc 0 
+descriptor 09 idx 196 len 0xff: fc 0 
+descriptor 09 idx 196 len 0xffff: fc 0 
+write descriptor 09 idx 0 sel 0 len 0x0: f7 | read back 00 2d090000
+write descriptor 09 idx 0 sel 0 len 0xe6: f7 | read back 00 2d090000
+write descriptor 09 idx 3 sel 0 len 0xe6: fc | read back fc 
+write descriptor 09 idx 4 sel 0 len 0xe6: fc | read back fc 
+write descriptor 09 idx 0 sel 1 len 0xe6: fb | read back 00 2d090000
+write descriptor 09 idx 0 sel 0 len 0xe5: f7 | read back 00 2d090000
+descriptor 0a idx 0 len 0x0: ff 0 
+descriptor 0a idx 0 len 0x1: ff 0 
+descriptor 0a idx 0 len 0x2: ff 0 
+descriptor 0a idx 0 len 0x4: ff 0 
+descriptor 0a idx 0 len 0x2d: ff 0 
+descriptor 0a idx 0 len 0x57: ff 0 
+descriptor 0a idx 0 len 0x58: ff 0 
+descriptor 0a idx 0 len 0x59: ff 0 
+descriptor 0a idx 0 len 0x62: ff 0 
+descriptor 0a idx 0 len 0xe6: ff 0 
+descriptor 0a idx 0 len 0xe7: ff 0 
+descriptor 0a idx 0 len 0xff: ff 0 
+descriptor 0a idx 0 len 0xffff: ff 0 
+descriptor 0a idx 1 len 0x0: ff 0 
+descriptor 0a idx 1 len 0x1: ff 0 
+descriptor 0a idx 1 len 0x2: ff 0 
+descriptor 0a idx 1 len 0x4: ff 0 
+descriptor 0a idx 1 len 0x2d: ff 0 
+descriptor 0a idx 1 len 0x57: ff 0 
+descriptor 0a idx 1 len 0x58: ff 0 
+descriptor 0a idx 1 len 0x59: ff 0 
+descriptor 0a idx 1 len 0x62: ff 0 
+descriptor 0a idx 1 len 0xe6: ff 0 
+descriptor 0a idx 1 len 0xe7: ff 0 
+descriptor 0a idx 1 len 0xff: ff 0 
+descriptor 0a idx 1 len 0xffff: ff 0 
+descriptor 0a idx 2 len 0x0: ff 0 
+descriptor 0a idx 2 len 0x1: ff 0 
+descriptor 0a idx 2 len 0x2: ff 0 
+descriptor 0a idx 2 len 0x4: ff 0 
+descriptor 0a idx 2 len 0x2d: ff 0 
+descriptor 0a idx 2 len 0x57: ff 0 
+descriptor 0a idx 2 len 0x58: ff 0 
+descriptor 0a idx 2 len 0x59: ff 0 
+descriptor 0a idx 2 len 0x62: ff 0 
+descriptor 0a idx 2 len 0xe6: ff 0 
+descriptor 0a idx 2 len 0xe7: ff 0 
+descriptor 0a idx 2 len 0xff: ff 0 
+descriptor 0a idx 2 len 0xffff: ff 0 
+descriptor 0a idx 3 len 0x0: ff 0 
+descriptor 0a idx 3 len 0x1: ff 0 
+descriptor 0a idx 3 len 0x2: ff 0 
+descriptor 0a idx 3 len 0x4: ff 0 
+descriptor 0a idx 3 len 0x2d: ff 0 
+descriptor 0a idx 3 len 0x57: ff 0 
+descriptor 0a idx 3 len 0x58: ff 0 
+descriptor 0a idx 3 len 0x59: ff 0 
+descriptor 0a idx 3 len 0x62: ff 0 
+descriptor 0a idx 3 len 0xe6: ff 0 
+descriptor 0a idx 3 len 0xe7: ff 0 
+descriptor 0a idx 3 len 0xff: ff 0 
+descriptor 0a idx 3 len 0xffff: ff 0 
+descriptor 0a idx 4 len 0x0: ff 0 
+descriptor 0a idx 4 len 0x1: ff 0 
+descriptor 0a idx 4 len 0x2: ff 0 
+descriptor 0a idx 4 len 0x4: ff 0 
+descriptor 0a idx 4 len 0x2d: ff 0 
+descriptor 0a idx 4 len 0x57: ff 0 
+descriptor 0a idx 4 len 0x58: ff 0 
+descriptor 0a idx 4 len 0x59: ff 0 
+descriptor 0a idx 4 len 0x62: ff 0 
+descriptor 0a idx 4 len 0xe6: ff 0 
+descriptor 0a idx 4 len 0xe7: ff 0 
+descriptor 0a idx 4 len 0xff: ff 0 
+descriptor 0a idx 4 len 0xffff: ff 0 
+descriptor 0a idx 5 len 0x0: ff 0 
+descriptor 0a idx 5 len 0x1: ff 0 
+descriptor 0a idx 5 len 0x2: ff 0 
+descriptor 0a idx 5 len 0x4: ff 0 
+descriptor 0a idx 5 len 0x2d: ff 0 
+descriptor 0a idx 5 len 0x57: ff 0 
+descriptor 0a idx 5 len 0x58: ff 0 
+descriptor 0a idx 5 len 0x59: ff 0 
+descriptor 0a idx 5 len 0x62: ff 0 
+descriptor 0a idx 5 len 0xe6: ff 0 
+descriptor 0a idx 5 len 0xe7: ff 0 
+descriptor 0a idx 5 len 0xff: ff 0 
+descriptor 0a idx 5 len 0xffff: ff 0 
+descriptor 0a idx 77 len 0x0: ff 0 
+descriptor 0a idx 77 len 0x1: ff 0 
+descriptor 0a idx 77 len 0x2: ff 0 
+descriptor 0a idx 77 len 0x4: ff 0 
+descriptor 0a idx 77 len 0x2d: ff 0 
+descriptor 0a idx 77 len 0x57: ff 0 
+descriptor 0a idx 77 len 0x58: ff 0 
+descriptor 0a idx 77 len 0x59: ff 0 
+descriptor 0a idx 77 len 0x62: ff 0 
+descriptor 0a idx 77 len 0xe6: ff 0 
+descriptor 0a idx 77 len 0xe7: ff 0 
+descriptor 0a idx 77 len 0xff: ff 0 
+descriptor 0a idx 77 len 0xffff: ff 0 
+descriptor 0a idx 196 len 0x0: ff 0 
+descriptor 0a idx 196 len 0x1: ff 0 
+descriptor 0a idx 196 len 0x2: ff 0 
+descriptor 0a idx 196 len 0x4: ff 0 
+descriptor 0a idx 196 len 0x2d: ff 0 
+descriptor 0a idx 196 len 0x57: ff 0 
+descriptor 0a idx 196 len 0x58: ff 0 
+descriptor 0a idx 196 len 0x59: ff 0 
+descriptor 0a idx 196 len 0x62: ff 0 
+descriptor 0a idx 196 len 0xe6: ff 0 
+descriptor 0a idx 196 len 0xe7: ff 0 
+descriptor 0a idx 196 len 0xff: ff 0 
+descriptor 0a idx 196 len 0xffff: ff 0 
+write descriptor 0a idx 0 sel 0 len 0x0: ff | read back ff 
+write descriptor 0a idx 0 sel 0 len 0xe6: ff | read back ff 
+write descriptor 0a idx 3 sel 0 len 0xe6: ff | read back ff 
+write descriptor 0a idx 4 sel 0 len 0xe6: ff | read back ff 
+write descriptor 0a idx 0 sel 1 len 0xe6: fb | read back ff 
+write descriptor 0a idx 0 sel 0 len 0xe5: ff | read back ff 
+descriptor 0b idx 0 len 0x0: fd 0 
+descriptor 0b idx 0 len 0x1: fd 0 
+descriptor 0b idx 0 len 0x2: fd 0 
+descriptor 0b idx 0 len 0x4: fd 0 
+descriptor 0b idx 0 len 0x2d: fd 0 
+descriptor 0b idx 0 len 0x57: fd 0 
+descriptor 0b idx 0 len 0x58: fd 0 
+descriptor 0b idx 0 len 0x59: fd 0 
+descriptor 0b idx 0 len 0x62: fd 0 
+descriptor 0b idx 0 len 0xe6: fd 0 
+descriptor 0b idx 0 len 0xe7: fd 0 
+descriptor 0b idx 0 len 0xff: fd 0 
+descriptor 0b idx 0 len 0xffff: fd 0 
+descriptor 0b idx 1 len 0x0: fd 0 
+descriptor 0b idx 1 len 0x1: fd 0 
+descriptor 0b idx 1 len 0x2: fd 0 
+descriptor 0b idx 1 len 0x4: fd 0 
+descriptor 0b idx 1 len 0x2d: fd 0 
+descriptor 0b idx 1 len 0x57: fd 0 
+descriptor 0b idx 1 len 0x58: fd 0 
+descriptor 0b idx 1 len 0x59: fd 0 
+descriptor 0b idx 1 len 0x62: fd 0 
+descriptor 0b idx 1 len 0xe6: fd 0 
+descriptor 0b idx 1 len 0xe7: fd 0 
+descriptor 0b idx 1 len 0xff: fd 0 
+descriptor 0b idx 1 len 0xffff: fd 0 
+descriptor 0b idx 2 len 0x0: fd 0 
+descriptor 0b idx 2 len 0x1: fd 0 
+descriptor 0b idx 2 len 0x2: fd 0 
+descriptor 0b idx 2 len 0x4: fd 0 
+descriptor 0b idx 2 len 0x2d: fd 0 
+descriptor 0b idx 2 len 0x57: fd 0 
+descriptor 0b idx 2 len 0x58: fd 0 
+descriptor 0b idx 2 len 0x59: fd 0 
+descriptor 0b idx 2 len 0x62: fd 0 
+descriptor 0b idx 2 len 0xe6: fd 0 
+descriptor 0b idx 2 len 0xe7: fd 0 
+descriptor 0b idx 2 len 0xff: fd 0 
+descriptor 0b idx 2 len 0xffff: fd 0 
+descriptor 0b idx 3 len 0x0: fd 0 
+descriptor 0b idx 3 len 0x1: fd 0 
+descriptor 0b idx 3 len 0x2: fd 0 
+descriptor 0b idx 3 len 0x4: fd 0 
+descriptor 0b idx 3 len 0x2d: fd 0 
+descriptor 0b idx 3 len 0x57: fd 0 
+descriptor 0b idx 3 len 0x58: fd 0 
+descriptor 0b idx 3 len 0x59: fd 0 
+descriptor 0b idx 3 len 0x62: fd 0 
+descriptor 0b idx 3 len 0xe6: fd 0 
+descriptor 0b idx 3 len 0xe7: fd 0 
+descriptor 0b idx 3 len 0xff: fd 0 
+descriptor 0b idx 3 len 0xffff: fd 0 
+descriptor 0b idx 4 len 0x0: fd 0 
+descriptor 0b idx 4 len 0x1: fd 0 
+descriptor 0b idx 4 len 0x2: fd 0 
+descriptor 0b idx 4 len 0x4: fd 0 
+descriptor 0b idx 4 len 0x2d: fd 0 
+descriptor 0b idx 4 len 0x57: fd 0 
+descriptor 0b idx 4 len 0x58: fd 0 
+descriptor 0b idx 4 len 0x59: fd 0 
+descriptor 0b idx 4 len 0x62: fd 0 
+descriptor 0b idx 4 len 0xe6: fd 0 
+descriptor 0b idx 4 len 0xe7: fd 0 
+descriptor 0b idx 4 len 0xff: fd 0 
+descriptor 0b idx 4 len 0xffff: fd 0 
+descriptor 0b idx 5 len 0x0: fd 0 
+descriptor 0b idx 5 len 0x1: fd 0 
+descriptor 0b idx 5 len 0x2: fd 0 
+descriptor 0b idx 5 len 0x4: fd 0 
+descriptor 0b idx 5 len 0x2d: fd 0 
+descriptor 0b idx 5 len 0x57: fd 0 
+descriptor 0b idx 5 len 0x58: fd 0 
+descriptor 0b idx 5 len 0x59: fd 0 
+descriptor 0b idx 5 len 0x62: fd 0 
+descriptor 0b idx 5 len 0xe6: fd 0 
+descriptor 0b idx 5 len 0xe7: fd 0 
+descriptor 0b idx 5 len 0xff: fd 0 
+descriptor 0b idx 5 len 0xffff: fd 0 
+descriptor 0b idx 77 len 0x0: fd 0 
+descriptor 0b idx 77 len 0x1: fd 0 
+descriptor 0b idx 77 len 0x2: fd 0 
+descriptor 0b idx 77 len 0x4: fd 0 
+descriptor 0b idx 77 len 0x2d: fd 0 
+descriptor 0b idx 77 len 0x57: fd 0 
+descriptor 0b idx 77 len 0x58: fd 0 
+descriptor 0b idx 77 len 0x59: fd 0 
+descriptor 0b idx 77 len 0x62: fd 0 
+descriptor 0b idx 77 len 0xe6: fd 0 
+descriptor 0b idx 77 len 0xe7: fd 0 
+descriptor 0b idx 77 len 0xff: fd 0 
+descriptor 0b idx 77 len 0xffff: fd 0 
+descriptor 0b idx 196 len 0x0: fd 0 
+descriptor 0b idx 196 len 0x1: fd 0 
+descriptor 0b idx 196 len 0x2: fd 0 
+descriptor 0b idx 196 len 0x4: fd 0 
+descriptor 0b idx 196 len 0x2d: fd 0 
+descriptor 0b idx 196 len 0x57: fd 0 
+descriptor 0b idx 196 len 0x58: fd 0 
+descriptor 0b idx 196 len 0x59: fd 0 
+descriptor 0b idx 196 len 0x62: fd 0 
+descriptor 0b idx 196 len 0xe6: fd 0 
+descriptor 0b idx 196 len 0xe7: fd 0 
+descriptor 0b idx 196 len 0xff: fd 0 
+descriptor 0b idx 196 len 0xffff: fd 0 
+write descriptor 0b idx 0 sel 0 len 0x0: fd | read back fd 
+write descriptor 0b idx 0 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0b idx 3 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0b idx 4 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0b idx 0 sel 1 len 0xe6: fb | read back fd 
+write descriptor 0b idx 0 sel 0 len 0xe5: fd | read back fd 
+descriptor 0c idx 0 len 0x0: fd 0 
+descriptor 0c idx 0 len 0x1: fd 0 
+descriptor 0c idx 0 len 0x2: fd 0 
+descriptor 0c idx 0 len 0x4: fd 0 
+descriptor 0c idx 0 len 0x2d: fd 0 
+descriptor 0c idx 0 len 0x57: fd 0 
+descriptor 0c idx 0 len 0x58: fd 0 
+descriptor 0c idx 0 len 0x59: fd 0 
+descriptor 0c idx 0 len 0x62: fd 0 
+descriptor 0c idx 0 len 0xe6: fd 0 
+descriptor 0c idx 0 len 0xe7: fd 0 
+descriptor 0c idx 0 len 0xff: fd 0 
+descriptor 0c idx 0 len 0xffff: fd 0 
+descriptor 0c idx 1 len 0x0: fd 0 
+descriptor 0c idx 1 len 0x1: fd 0 
+descriptor 0c idx 1 len 0x2: fd 0 
+descriptor 0c idx 1 len 0x4: fd 0 
+descriptor 0c idx 1 len 0x2d: fd 0 
+descriptor 0c idx 1 len 0x57: fd 0 
+descriptor 0c idx 1 len 0x58: fd 0 
+descriptor 0c idx 1 len 0x59: fd 0 
+descriptor 0c idx 1 len 0x62: fd 0 
+descriptor 0c idx 1 len 0xe6: fd 0 
+descriptor 0c idx 1 len 0xe7: fd 0 
+descriptor 0c idx 1 len 0xff: fd 0 
+descriptor 0c idx 1 len 0xffff: fd 0 
+descriptor 0c idx 2 len 0x0: fd 0 
+descriptor 0c idx 2 len 0x1: fd 0 
+descriptor 0c idx 2 len 0x2: fd 0 
+descriptor 0c idx 2 len 0x4: fd 0 
+descriptor 0c idx 2 len 0x2d: fd 0 
+descriptor 0c idx 2 len 0x57: fd 0 
+descriptor 0c idx 2 len 0x58: fd 0 
+descriptor 0c idx 2 len 0x59: fd 0 
+descriptor 0c idx 2 len 0x62: fd 0 
+descriptor 0c idx 2 len 0xe6: fd 0 
+descriptor 0c idx 2 len 0xe7: fd 0 
+descriptor 0c idx 2 len 0xff: fd 0 
+descriptor 0c idx 2 len 0xffff: fd 0 
+descriptor 0c idx 3 len 0x0: fd 0 
+descriptor 0c idx 3 len 0x1: fd 0 
+descriptor 0c idx 3 len 0x2: fd 0 
+descriptor 0c idx 3 len 0x4: fd 0 
+descriptor 0c idx 3 len 0x2d: fd 0 
+descriptor 0c idx 3 len 0x57: fd 0 
+descriptor 0c idx 3 len 0x58: fd 0 
+descriptor 0c idx 3 len 0x59: fd 0 
+descriptor 0c idx 3 len 0x62: fd 0 
+descriptor 0c idx 3 len 0xe6: fd 0 
+descriptor 0c idx 3 len 0xe7: fd 0 
+descriptor 0c idx 3 len 0xff: fd 0 
+descriptor 0c idx 3 len 0xffff: fd 0 
+descriptor 0c idx 4 len 0x0: fd 0 
+descriptor 0c idx 4 len 0x1: fd 0 
+descriptor 0c idx 4 len 0x2: fd 0 
+descriptor 0c idx 4 len 0x4: fd 0 
+descriptor 0c idx 4 len 0x2d: fd 0 
+descriptor 0c idx 4 len 0x57: fd 0 
+descriptor 0c idx 4 len 0x58: fd 0 
+descriptor 0c idx 4 len 0x59: fd 0 
+descriptor 0c idx 4 len 0x62: fd 0 
+descriptor 0c idx 4 len 0xe6: fd 0 
+descriptor 0c idx 4 len 0xe7: fd 0 
+descriptor 0c idx 4 len 0xff: fd 0 
+descriptor 0c idx 4 len 0xffff: fd 0 
+descriptor 0c idx 5 len 0x0: fd 0 
+descriptor 0c idx 5 len 0x1: fd 0 
+descriptor 0c idx 5 len 0x2: fd 0 
+descriptor 0c idx 5 len 0x4: fd 0 
+descriptor 0c idx 5 len 0x2d: fd 0 
+descriptor 0c idx 5 len 0x57: fd 0 
+descriptor 0c idx 5 len 0x58: fd 0 
+descriptor 0c idx 5 len 0x59: fd 0 
+descriptor 0c idx 5 len 0x62: fd 0 
+descriptor 0c idx 5 len 0xe6: fd 0 
+descriptor 0c idx 5 len 0xe7: fd 0 
+descriptor 0c idx 5 len 0xff: fd 0 
+descriptor 0c idx 5 len 0xffff: fd 0 
+descriptor 0c idx 77 len 0x0: fd 0 
+descriptor 0c idx 77 len 0x1: fd 0 
+descriptor 0c idx 77 len 0x2: fd 0 
+descriptor 0c idx 77 len 0x4: fd 0 
+descriptor 0c idx 77 len 0x2d: fd 0 
+descriptor 0c idx 77 len 0x57: fd 0 
+descriptor 0c idx 77 len 0x58: fd 0 
+descriptor 0c idx 77 len 0x59: fd 0 
+descriptor 0c idx 77 len 0x62: fd 0 
+descriptor 0c idx 77 len 0xe6: fd 0 
+descriptor 0c idx 77 len 0xe7: fd 0 
+descriptor 0c idx 77 len 0xff: fd 0 
+descriptor 0c idx 77 len 0xffff: fd 0 
+descriptor 0c idx 196 len 0x0: fd 0 
+descriptor 0c idx 196 len 0x1: fd 0 
+descriptor 0c idx 196 len 0x2: fd 0 
+descriptor 0c idx 196 len 0x4: fd 0 
+descriptor 0c idx 196 len 0x2d: fd 0 
+descriptor 0c idx 196 len 0x57: fd 0 
+descriptor 0c idx 196 len 0x58: fd 0 
+descriptor 0c idx 196 len 0x59: fd 0 
+descriptor 0c idx 196 len 0x62: fd 0 
+descriptor 0c idx 196 len 0xe6: fd 0 
+descriptor 0c idx 196 len 0xe7: fd 0 
+descriptor 0c idx 196 len 0xff: fd 0 
+descriptor 0c idx 196 len 0xffff: fd 0 
+write descriptor 0c idx 0 sel 0 len 0x0: fd | read back fd 
+write descriptor 0c idx 0 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0c idx 3 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0c idx 4 sel 0 len 0xe6: fd | read back fd 
+write descriptor 0c idx 0 sel 1 len 0xe6: fb | read back fd 
+write descriptor 0c idx 0 sel 0 len 0xe5: fd | read back fd 
+descriptor 3c idx 0 len 0x0: fd 0 
+descriptor 3c idx 0 len 0x1: fd 0 
+descriptor 3c idx 0 len 0x2: fd 0 
+descriptor 3c idx 0 len 0x4: fd 0 
+descriptor 3c idx 0 len 0x2d: fd 0 
+descriptor 3c idx 0 len 0x57: fd 0 
+descriptor 3c idx 0 len 0x58: fd 0 
+descriptor 3c idx 0 len 0x59: fd 0 
+descriptor 3c idx 0 len 0x62: fd 0 
+descriptor 3c idx 0 len 0xe6: fd 0 
+descriptor 3c idx 0 len 0xe7: fd 0 
+descriptor 3c idx 0 len 0xff: fd 0 
+descriptor 3c idx 0 len 0xffff: fd 0 
+descriptor 3c idx 1 len 0x0: fd 0 
+descriptor 3c idx 1 len 0x1: fd 0 
+descriptor 3c idx 1 len 0x2: fd 0 
+descriptor 3c idx 1 len 0x4: fd 0 
+descriptor 3c idx 1 len 0x2d: fd 0 
+descriptor 3c idx 1 len 0x57: fd 0 
+descriptor 3c idx 1 len 0x58: fd 0 
+descriptor 3c idx 1 len 0x59: fd 0 
+descriptor 3c idx 1 len 0x62: fd 0 
+descriptor 3c idx 1 len 0xe6: fd 0 
+descriptor 3c idx 1 len 0xe7: fd 0 
+descriptor 3c idx 1 len 0xff: fd 0 
+descriptor 3c idx 1 len 0xffff: fd 0 
+descriptor 3c idx 2 len 0x0: fd 0 
+descriptor 3c idx 2 len 0x1: fd 0 
+descriptor 3c idx 2 len 0x2: fd 0 
+descriptor 3c idx 2 len 0x4: fd 0 
+descriptor 3c idx 2 len 0x2d: fd 0 
+descriptor 3c idx 2 len 0x57: fd 0 
+descriptor 3c idx 2 len 0x58: fd 0 
+descriptor 3c idx 2 len 0x59: fd 0 
+descriptor 3c idx 2 len 0x62: fd 0 
+descriptor 3c idx 2 len 0xe6: fd 0 
+descriptor 3c idx 2 len 0xe7: fd 0 
+descriptor 3c idx 2 len 0xff: fd 0 
+descriptor 3c idx 2 len 0xffff: fd 0 
+descriptor 3c idx 3 len 0x0: fd 0 
+descriptor 3c idx 3 len 0x1: fd 0 
+descriptor 3c idx 3 len 0x2: fd 0 
+descriptor 3c idx 3 len 0x4: fd 0 
+descriptor 3c idx 3 len 0x2d: fd 0 
+descriptor 3c idx 3 len 0x57: fd 0 
+descriptor 3c idx 3 len 0x58: fd 0 
+descriptor 3c idx 3 len 0x59: fd 0 
+descriptor 3c idx 3 len 0x62: fd 0 
+descriptor 3c idx 3 len 0xe6: fd 0 
+descriptor 3c idx 3 len 0xe7: fd 0 
+descriptor 3c idx 3 len 0xff: fd 0 
+descriptor 3c idx 3 len 0xffff: fd 0 
+descriptor 3c idx 4 len 0x0: fd 0 
+descriptor 3c idx 4 len 0x1: fd 0 
+descriptor 3c idx 4 len 0x2: fd 0 
+descriptor 3c idx 4 len 0x4: fd 0 
+descriptor 3c idx 4 len 0x2d: fd 0 
+descriptor 3c idx 4 len 0x57: fd 0 
+descriptor 3c idx 4 len 0x58: fd 0 
+descriptor 3c idx 4 len 0x59: fd 0 
+descriptor 3c idx 4 len 0x62: fd 0 
+descriptor 3c idx 4 len 0xe6: fd 0 
+descriptor 3c idx 4 len 0xe7: fd 0 
+descriptor 3c idx 4 len 0xff: fd 0 
+descriptor 3c idx 4 len 0xffff: fd 0 
+descriptor 3c idx 5 len 0x0: fd 0 
+descriptor 3c idx 5 len 0x1: fd 0 
+descriptor 3c idx 5 len 0x2: fd 0 
+descriptor 3c idx 5 len 0x4: fd 0 
+descriptor 3c idx 5 len 0x2d: fd 0 
+descriptor 3c idx 5 len 0x57: fd 0 
+descriptor 3c idx 5 len 0x58: fd 0 
+descriptor 3c idx 5 len 0x59: fd 0 
+descriptor 3c idx 5 len 0x62: fd 0 
+descriptor 3c idx 5 len 0xe6: fd 0 
+descriptor 3c idx 5 len 0xe7: fd 0 
+descriptor 3c idx 5 len 0xff: fd 0 
+descriptor 3c idx 5 len 0xffff: fd 0 
+descriptor 3c idx 77 len 0x0: fd 0 
+descriptor 3c idx 77 len 0x1: fd 0 
+descriptor 3c idx 77 len 0x2: fd 0 
+descriptor 3c idx 77 len 0x4: fd 0 
+descriptor 3c idx 77 len 0x2d: fd 0 
+descriptor 3c idx 77 len 0x57: fd 0 
+descriptor 3c idx 77 len 0x58: fd 0 
+descriptor 3c idx 77 len 0x59: fd 0 
+descriptor 3c idx 77 len 0x62: fd 0 
+descriptor 3c idx 77 len 0xe6: fd 0 
+descriptor 3c idx 77 len 0xe7: fd 0 
+descriptor 3c idx 77 len 0xff: fd 0 
+descriptor 3c idx 77 len 0xffff: fd 0 
+descriptor 3c idx 196 len 0x0: fd 0 
+descriptor 3c idx 196 len 0x1: fd 0 
+descriptor 3c idx 196 len 0x2: fd 0 
+descriptor 3c idx 196 len 0x4: fd 0 
+descriptor 3c idx 196 len 0x2d: fd 0 
+descriptor 3c idx 196 len 0x57: fd 0 
+descriptor 3c idx 196 len 0x58: fd 0 
+descriptor 3c idx 196 len 0x59: fd 0 
+descriptor 3c idx 196 len 0x62: fd 0 
+descriptor 3c idx 196 len 0xe6: fd 0 
+descriptor 3c idx 196 len 0xe7: fd 0 
+descriptor 3c idx 196 len 0xff: fd 0 
+descriptor 3c idx 196 len 0xffff: fd 0 
+write descriptor 3c idx 0 sel 0 len 0x0: fd | read back fd 
+write descriptor 3c idx 0 sel 0 len 0xe6: fd | read back fd 
+write descriptor 3c idx 3 sel 0 len 0xe6: fd | read back fd 
+write descriptor 3c idx 4 sel 0 len 0xe6: fd | read back fd 
+write descriptor 3c idx 0 sel 1 len 0xe6: fb | read back fd 
+write descriptor 3c idx 0 sel 0 len 0xe5: fd | read back fd 
+descriptor f0 idx 0 len 0x0: ff 0 
+descriptor f0 idx 0 len 0x1: ff 0 
+descriptor f0 idx 0 len 0x2: ff 0 
+descriptor f0 idx 0 len 0x4: ff 0 
+descriptor f0 idx 0 len 0x2d: ff 0 
+descriptor f0 idx 0 len 0x57: ff 0 
+descriptor f0 idx 0 len 0x58: ff 0 
+descriptor f0 idx 0 len 0x59: ff 0 
+descriptor f0 idx 0 len 0x62: ff 0 
+descriptor f0 idx 0 len 0xe6: ff 0 
+descriptor f0 idx 0 len 0xe7: ff 0 
+descriptor f0 idx 0 len 0xff: ff 0 
+descriptor f0 idx 0 len 0xffff: ff 0 
+descriptor f0 idx 1 len 0x0: ff 0 
+descriptor f0 idx 1 len 0x1: ff 0 
+descriptor f0 idx 1 len 0x2: ff 0 
+descriptor f0 idx 1 len 0x4: ff 0 
+descriptor f0 idx 1 len 0x2d: ff 0 
+descriptor f0 idx 1 len 0x57: ff 0 
+descriptor f0 idx 1 len 0x58: ff 0 
+descriptor f0 idx 1 len 0x59: ff 0 
+descriptor f0 idx 1 len 0x62: ff 0 
+descriptor f0 idx 1 len 0xe6: ff 0 
+descriptor f0 idx 1 len 0xe7: ff 0 
+descriptor f0 idx 1 len 0xff: ff 0 
+descriptor f0 idx 1 len 0xffff: ff 0 
+descriptor f0 idx 2 len 0x0: ff 0 
+descriptor f0 idx 2 len 0x1: ff 0 
+descriptor f0 idx 2 len 0x2: ff 0 
+descriptor f0 idx 2 len 0x4: ff 0 
+descriptor f0 idx 2 len 0x2d: ff 0 
+descriptor f0 idx 2 len 0x57: ff 0 
+descriptor f0 idx 2 len 0x58: ff 0 
+descriptor f0 idx 2 len 0x59: ff 0 
+descriptor f0 idx 2 len 0x62: ff 0 
+descriptor f0 idx 2 len 0xe6: ff 0 
+descriptor f0 idx 2 len 0xe7: ff 0 
+descriptor f0 idx 2 len 0xff: ff 0 
+descriptor f0 idx 2 len 0xffff: ff 0 
+descriptor f0 idx 3 len 0x0: ff 0 
+descriptor f0 idx 3 len 0x1: ff 0 
+descriptor f0 idx 3 len 0x2: ff 0 
+descriptor f0 idx 3 len 0x4: ff 0 
+descriptor f0 idx 3 len 0x2d: ff 0 
+descriptor f0 idx 3 len 0x57: ff 0 
+descriptor f0 idx 3 len 0x58: ff 0 
+descriptor f0 idx 3 len 0x59: ff 0 
+descriptor f0 idx 3 len 0x62: ff 0 
+descriptor f0 idx 3 len 0xe6: ff 0 
+descriptor f0 idx 3 len 0xe7: ff 0 
+descriptor f0 idx 3 len 0xff: ff 0 
+descriptor f0 idx 3 len 0xffff: ff 0 
+descriptor f0 idx 4 len 0x0: ff 0 
+descriptor f0 idx 4 len 0x1: ff 0 
+descriptor f0 idx 4 len 0x2: ff 0 
+descriptor f0 idx 4 len 0x4: ff 0 
+descriptor f0 idx 4 len 0x2d: ff 0 
+descriptor f0 idx 4 len 0x57: ff 0 
+descriptor f0 idx 4 len 0x58: ff 0 
+descriptor f0 idx 4 len 0x59: ff 0 
+descriptor f0 idx 4 len 0x62: ff 0 
+descriptor f0 idx 4 len 0xe6: ff 0 
+descriptor f0 idx 4 len 0xe7: ff 0 
+descriptor f0 idx 4 len 0xff: ff 0 
+descriptor f0 idx 4 len 0xffff: ff 0 
+descriptor f0 idx 5 len 0x0: ff 0 
+descriptor f0 idx 5 len 0x1: ff 0 
+descriptor f0 idx 5 len 0x2: ff 0 
+descriptor f0 idx 5 len 0x4: ff 0 
+descriptor f0 idx 5 len 0x2d: ff 0 
+descriptor f0 idx 5 len 0x57: ff 0 
+descriptor f0 idx 5 len 0x58: ff 0 
+descriptor f0 idx 5 len 0x59: ff 0 
+descriptor f0 idx 5 len 0x62: ff 0 
+descriptor f0 idx 5 len 0xe6: ff 0 
+descriptor f0 idx 5 len 0xe7: ff 0 
+descriptor f0 idx 5 len 0xff: ff 0 
+descriptor f0 idx 5 len 0xffff: ff 0 
+descriptor f0 idx 77 len 0x0: ff 0 
+descriptor f0 idx 77 len 0x1: ff 0 
+descriptor f0 idx 77 len 0x2: ff 0 
+descriptor f0 idx 77 len 0x4: ff 0 
+descriptor f0 idx 77 len 0x2d: ff 0 
+descriptor f0 idx 77 len 0x57: ff 0 
+descriptor f0 idx 77 len 0x58: ff 0 
+descriptor f0 idx 77 len 0x59: ff 0 
+descriptor f0 idx 77 len 0x62: ff 0 
+descriptor f0 idx 77 len 0xe6: ff 0 
+descriptor f0 idx 77 len 0xe7: ff 0 
+descriptor f0 idx 77 len 0xff: ff 0 
+descriptor f0 idx 77 len 0xffff: ff 0 
+descriptor f0 idx 196 len 0x0: ff 0 
+descriptor f0 idx 196 len 0x1: ff 0 
+descriptor f0 idx 196 len 0x2: ff 0 
+descriptor f0 idx 196 len 0x4: ff 0 
+descriptor f0 idx 196 len 0x2d: ff 0 
+descriptor f0 idx 196 len 0x57: ff 0 
+descriptor f0 idx 196 len 0x58: ff 0 
+descriptor f0 idx 196 len 0x59: ff 0 
+descriptor f0 idx 196 len 0x62: ff 0 
+descriptor f0 idx 196 len 0xe6: ff 0 
+descriptor f0 idx 196 len 0xe7: ff 0 
+descriptor f0 idx 196 len 0xff: ff 0 
+descriptor f0 idx 196 len 0xffff: ff 0 
+write descriptor f0 idx 0 sel 0 len 0x0: ff | read back ff 
+write descriptor f0 idx 0 sel 0 len 0xe6: ff | read back ff 
+write descriptor f0 idx 3 sel 0 len 0xe6: ff | read back ff 
+write descriptor f0 idx 4 sel 0 len 0xe6: ff | read back ff 
+write descriptor f0 idx 0 sel 1 len 0xe6: fb | read back ff 
+write descriptor f0 idx 0 sel 0 len 0xe5: ff | read back ff 
+descriptor ff idx 0 len 0x0: ff 0 
+descriptor ff idx 0 len 0x1: ff 0 
+descriptor ff idx 0 len 0x2: ff 0 
+descriptor ff idx 0 len 0x4: ff 0 
+descriptor ff idx 0 len 0x2d: ff 0 
+descriptor ff idx 0 len 0x57: ff 0 
+descriptor ff idx 0 len 0x58: ff 0 
+descriptor ff idx 0 len 0x59: ff 0 
+descriptor ff idx 0 len 0x62: ff 0 
+descriptor ff idx 0 len 0xe6: ff 0 
+descriptor ff idx 0 len 0xe7: ff 0 
+descriptor ff idx 0 len 0xff: ff 0 
+descriptor ff idx 0 len 0xffff: ff 0 
+descriptor ff idx 1 len 0x0: ff 0 
+descriptor ff idx 1 len 0x1: ff 0 
+descriptor ff idx 1 len 0x2: ff 0 
+descriptor ff idx 1 len 0x4: ff 0 
+descriptor ff idx 1 len 0x2d: ff 0 
+descriptor ff idx 1 len 0x57: ff 0 
+descriptor ff idx 1 len 0x58: ff 0 
+descriptor ff idx 1 len 0x59: ff 0 
+descriptor ff idx 1 len 0x62: ff 0 
+descriptor ff idx 1 len 0xe6: ff 0 
+descriptor ff idx 1 len 0xe7: ff 0 
+descriptor ff idx 1 len 0xff: ff 0 
+descriptor ff idx 1 len 0xffff: ff 0 
+descriptor ff idx 2 len 0x0: ff 0 
+descriptor ff idx 2 len 0x1: ff 0 
+descriptor ff idx 2 len 0x2: ff 0 
+descriptor ff idx 2 len 0x4: ff 0 
+descriptor ff idx 2 len 0x2d: ff 0 
+descriptor ff idx 2 len 0x57: ff 0 
+descriptor ff idx 2 len 0x58: ff 0 
+descriptor ff idx 2 len 0x59: ff 0 
+descriptor ff idx 2 len 0x62: ff 0 
+descriptor ff idx 2 len 0xe6: ff 0 
+descriptor ff idx 2 len 0xe7: ff 0 
+descriptor ff idx 2 len 0xff: ff 0 
+descriptor ff idx 2 len 0xffff: ff 0 
+descriptor ff idx 3 len 0x0: ff 0 
+descriptor ff idx 3 len 0x1: ff 0 
+descriptor ff idx 3 len 0x2: ff 0 
+descriptor ff idx 3 len 0x4: ff 0 
+descriptor ff idx 3 len 0x2d: ff 0 
+descriptor ff idx 3 len 0x57: ff 0 
+descriptor ff idx 3 len 0x58: ff 0 
+descriptor ff idx 3 len 0x59: ff 0 
+descriptor ff idx 3 len 0x62: ff 0 
+descriptor ff idx 3 len 0xe6: ff 0 
+descriptor ff idx 3 len 0xe7: ff 0 
+descriptor ff idx 3 len 0xff: ff 0 
+descriptor ff idx 3 len 0xffff: ff 0 
+descriptor ff idx 4 len 0x0: ff 0 
+descriptor ff idx 4 len 0x1: ff 0 
+descriptor ff idx 4 len 0x2: ff 0 
+descriptor ff idx 4 len 0x4: ff 0 
+descriptor ff idx 4 len 0x2d: ff 0 
+descriptor ff idx 4 len 0x57: ff 0 
+descriptor ff idx 4 len 0x58: ff 0 
+descriptor ff idx 4 len 0x59: ff 0 
+descriptor ff idx 4 len 0x62: ff 0 
+descriptor ff idx 4 len 0xe6: ff 0 
+descriptor ff idx 4 len 0xe7: ff 0 
+descriptor ff idx 4 len 0xff: ff 0 
+descriptor ff idx 4 len 0xffff: ff 0 
+descriptor ff idx 5 len 0x0: ff 0 
+descriptor ff idx 5 len 0x1: ff 0 
+descriptor ff idx 5 len 0x2: ff 0 
+descriptor ff idx 5 len 0x4: ff 0 
+descriptor ff idx 5 len 0x2d: ff 0 
+descriptor ff idx 5 len 0x57: ff 0 
+descriptor ff idx 5 len 0x58: ff 0 
+descriptor ff idx 5 len 0x59: ff 0 
+descriptor ff idx 5 len 0x62: ff 0 
+descriptor ff idx 5 len 0xe6: ff 0 
+descriptor ff idx 5 len 0xe7: ff 0 
+descriptor ff idx 5 len 0xff: ff 0 
+descriptor ff idx 5 len 0xffff: ff 0 
+descriptor ff idx 77 len 0x0: ff 0 
+descriptor ff idx 77 len 0x1: ff 0 
+descriptor ff idx 77 len 0x2: ff 0 
+descriptor ff idx 77 len 0x4: ff 0 
+descriptor ff idx 77 len 0x2d: ff 0 
+descriptor ff idx 77 len 0x57: ff 0 
+descriptor ff idx 77 len 0x58: ff 0 
+descriptor ff idx 77 len 0x59: ff 0 
+descriptor ff idx 77 len 0x62: ff 0 
+descriptor ff idx 77 len 0xe6: ff 0 
+descriptor ff idx 77 len 0xe7: ff 0 
+descriptor ff idx 77 len 0xff: ff 0 
+descriptor ff idx 77 len 0xffff: ff 0 
+descriptor ff idx 196 len 0x0: ff 0 
+descriptor ff idx 196 len 0x1: ff 0 
+descriptor ff idx 196 len 0x2: ff 0 
+descriptor ff idx 196 len 0x4: ff 0 
+descriptor ff idx 196 len 0x2d: ff 0 
+descriptor ff idx 196 len 0x57: ff 0 
+descriptor ff idx 196 len 0x58: ff 0 
+descriptor ff idx 196 len 0x59: ff 0 
+descriptor ff idx 196 len 0x62: ff 0 
+descriptor ff idx 196 len 0xe6: ff 0 
+descriptor ff idx 196 len 0xe7: ff 0 
+descriptor ff idx 196 len 0xff: ff 0 
+descriptor ff idx 196 len 0xffff: ff 0 
+write descriptor ff idx 0 sel 0 len 0x0: ff | read back ff 
+write descriptor ff idx 0 sel 0 len 0xe6: ff | read back ff 
+write descriptor ff idx 3 sel 0 len 0xe6: ff | read back ff 
+write descriptor ff idx 4 sel 0 len 0xe6: ff | read back ff 
+write descriptor ff idx 0 sel 1 len 0xe6: fb | read back ff 
+write descriptor ff idx 0 sel 0 len 0xe5: ff | read back ff 
+config write 00
+lock 00
+config write locked f7
+lock again f8
+rtt with a write pending 00

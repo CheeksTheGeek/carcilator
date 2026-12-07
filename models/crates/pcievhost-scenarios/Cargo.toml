@@ -1,0 +1,9 @@
+[package]
+name = "pcievhost-scenarios"
+description = "The pcieVhost test scenarios (verilog/test/usercode*) as Rust programs for the Rust pcieVhost"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcievhost = { path = "../pcievhost" }

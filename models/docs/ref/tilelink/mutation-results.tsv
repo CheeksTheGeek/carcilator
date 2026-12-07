@@ -1,0 +1,138 @@
+kind	label	mutation	verdict	killing tests
+rule	check.rs ValidInReset	off:tilelink/check.rs:ValidInReset	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::reset_released_with_valid_asserted_at_the_first_edge tl_rules::valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before 
+rule	check.rs AOpcode	off:tilelink/check.rs:AOpcode	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AMaskInactive	off:tilelink/check.rs:AMaskInactive	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BSizeRange	off:tilelink/check.rs:BSizeRange	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BProbeInflight	off:tilelink/check.rs:BProbeInflight	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CAlign	off:tilelink/check.rs:CAlign	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CCorruptReserved	off:tilelink/check.rs:CCorruptReserved	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ResponseMismatch	off:tilelink/check.rs:ResponseMismatch	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::release_ack_needs_a_release_of_the_same_size tl_rules::response_size_must_match_the_request_size 
+rule	check.rs GrantInsufficient	off:tilelink/check.rs:GrantInsufficient	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs UpdateRespSize	off:tilelink/check.rs:UpdateRespSize	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Timeout	off:tilelink/check.rs:Timeout	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::timeout_is_reported_on_the_cycle_after_the_limit 
+site	check.rs ASizeRange@378	off:tilelink/check.rs:ASizeRange@check.rs:378	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks 
+site	check.rs ResponseMismatch@435	off:tilelink/check.rs:ResponseMismatch@check.rs:435	killed	tl_rules::release_ack_needs_a_release_of_the_same_size 
+site	check.rs computed-rule@375	off:tilelink/check.rs:*@check.rs:375	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	net.rs AddressRoute	off:tilelink/net.rs:AddressRoute	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_misroute_is_rule_n1 
+rule	net.rs SinkRemap	off:tilelink/net.rs:SinkRemap	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_grant_sink_without_slave_prefix_is_rule_n5 tl_net::outer_grant_ack_without_an_inner_one_is_a_sink_remap_violation 
+site	net.rs SinkRemap@317	off:tilelink/net.rs:SinkRemap@net.rs:317	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_grant_sink_without_slave_prefix_is_rule_n5 
+limit	reset length (100 cycles) -1	lit:rst_min:-1	killed	tl_rules::reset_must_last_at_least_100_cycles 
+limit	A/B param maximum -1	lit:pmax_ab:-1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	D param maximum -1	lit:pmax_d:-1	killed	tl_rules::grant_param_ranges_up_to_cap_ton_and_every_other_response_has_param_zero 
+limit	B size maximum -1	lit:b_max_size:-1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	reset first sample (>= 1) -1	lit:reset_first_sample:-1	killed	tl_rules::valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before 
+rule	check.rs ResetTooShort	off:tilelink/check.rs:ResetTooShort	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::reset_must_last_at_least_100_cycles 
+rule	check.rs AParam	off:tilelink/check.rs:AParam	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AMaskActive	off:tilelink/check.rs:AMaskActive	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BParam	off:tilelink/check.rs:BParam	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BCorruptReserved	off:tilelink/check.rs:BCorruptReserved	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ProbeAckMatch	off:tilelink/check.rs:ProbeAckMatch	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs DOpcode	off:tilelink/check.rs:DOpcode	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs DCorruptReserved	off:tilelink/check.rs:DCorruptReserved	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AcquireFromState	off:tilelink/check.rs:AcquireFromState	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XValid	off:tilelink/check.rs:XValid	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs OutstandingAtEnd	off:tilelink/check.rs:OutstandingAtEnd	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs ASizeRange@384	off:tilelink/check.rs:ASizeRange@check.rs:384	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks 
+site	check.rs ResponseMismatch@453	off:tilelink/check.rs:ResponseMismatch@check.rs:453	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs computed-rule@387	off:tilelink/check.rs:*@check.rs:387	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	net.rs SourceRemap	off:tilelink/net.rs:SourceRemap	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_source_without_master_prefix_is_rule_n2 
+rule	net.rs ProbeRoute	off:tilelink/net.rs:ProbeRoute	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_probe_to_the_wrong_master_is_rule_n6 
+site	net.rs DecodeError@248	off:tilelink/net.rs:DecodeError@net.rs:248	killed-stage2	tl_net::unmapped_request_forwarded_to_an_outer_link_is_a_decode_error 
+limit	timeout +1	lit:timeout:+1	killed	tl_rules::timeout_is_reported_on_the_cycle_after_the_limit 
+limit	C param maximum +1	lit:pmax_c:+1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	A size maximum +1	lit:a_max_size:+1	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks 
+limit	TL-UL single beat (size vs log2 bus width) +1	lit:ul_single_beat:+1	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks 
+rule	check.rs BurstControlChange	off:tilelink/check.rs:BurstControlChange	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AAlign	off:tilelink/check.rs:AAlign	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ACorruptReserved	off:tilelink/check.rs:ACorruptReserved	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BAlign	off:tilelink/check.rs:BAlign	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs COpcode	off:tilelink/check.rs:COpcode	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs PermTransition	off:tilelink/check.rs:PermTransition	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs DParam	off:tilelink/check.rs:DParam	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::grant_param_ranges_up_to_cap_ton_and_every_other_response_has_param_zero 
+rule	check.rs DeniedNeedsCorrupt	off:tilelink/check.rs:DeniedNeedsCorrupt	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs GrantAckMismatch	off:tilelink/check.rs:GrantAckMismatch	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XPayload	off:tilelink/check.rs:XPayload	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs ValidInReset@257	off:tilelink/check.rs:ValidInReset@check.rs:257	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before 
+site	check.rs ResponseNoRequest@432	off:tilelink/check.rs:ResponseNoRequest@check.rs:432	killed	tl_rules::release_ack_needs_a_release_of_the_same_size 
+site	check.rs ResponseMismatch@456	off:tilelink/check.rs:ResponseMismatch@check.rs:456	killed	tl_rules::response_size_must_match_the_request_size 
+site	check.rs computed-rule@478	off:tilelink/check.rs:*@check.rs:478	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	net.rs ForwardAltered	off:tilelink/net.rs:ForwardAltered	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_altered_address_is_rule_n3 
+rule	net.rs DecodeError	off:tilelink/net.rs:DecodeError	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_decode_error_not_denied_is_rule_n7 tl_net::fault_unmapped_request_forwarded_is_rule_n7 tl_net::unmapped_request_forwarded_to_an_outer_link_is_a_decode_error 
+site	net.rs DecodeError@301	off:tilelink/net.rs:DecodeError@net.rs:301	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_decode_error_not_denied_is_rule_n7 
+limit	timeout -1	lit:timeout:-1	killed	tl_rules::timeout_is_reported_on_the_cycle_after_the_limit 
+limit	C param maximum -1	lit:pmax_c:-1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	A size maximum -1	lit:a_max_size:-1	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	TL-UL single beat (size vs log2 bus width) -1	lit:ul_single_beat:-1	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ChannelNotInLevel	off:tilelink/check.rs:ChannelNotInLevel	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ASizeRange	off:tilelink/check.rs:ASizeRange	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ASourceInflight	off:tilelink/check.rs:ASourceInflight	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BMask	off:tilelink/check.rs:BMask	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CParam	off:tilelink/check.rs:CParam	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ReleaseInflight	off:tilelink/check.rs:ReleaseInflight	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ResponseNoRequest	off:tilelink/check.rs:ResponseNoRequest	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::release_ack_needs_a_release_of_the_same_size 
+rule	check.rs SinkInflight	off:tilelink/check.rs:SinkInflight	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs UpdateRespOpcode	off:tilelink/check.rs:UpdateRespOpcode	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XReady	off:tilelink/check.rs:XReady	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs ValidInReset@270	off:tilelink/check.rs:ValidInReset@check.rs:270	killed	tl_rules::reset_released_with_valid_asserted_at_the_first_edge 
+site	check.rs ResponseNoRequest@442	off:tilelink/check.rs:ResponseNoRequest@check.rs:442	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs computed-rule@372	off:tilelink/check.rs:*@check.rs:372	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs computed-rule@482	off:tilelink/check.rs:*@check.rs:482	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	net.rs ResponseRoute	off:tilelink/net.rs:ResponseRoute	killed-stage2	tl_net::every_net_rule_has_a_clean_trace_and_a_triggering_mutation tl_net::fault_response_to_the_wrong_master_is_rule_n4 
+site	net.rs SinkRemap@287	off:tilelink/net.rs:SinkRemap@net.rs:287	killed-stage2	tl_net::outer_grant_ack_without_an_inner_one_is_a_sink_remap_violation 
+limit	reset length (100 cycles) +1	lit:rst_min:+1	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::reset_must_last_at_least_100_cycles 
+limit	A/B param maximum +1	lit:pmax_ab:+1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	D param maximum +1	lit:pmax_d:+1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::grant_param_ranges_up_to_cap_ton_and_every_other_response_has_param_zero 
+limit	B size maximum +1	lit:b_max_size:+1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	reset first sample (>= 1) +1	lit:reset_first_sample:+1	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation tl_rules::valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before 
+invert	check.rs:236	negate: self.inflight() > 0 || self.burst.iter().any(|b| b.is_some())	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:267	negate: u64::from(self.rst_samples) < crate::lim("rst_min", 100)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation reset_must_last_at_least_100_cycles 
+invert	check.rs:283	negate: self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("timeout", u64::from(self.cfg.timeout)) + 1	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation timeout_is_reported_on_the_cycle_after_the_limit 
+invert	check.rs:298	negate: x.ready	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:307	negate: self.cfg.level != Level::C && matches!(c, Chan::B | Chan::C | Chan::E)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:362	negate: !ok	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:375	negate: b.address & ((1u64 << b.size) - 1) != 0	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:381	negate: c == Chan::B && u64::from(b.size) > crate::lim("b_max_size", u64::from(cfg.max_size))	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:387	negate: !has_data(c, b.opcode) && b.corrupt	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:397	negate: u64::from(b.param) > crate::lim("pmax_c", u64::from(pmax))	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:403	negate: !has_data(c, b.opcode) && b.corrupt	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:417	negate: u64::from(b.param) > crate::lim("pmax_d", u64::from(pmax))	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation grant_param_ranges_up_to_cap_ton_and_every_other_response_has_param_zero 
+invert	check.rs:435	negate: r.size != b.size	killed	tl_rules::release_ack_needs_a_release_of_the_same_size 
+invert	check.rs:456	negate: r.size != b.size	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation response_size_must_match_the_request_size 
+invert	check.rs:482	negate: !partial && b.mask & active != active	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:498	negate: self.a_inflight.contains_key(&b.source)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:522	negate: self.b_inflight.insert((b.source, b.address), (b.opcode, b.size)).is_some()	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:541	negate: b.size != req_size	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:561	negate: matches!(b.opcode, D_GRANT | D_GRANT_DATA) && self.grants.contains_key(&b.sink)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:589	negate: from != have	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	net.rs:266	negate: !ok	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	net.rs:317	negate: b.sink != want	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:257	negate: u64::from(self.rst_samples) >= crate::lim("reset_first_sample", 1) && Chan::ALL.iter().any(|&c| l.ch(c).valid)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation reset_released_with_valid_asserted_at_the_first_edge valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before 
+invert	check.rs:270	negate: Chan::ALL.iter().any(|&c| l.ch(c).valid)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation reset_released_with_valid_asserted_at_the_first_edge 
+invert	check.rs:295	negate: x.valid	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:304	negate: x.payload	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:315	negate: h.opcode != b.opcode || h.param != b.param || h.size != b.size || h.source != b.source || h.address != b.address || h.sink != b.sink || h.denied != b.denied	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:372	negate: u64::from(b.param) > crate::lim("pmax_ab", u64::from(pmax))	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:378	negate: c == Chan::A && u64::from(b.size) > crate::lim("a_max_size", u64::from(cfg.max_size))	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:384	negate: c == Chan::A && u64::from(b.size) > crate::lim("ul_single_beat", u64::from(cfg.log2w())) && level == Level::Ul	killed	tl_rules::a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:393	negate: !ok	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:400	negate: b.address & ((1u64 << b.size) - 1) != 0	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:413	negate: !ok	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:420	negate: !has_data(c, b.opcode) && b.corrupt	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:453	negate: !want.contains(&b.opcode)	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation response_size_must_match_the_request_size 
+invert	check.rs:478	negate: b.mask & !active != 0	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:486	negate: c == Chan::D && has_data(c, b.opcode) && b.denied && !b.corrupt	killed	tl_rules::burst_message_is_legal_and_a_message_with_a_pause_too every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:513	negate: (from != have && !(behind_network && from > have)) && !probing	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:538	negate: !want.contains(&b.opcode)	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:552	negate: self.c_inflight.contains_key(&b.source)	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:577	negate: self.grants.remove(&b.sink).is_none()	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	net.rs:248	negate: self.cfg.route(b.address).is_none() && !matches!(b.opcode, A_ACQUIRE_BLOCK | A_ACQUIRE_PERM)	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	net.rs:301	negate: b.opcode != want || b.size != size || !b.denied	killed	tl_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:432	guard not invertible	skipped	block header is `match`
+invert	check.rs:442	guard not invertible	skipped	block header is `let`
+invert	check.rs:466	guard not invertible	skipped	if-let / let-chain
+invert	check.rs:529	guard not invertible	skipped	block header is `match`
+invert	net.rs:261	guard not invertible	skipped	block header is `match`
+invert	net.rs:272	guard not invertible	skipped	if-let / let-chain
+invert	net.rs:287	guard not invertible	skipped	block header is `match`
+invert	net.rs:310	guard not invertible	skipped	block header is `match`
+invert	net.rs:330	guard not invertible	skipped	block header is `match`

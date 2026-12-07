@@ -1,0 +1,126 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD326-4A for internal use; the specification itself is not reproduced.
+#
+# LPDDR4X-NVM speed grades. The standard prints eight data-rate columns (533 1066 1600 2133 2667 3200 3733 4266, Table 53 etc.) and the read
+# latency / clock frequency table (§4.8 Table 63, p.53). There are no per-bin AC tables as in DDR4: every limit is one value for all columns.
+# A grade is therefore: its tCK(avg) minimum and the Read Latency code of its frequency band. Table 63's printed frequencies (266 533 800 1066
+# 1333 1600 1866 2133 MHz) are the data-rate columns divided by two (rounded); band edges are taken at the grade's minimum clock period.
+
+[meta]
+src = "JESD326-4A §4.8 Table 63 (p.53), §4.2 Table 53 (p.41); tCK(avg)min: JESD209-4E Table 218 for 1600 / 3200 / 4266, defined here as the rounded-up clock of the data rate for the others"
+band_rule = "RL(band): the programmed RL (MR2 OP[2:0] of the active FSP) must be the RL of the band that contains the clock period; band i holds tCK(avg)min(i) <= tCK < tCK(avg)min(i-1) (the slowest band has no lower bound; Table 63 'lower limit 10 MHz' = 100 ns)"
+note = "'The LPDDR4X-NVM device should not be operated at a frequency above the Upper Frequency Limit, or below the Lower Frequency Limit, shown for each RL value' (Table 63 note 1)"
+
+[[grade]]
+rate = 533
+tck_min_ps = 3750
+rl = 6
+rl_code = 0
+f_lower_mhz = 10
+f_upper_mhz = 266
+
+[[grade]]
+rate = 1066
+tck_min_ps = 1875
+rl = 12
+rl_code = 1
+f_lower_mhz = 266
+f_upper_mhz = 533
+
+[[grade]]
+rate = 1600
+tck_min_ps = 1250
+rl = 16
+rl_code = 2
+f_lower_mhz = 533
+f_upper_mhz = 800
+
+[[grade]]
+rate = 2133
+tck_min_ps = 938
+rl = 22
+rl_code = 3
+f_lower_mhz = 800
+f_upper_mhz = 1066
+
+[[grade]]
+rate = 2667
+tck_min_ps = 750
+rl = 28
+rl_code = 4
+f_lower_mhz = 1066
+f_upper_mhz = 1333
+
+[[grade]]
+rate = 3200
+tck_min_ps = 625
+rl = 32
+rl_code = 5
+f_lower_mhz = 1333
+f_upper_mhz = 1600
+
+[[grade]]
+rate = 3733
+tck_min_ps = 536
+rl = 36
+rl_code = 6
+f_lower_mhz = 1600
+f_upper_mhz = 1866
+
+[[grade]]
+rate = 4266
+tck_min_ps = 468
+rl = 40
+rl_code = 7
+f_lower_mhz = 1866
+f_upper_mhz = 2133
+
+# Upper Clock Frequency Limit codes of READ-ID byte 12 (Table 135): 0 266 MHz, 1 533, 2 800, 3 1066, 4 1333, 5 1600, 6 1866, 7 2133.
+[readid_upper_clock]
+codes = [266, 533, 800, 1066, 1333, 1600, 1866, 2133]
+
+# Density / addressing, Table 2 (p.9): by read protocol and burst length.
+[[addressing]]
+proto = "legacy16"
+max_density_gb = 32
+row_bytes = 32
+row_bits = 24
+col_bits = "C2-C3"
+
+[[addressing]]
+proto = "legacy32"
+max_density_gb = 32
+row_bytes = 64
+row_bits = 23
+col_bits = "C2-C4"
+
+[[addressing]]
+proto = "modified16"
+max_density_gb = 1
+max_density_gb_with_pre = 32
+row_bytes = 32
+row_bits = 19
+row_bits_with_pre = 24
+col_bits = "C2-C3"
+
+[[addressing]]
+proto = "modified32"
+max_density_gb = 2
+max_density_gb_with_pre = 32
+row_bytes = 64
+row_bits = 19
+row_bits_with_pre = 24
+col_bits = "C2-C4"
+
+[[addressing]]
+proto = "nvr16"
+max_density_gb = 2
+row_bytes = 32
+row_bits = 23
+col_bits = "none (burst starts at 0)"
+
+[[addressing]]
+proto = "nvr32"
+max_density_gb = 4
+row_bytes = 64
+row_bits = 23
+col_bits = "none (burst starts at 0)"

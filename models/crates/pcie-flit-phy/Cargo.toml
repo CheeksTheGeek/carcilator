@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "pcie-flit-phy"
+description = "Binding of pcie-flit to the spec-correct Gen6 PHY (pcievhost specphy): FlitPhy over build_flit / parse_flit and the 64 GT/s lane encoder"
+# GPL because it links the GPL-3.0-or-later pcievhost crate (PLAN.md section 7); pcie-flit itself stays proprietary and dependency-free.
+license = "GPL-3.0-or-later"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie-flit = { path = "../pcie-flit" }
+pcievhost = { path = "../pcievhost" }

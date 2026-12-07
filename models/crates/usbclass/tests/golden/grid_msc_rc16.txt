@@ -1,0 +1,13 @@
+1152 cases, digest 3ab1e4828dad983a
+    66  []
+   240  [BOT-15]
+   168  [BOT-16]
+    72  [BOT-16,BOT-17]
+    72  [BOT-16,BOT-18]
+    42  [BOT-17]
+   102  [BOT-17,SCSI-2]
+   114  [BOT-18]
+    30  [BOT-18,SCSI-2]
+   144  [BOT-8,BOT-15]
+    72  [BOT-8,BOT-16]
+    30  [SCSI-2]

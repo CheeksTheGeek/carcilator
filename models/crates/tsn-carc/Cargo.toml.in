@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The tsn models (crates/tsn) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/tsn/build.sh (or tools/tsn/test.sh): @CARC_RT@ becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the
+# same package). Not a member of the carc-models workspace.
+[package]
+name = "tsn-carc"
+description = "IEEE 802.1 TSN monitors (transmitting Bridge Port, gate control list, credit-based shaper, gPTP) as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+eth = { path = "../eth" }
+tsn = { path = "../tsn" }
+periph = { path = "../periph" }
+
+[profile.release]
+debug = 1

@@ -1,0 +1,3 @@
+crates/amba/src/ace_pin.rs:1578:cmp:==->!=@77	crates/amba/src/ace_pin.rs	1578	cmp	let busy = |t: usize, me: &Self| me.syncs.iter().any(|s| s.0 == t) || me.jobs.va	KILLED	the_early_complete_fault_is_exactly_one_violation_while_every_manager_has_syncs_in_flight
+crates/amba/src/ace_pin.rs:627:lit:0xFF->254@30	crates/amba/src/ace_pin.rs	627	lit	if m != 0 && m != 0xFF {	KILLED	a_random_store_mask_is_every_value_but_none_and_all
+crates/amba/src/ace_pin.rs:2136:lit:1->2@102	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone

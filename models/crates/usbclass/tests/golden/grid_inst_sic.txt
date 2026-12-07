@@ -1,0 +1,7 @@
+2604 cases, digest ebcf74551f23434f
+   553  []
+     3  [SIC-1]
+  1142  [SIC-2]
+    36  [SIC-2,SIC-3]
+    12  [SIC-3]
+   858  [SIC-4]

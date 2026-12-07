@@ -1,0 +1,252 @@
+trc	t:trc:+1	killed	chk::rule_cases 
+trcdrd	t:trcdrd:+1	survived	
+trrds	t:trrds:+1	killed	chk::rule_cases 
+trp	t:trp:+1	killed	chk::rule_cases 
+tccdl	t:tccdl:+1	killed-stage2	exact::spacing_measurement_points 
+twtrl	t:twtrl:+1	survived	
+trfcpb	t:trfcpb:+1	killed	chk::rule_cases 
+tmrd	t:tmrd:+1	survived	
+tckpdx	t:tckpdx:+1	survived	
+txp	t:txp:+1	killed	chk::rule_cases 
+txsmrsf	t:txsmrsf:+1	survived	
+tdrfm2pre	t:tdrfm2pre:+1	killed	chk::rule_cases 
+tpardq	t:tpardq:+1	survived	
+tih_fs	t:tih_fs:+1	killed	chk::rule_cases 
+twdqs_min_fs	t:twdqs_min_fs:+1	killed	chk::rule_cases 
+tdipw_fs	t:tdipw_fs:+1	killed	chk::rule_cases 
+wdqs2dq_i_min_fs	t:wdqs2dq_i_min_fs:+1	killed-stage2	exact::trtw_rounds_up_to_the_ps 
+trtp_fs	t:trtp_fs:+1	killed-stage2	chk::rule_cases_at_other_rates 
+trefi_fs	t:trefi_fs:+1	killed-stage2	exact::tpd_max_to_the_ps 
+twpst1	t:twpst1:+1	killed	chk::rule_cases 
+tCCDL	rule:tCCDL:+1	killed-stage2	exact::spacing_measurement_points 
+tCKSR	rule:tCKSR:+1	killed-stage2	exact::tcksr_to_the_ps 
+tFAW	rule:tFAW:+1	killed	chk::rule_cases 
+tIS	rule:tIS:+1	killed	chk::rule_cases 
+tMRSPDE	rule:tMRSPDE:+1	survived	
+tPRPDEF	rule:tPRPDEF:+1	survived	
+tRC	rule:tRC:+1	killed	chk::rule_cases 
+tRDMRS	rule:tRDMRS:+1	survived	
+tREFPBPDE	rule:tREFPBPDE:+1	survived	
+tRRDL	rule:tRRDL:+1	killed	chk::rule_cases 
+tRTP	rule:tRTP:+1	killed	chk::rule_cases 
+tWRAPDE	rule:tWRAPDE:+1	survived	
+tWRPDE	rule:tWRPDE:+1	killed-stage2	chk::rule_cases_at_other_rates 
+tWTRS	rule:tWTRS:+1	survived	
+ckx	lit:ckx:+1	killed	chk::rule_cases 
+tCH_pct_lo	lit:tCH_pct_lo:+1	killed	chk::rule_cases 
+tCKTPL	lit:tCKTPL:+1	killed-stage2	chk_port::t_cktpl 
+tCMISR	lit:tCMISR:+1	killed-stage2	chk_lb::t_cmisr 
+tINIT3	lit:tINIT3:+1	killed	chk::rule_cases 
+tINIT7	lit:tINIT7:+1	killed	chk::rule_cases 
+tSLREP	lit:tSLREP:+1	killed-stage2	chk_port::t_slrep 
+tWDQS_pct_lo	lit:tWDQS_pct_lo:+1	killed	chk::rule_cases 
+trc	t:trc:-1	killed-stage2	exact::spacing_measurement_points 
+trcdrd	t:trcdrd:-1	killed	chk::rule_cases 
+trrds	t:trrds:-1	survived	
+trp	t:trp:-1	killed	chk::rule_cases 
+tccdl	t:tccdl:-1	killed	chk::rule_cases 
+twtrl	t:twtrl:-1	killed	chk::rule_cases 
+trfcpb	t:trfcpb:-1	survived	
+tmrd	t:tmrd:-1	killed	chk::rule_cases 
+tckpdx	t:tckpdx:-1	killed	chk::rule_cases 
+txp	t:txp:-1	killed-stage2	exact::txp_and_txs_hold_for_a_falling_edge_precharge 
+txsmrsf	t:txsmrsf:-1	survived	
+tdrfm2pre	t:tdrfm2pre:-1	killed	chk::rule_cases 
+tpardq	t:tpardq:-1	killed-stage2	feat::data::write_data_parity_error_raises_derr_and_is_a_detection 
+tih_fs	t:tih_fs:-1	killed	chk::rule_cases 
+twdqs_min_fs	t:twdqs_min_fs:-1	killed	chk::rule_cases 
+tdipw_fs	t:tdipw_fs:-1	killed	chk::rule_cases 
+wdqs2dq_i_min_fs	t:wdqs2dq_i_min_fs:-1	killed-stage2	exact::trtw_rounds_up_to_the_ps 
+trtp_fs	t:trtp_fs:-1	killed-stage2	exact::mr_wr_ras_rtp_round_up_to_the_ps 
+trefi_fs	t:trefi_fs:-1	killed	chk::rule_cases 
+twpst1	t:twpst1:-1	killed	chk::rule_cases 
+tCCDL	rule:tCCDL:-1	killed	chk::rule_cases 
+tCKSR	rule:tCKSR:-1	killed-stage2	exact::tcksr_to_the_ps 
+tFAW	rule:tFAW:-1	survived	
+tIS	rule:tIS:-1	killed	chk::rule_cases 
+tMRSPDE	rule:tMRSPDE:-1	killed	chk::rule_cases 
+tPRPDEF	rule:tPRPDEF:-1	killed	chk::rule_cases 
+tRC	rule:tRC:-1	killed-stage2	exact::spacing_measurement_points 
+tRDMRS	rule:tRDMRS:-1	killed	chk::rule_cases 
+tREFPBPDE	rule:tREFPBPDE:-1	survived	
+tRRDL	rule:tRRDL:-1	survived	
+tRTP	rule:tRTP:-1	killed	chk::rule_cases 
+tWRAPDE	rule:tWRAPDE:-1	killed	chk::rule_cases 
+tWRPDE	rule:tWRPDE:-1	killed	chk::rule_cases 
+tWTRS	rule:tWTRS:-1	killed	chk::rule_cases 
+ckx	lit:ckx:-1	killed	chk::rule_cases 
+tCH_pct_lo	lit:tCH_pct_lo:-1	killed	chk::rule_cases 
+tCKTPL	lit:tCKTPL:-1	killed-stage2	chk_port::t_cktpl 
+tCMISR	lit:tCMISR:-1	killed-stage2	chk_lb::t_cmisr 
+tINIT3	lit:tINIT3:-1	killed-stage2	exact::tinit3_to_the_ps 
+tINIT7	lit:tINIT7:-1	killed	chk::rule_cases 
+tSLREP	lit:tSLREP:-1	killed-stage2	chk_port::t_slrep 
+tWDQS_pct_lo	lit:tWDQS_pct_lo:-1	killed	chk::rule_cases 
+tras	t:tras:+1	killed	chk::rule_cases 
+trcdwr	t:trcdwr:+1	survived	
+tfaw	t:tfaw:+1	killed	chk::rule_cases 
+twr	t:twr:+1	killed	chk::rule_cases 
+tccds	t:tccds:+1	survived	
+twtrs	t:twtrs:+1	survived	
+trrefd	t:trrefd:+1	killed	chk::rule_cases 
+tcpded	t:tcpded:+1	killed	chk::rule_cases 
+tcksre	t:tcksre:+1	killed	chk::rule_cases 
+txs	t:txs:+1	killed	chk::rule_cases 
+tpd	t:tpd:+1	killed-stage2	exact::tpd_to_the_ps 
+trraasrf	t:trraasrf:+1	killed-stage2	exact::raa_is_reset_by_a_self_refresh_of_exactly_trraasrf 
+tdrfm_per_row	t:tdrfm_per_row:+1	killed	chk::rule_cases 
+tcipw_fs	t:tcipw_fs:+1	killed	chk::rule_cases 
+tdqss_fs	t:tdqss_fs:+1	killed	chk::rule_cases 
+wdqs2dq_i_fs	t:wdqs2dq_i_fs:+1	killed	chk::rule_cases 
+trp_fs	t:trp_fs:+1	killed-stage2	exact::twrmrs_at_a_whole_clock_sum 
+tras_fs	t:tras_fs:+1	killed	chk::rule_cases 
+twpre1	t:twpre1:+1	killed	chk::rule_cases 
+twpst2	t:twpst2:+1	killed	chk::rule_cases 
+tCCDR	rule:tCCDR:+1	survived	
+tDCMM	rule:tDCMM:+1	killed	chk::rule_cases 
+tIH	rule:tIH:+1	killed	chk::rule_cases 
+tMOD	rule:tMOD:+1	survived	
+tPD	rule:tPD:+1	killed-stage2	exact::tpd_to_the_ps 
+tPRPDER	rule:tPRPDER:+1	survived	
+tRCDRD	rule:tRCDRD:+1	survived	
+tRDPDE	rule:tRDPDE:+1	survived	
+tREFPDE	rule:tREFPDE:+1	survived	
+tRRDS	rule:tRRDS:+1	killed	chk::rule_cases 
+tRTW	rule:tRTW:+1	survived	
+tWRASRE	rule:tWRASRE:+1	killed	chk::rule_cases 
+tWRSRE	rule:tWRSRE:+1	killed	chk::rule_cases 
+burst9	lit:burst9:+1	killed	chk::rule_cases 
+dcm_hyst_x10	lit:dcm_hyst_x10:+1	killed-stage2	chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly 
+tCKTP	lit:tCKTP:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph 
+tCL_pct_hi	lit:tCL_pct_hi:+1	killed	chk::rule_cases 
+tINIT1	lit:tINIT1:+1	killed	chk::rule_cases 
+tINIT4	lit:tINIT4:+1	killed	chk::rule_cases 
+tPW_RESET	lit:tPW_RESET:+1	killed	chk::rule_cases 
+tSMISR	lit:tSMISR:+1	killed-stage2	chk_lb::t_smisr 
+tWINIT1	lit:tWINIT1:+1	killed-stage2	chk_port::t_winit1 
+tras	t:tras:-1	killed	chk::rule_cases 
+trcdwr	t:trcdwr:-1	killed	chk::rule_cases 
+tfaw	t:tfaw:-1	survived	
+twr	t:twr:-1	killed	chk::rule_cases 
+tccds	t:tccds:-1	killed	chk::rule_cases 
+twtrs	t:twtrs:-1	killed	chk::rule_cases 
+trrefd	t:trrefd:-1	survived	
+tcpded	t:tcpded:-1	killed-stage2	exact::tcpded_last_rising_slot 
+tcksre	t:tcksre:-1	survived	
+txs	t:txs:-1	killed-stage2	exact::txp_and_txs_hold_for_a_falling_edge_precharge 
+tpd	t:tpd:-1	killed	chk::rule_cases 
+trraasrf	t:trraasrf:-1	killed-stage2	exact::raa_is_reset_by_a_self_refresh_of_exactly_trraasrf 
+tdrfm_per_row	t:tdrfm_per_row:-1	killed	chk::rule_cases 
+tcipw_fs	t:tcipw_fs:-1	killed	chk::rule_cases 
+tdqss_fs	t:tdqss_fs:-1	killed	chk::rule_cases 
+wdqs2dq_i_fs	t:wdqs2dq_i_fs:-1	killed	chk::rule_cases 
+trp_fs	t:trp_fs:-1	survived	
+tras_fs	t:tras_fs:-1	killed-stage2	chk::rule_cases_at_other_rates 
+twpre1	t:twpre1:-1	killed	chk::rule_cases 
+twpst2	t:twpst2:-1	killed	chk::rule_cases 
+tCCDR	rule:tCCDR:-1	killed	chk::rule_cases 
+tDCMM	rule:tDCMM:-1	killed-stage2	exact::tdcmm_to_the_ps 
+tIH	rule:tIH:-1	killed	chk::rule_cases 
+tMOD	rule:tMOD:-1	survived	
+tPD	rule:tPD:-1	killed-stage2	exact::tpd_to_the_ps 
+tPRPDER	rule:tPRPDER:-1	survived	
+tRCDRD	rule:tRCDRD:-1	killed	chk::rule_cases 
+tRDPDE	rule:tRDPDE:-1	killed	chk::rule_cases 
+tREFPDE	rule:tREFPDE:-1	survived	
+tRRDS	rule:tRRDS:-1	survived	
+tRTW	rule:tRTW:-1	killed	chk::rule_cases 
+tWRASRE	rule:tWRASRE:-1	killed-stage2	chk::rule_cases_at_other_rates 
+tWRSRE	rule:tWRSRE:-1	killed-stage2	chk::rule_cases_at_other_rates 
+burst9	lit:burst9:-1	killed	chk::rule_cases 
+dcm_hyst_x10	lit:dcm_hyst_x10:-1	killed-stage2	chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly 
+tCKTP	lit:tCKTP:-1	killed-stage2	chk_port::t_cktp 
+tCL_pct_hi	lit:tCL_pct_hi:-1	killed	chk::rule_cases 
+tINIT1	lit:tINIT1:-1	killed	chk::rule_cases 
+tINIT4	lit:tINIT4:-1	killed	chk::rule_cases 
+tPW_RESET	lit:tPW_RESET:-1	killed	chk::rule_cases 
+tSMISR	lit:tSMISR:-1	killed-stage2	chk_lb::t_smisr 
+tWINIT1	lit:tWINIT1:-1	killed-stage2	chk_port::t_winit1 
+tras_max	t:tras_max:+1	killed-stage2	exact::tras_max_at_the_precharge 
+trrdl	t:trrdl:+1	killed	chk::rule_cases 
+trtp	t:trtp:+1	killed	chk::rule_cases 
+tppd	t:tppd:+1	killed	chk::rule_cases 
+tccdr	t:tccdr:+1	survived	
+trfcab	t:trfcab:+1	killed	chk::rule_cases 
+tmod	t:tmod:+1	killed	chk::rule_cases 
+tckpde	t:tckpde:+1	killed	chk::rule_cases 
+tcksrx	t:tcksrx:+1	survived	
+txsmrs	t:txsmrs:+1	killed	chk::rule_cases 
+tcksr	t:tcksr:+1	killed-stage2	exact::tcksr_to_the_ps 
+tparac	t:tparac:+1	survived	
+tis_fs	t:tis_fs:+1	killed	chk::rule_cases 
+tck_min_fs	t:tck_min_fs:+1	killed	chk::rule_cases 
+tdivw_fs	t:tdivw_fs:+1	killed	chk::rule_cases 
+wdqs2dq_o_max_fs	t:wdqs2dq_o_max_fs:+1	killed-stage2	exact::trdmrs_and_trdpde_round_up_to_the_ps exact::trtw_rounds_up_to_the_ps 
+twr_fs	t:twr_fs:+1	killed-stage2	chk::rule_cases_at_other_rates 
+tdcmm_fs	t:tdcmm_fs:+1	killed	chk::rule_cases 
+twpre2	t:twpre2:+1	killed	chk::rule_cases 
+tACTPDE	rule:tACTPDE:+1	survived	
+tCCDS	rule:tCCDS:+1	survived	
+tDRFM2PRE	rule:tDRFM2PRE:+1	killed	chk::rule_cases 
+tINIT5	rule:tINIT5:+1	killed-stage2	exact::tinit5_to_the_ps 
+tMRD	rule:tMRD:+1	survived	
+tPPD	rule:tPPD:+1	killed	chk::rule_cases 
+tRAS	rule:tRAS:+1	killed	chk::rule_cases 
+tRCDWR	rule:tRCDWR:+1	survived	
+tRDSRE	rule:tRDSRE:+1	survived	
+tRFCpb	rule:tRFCpb:+1	killed	chk::rule_cases 
+tRREFD	rule:tRREFD:+1	killed	chk::rule_cases 
+tWR	rule:tWR:+1	killed	chk::rule_cases 
+tWRMRS	rule:tWRMRS:+1	survived	
+tWTRL	rule:tWTRL:+1	survived	
+burst9pb	lit:burst9pb:+1	killed	chk::rule_cases 
+tCH_pct_hi	lit:tCH_pct_hi:+1	killed	chk::rule_cases 
+tCKTPH	lit:tCKTPH:+1	killed-stage2	chk_port::t_cktph 
+tCL_pct_lo	lit:tCL_pct_lo:+1	killed	chk::rule_cases 
+tINIT2	lit:tINIT2:+1	killed	chk::rule_cases 
+tINIT5	lit:tINIT5:+1	killed-stage2	exact::tinit5_to_the_ps 
+tRAS_max	lit:tRAS_max:+1	killed-stage2	exact::tras_max_at_the_precharge 
+tWDQS_pct_hi	lit:tWDQS_pct_hi:+1	killed-stage2	exact::twdqs_high_time_upper_bound 
+tWRSTL	lit:tWRSTL:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph chk_port::t_cktpl chk_port::t_winit1 chk_port::t_wrstl 
+tras_max	t:tras_max:-1	killed	chk::rule_cases 
+trrdl	t:trrdl:-1	survived	
+trtp	t:trtp:-1	killed	chk::rule_cases 
+tppd	t:tppd:-1	killed	chk::rule_cases 
+tccdr	t:tccdr:-1	killed	chk::rule_cases 
+trfcab	t:trfcab:-1	survived	
+tmod	t:tmod:-1	killed	chk::rule_cases 
+tckpde	t:tckpde:-1	survived	
+tcksrx	t:tcksrx:-1	killed	chk::rule_cases 
+txsmrs	t:txsmrs:-1	survived	
+tcksr	t:tcksr:-1	killed	chk::rule_cases 
+tparac	t:tparac:-1	killed-stage2	feat::data::ca_parity_error_raises_aerr_and_is_a_detection 
+tis_fs	t:tis_fs:-1	killed	chk::rule_cases 
+tck_min_fs	t:tck_min_fs:-1	killed	chk::rule_cases 
+tdivw_fs	t:tdivw_fs:-1	killed	chk::rule_cases 
+wdqs2dq_o_max_fs	t:wdqs2dq_o_max_fs:-1	killed-stage2	exact::trdmrs_and_trdpde_round_up_to_the_ps exact::trtw_rounds_up_to_the_ps 
+twr_fs	t:twr_fs:-1	killed-stage2	exact::mr_wr_ras_rtp_round_up_to_the_ps 
+tdcmm_fs	t:tdcmm_fs:-1	killed-stage2	chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly exact::tdcmm_to_the_ps 
+twpre2	t:twpre2:-1	killed	chk::rule_cases 
+tACTPDE	rule:tACTPDE:-1	survived	
+tCCDS	rule:tCCDS:-1	killed	chk::rule_cases 
+tDRFM2PRE	rule:tDRFM2PRE:-1	killed	chk::rule_cases 
+tINIT5	rule:tINIT5:-1	killed-stage2	exact::tinit5_to_the_ps 
+tMRD	rule:tMRD:-1	killed	chk::rule_cases 
+tPPD	rule:tPPD:-1	killed	chk::rule_cases 
+tRAS	rule:tRAS:-1	killed	chk::rule_cases 
+tRCDWR	rule:tRCDWR:-1	killed	chk::rule_cases 
+tRDSRE	rule:tRDSRE:-1	killed	chk::rule_cases 
+tRFCpb	rule:tRFCpb:-1	survived	
+tRREFD	rule:tRREFD:-1	survived	
+tWR	rule:tWR:-1	killed	chk::rule_cases 
+tWRMRS	rule:tWRMRS:-1	survived	
+tWTRL	rule:tWTRL:-1	killed	chk::rule_cases 
+burst9pb	lit:burst9pb:-1	killed	chk::rule_cases 
+tCH_pct_hi	lit:tCH_pct_hi:-1	killed	chk::rule_cases 
+tCKTPH	lit:tCKTPH:-1	killed-stage2	chk_port::t_cktph 
+tCL_pct_lo	lit:tCL_pct_lo:-1	killed	chk::rule_cases 
+tINIT2	lit:tINIT2:-1	killed	chk::rule_cases 
+tINIT5	lit:tINIT5:-1	killed-stage2	exact::tinit5_to_the_ps 
+tRAS_max	lit:tRAS_max:-1	killed	chk::rule_cases 
+tWDQS_pct_hi	lit:tWDQS_pct_hi:-1	killed-stage2	exact::twdqs_high_time_upper_bound 
+tWRSTL	lit:tWRSTL:-1	killed-stage2	chk_port::t_wrstl 

@@ -1,0 +1,501 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-5 for internal use; the specification itself is not reproduced.
+# Mode registers the device model uses. Source: JESD79-5 (2020 Jul) 3.5 Tables 24-190 (page numbers: printed). R = read-only (MRR), W = write-only, R/W.
+# The MR address (MA[7:0]) is carried on CA5..CA12 of the MRW/MRR first cycle; the opcode OP[7:0] on CA0..CA7 of the second cycle.
+
+[meta]
+source = "JESD79-5 (2020 Jul) 3.4 Tables 20-23, 3.5 Tables 24-85, 4.15 Tables 289-294"
+mrw_exec = "MRW executes only when all banks are idle (3.4.1 Table 20 note 1) and CW (CA10 of cycle 2) = L (Table 241 note 13)"
+default_note = "Table 9 'MR Default Settings' lists only the defaults below; every other register is 0 at reset (UNRESOLVED: not stated)"
+
+[[mr]]
+addr = 0
+name = "MR0 Burst Length and CAS Latency"
+src = "3.5.2 Table 26 (p.30)"
+[[mr.field]]
+op = "1:0"
+name = "BL"
+type = "R/W"
+enc = "00 BL16; 01 BC8 OTF; 10 BL32 (optional, x4); 11 BL32 OTF (optional, x4)"
+default = "00"
+[[mr.field]]
+op = "6:2"
+name = "CL"
+type = "R/W"
+enc = "00000=22, 00001=24, ... step 2 ... 10110=66; others reserved. WL = RL - 2 (CWL = CL - 2)"
+default = "00010 (RL 26 @3200, Table 9)"
+
+[[mr]]
+addr = 1
+name = "MR1 PDA Mode"
+src = "3.5.3 Tables 27-28 (p.30)"
+[[mr.field]]
+op = "3:0"
+name = "PDA Enumerate ID"
+type = "R (set only by MPC 0110 xxxx in PDA Enumerate Programming Mode)"
+default = "1111"
+[[mr.field]]
+op = "7:4"
+name = "PDA Select ID"
+type = "R (set only by MPC 0111 xxxx)"
+default = "1111 (all DRAMs execute MRW/MPC/VrefCA)"
+
+[[mr]]
+addr = 2
+name = "MR2 Functional Modes"
+src = "3.5.4 Tables 29-30 (p.31)"
+[[mr.field]]
+op = "0"
+name = "Read Preamble Training"
+type = "R/W"
+enc = "0 normal; 1 read preamble training (4.18)"
+[[mr.field]]
+op = "1"
+name = "Write Leveling"
+type = "R/W"
+enc = "0 normal; 1 write leveling training (4.21); MRR not supported during write leveling"
+[[mr.field]]
+op = "2"
+name = "2N Mode"
+type = "R (MPC 0000 1000 sets 2N, 0000 1001 sets 1N)"
+enc = "0 2N (default); 1 1N"
+[[mr.field]]
+op = "3"
+name = "Max Power Saving Mode"
+type = "R/W"
+[[mr.field]]
+op = "4"
+name = "CS Assertion Duration (MPC)"
+type = "R/W"
+enc = "0 multi-cycle CS for MPC/VrefCA/VrefCS (default); 1 single cycle (Table 292)"
+[[mr.field]]
+op = "5"
+name = "Device 15 MPSM"
+type = "R/W"
+[[mr.field]]
+op = "7"
+name = "Internal Write Timing"
+type = "R/W"
+
+[[mr]]
+addr = 3
+name = "MR3 Write Leveling Internal Cycle Alignment"
+src = "3.5.5 Tables 31-32 (p.32)"
+[[mr.field]]
+op = "3:0"
+name = "WL internal cycle alignment, lower byte"
+type = "R/W"
+enc = "0000 = 0 tCK, 0001 = -1 tCK ... 1111 = -15 tCK"
+[[mr.field]]
+op = "7:4"
+name = "WL internal cycle alignment, upper byte (x16)"
+type = "R/W"
+
+[[mr]]
+addr = 4
+name = "MR4 Refresh Settings"
+src = "3.5.6 Tables 33-34 (p.33)"
+[[mr.field]]
+op = "2:0"
+name = "Refresh Rate"
+type = "R"
+enc = "001 1x <80C; 010 1x 80-85C; 011 2x 85-90C; 100 2x 90-95C; 101 2x >95C; 000/110/111 RFU"
+[[mr.field]]
+op = "3"
+name = "Refresh Interval Rate Indicator"
+type = "SR/W (status R, host write W)"
+[[mr.field]]
+op = "4"
+name = "Refresh tRFC Mode"
+type = "R/W"
+enc = "0 Normal (tRFC1); 1 Fine Granularity (tRFC2); REFsb only valid in FGR (4.13)"
+[[mr.field]]
+op = "7"
+name = "TUF (temperature update flag)"
+type = "R"
+
+[[mr]]
+addr = 5
+name = "MR5 I/O Settings"
+src = "3.5.7 Table 36 (p.35)"
+[[mr.field]]
+op = "0"
+name = "Data Output Disable"
+type = "W"
+[[mr.field]]
+op = "2:1"
+name = "Pull-up Output Driver Impedance"
+type = "R/W"
+enc = "00 RZQ/7; 01 RZQ/6; 10 RZQ/5; 11 RFU"
+[[mr.field]]
+op = "4"
+name = "TDQS Enable (x8 only)"
+type = "R/W"
+[[mr.field]]
+op = "5"
+name = "DM Enable (x8/x16; not x4)"
+type = "R/W"
+enc = "write CRC and DM cannot be enabled together (4.37.1)"
+[[mr.field]]
+op = "7:6"
+name = "Pull-down Output Driver Impedance"
+type = "R/W"
+
+[[mr]]
+addr = 6
+name = "MR6 Write Recovery Time and tRTP"
+src = "3.5.8 Tables 37-38 (p.35-36)"
+[[mr.field]]
+op = "3:0"
+name = "WR"
+type = "R/W"
+enc = "0000=48 0001=54 0010=60 0011=66 0100=72 0101=78 0110=84 0111=90 1000=96 nCK; others RFU"
+default = "0000 (48 nCK @3200)"
+[[mr.field]]
+op = "7:4"
+name = "tRTP"
+type = "R/W"
+enc = "0000=12 0001=14 0010=15 0011=17 0100=18 0101=20 0110=21 0111=23 1000=24 nCK; others RFU"
+default = "0000 (12 nCK @3200)"
+
+[[mr]]
+addr = 8
+name = "MR8 Preamble / Postamble"
+src = "3.5.10 Table 40 (p.36)"
+[[mr.field]]
+op = "2:0"
+name = "Read Preamble"
+type = "R/W"
+enc = "000 1tCK '10'; 001 2tCK '0010'; 010 2tCK '1110'; 011 3tCK '000010'; 100 4tCK '00001010'; 101-111 reserved"
+[[mr.field]]
+op = "4:3"
+name = "Write Preamble"
+type = "R/W"
+enc = "00 reserved; 01 2tCK '0010' (default); 10 3tCK; 11 4tCK"
+default = "01"
+[[mr.field]]
+op = "6"
+name = "Read Postamble"
+type = "R/W"
+enc = "0 0.5tCK; 1 1.5tCK"
+[[mr.field]]
+op = "7"
+name = "Write Postamble"
+type = "R/W"
+enc = "0 0.5tCK; 1 1.5tCK"
+
+[[mr]]
+addr = 10
+name = "MR10 VrefDQ Calibration Value"
+src = "3.5.12 Tables 44-45"
+[[mr.field]]
+op = "7:0"
+name = "VrefDQ"
+type = "R/W"
+enc = "0000 0000 = 97.5% of VDDQ in 0.5% steps (Table 45: 0..) ; default 0010 1101 (75%)"
+default = "00101101"
+[[mr]]
+addr = 11
+name = "MR11 VrefCA Calibration Value"
+src = "3.5.13 Tables 47-48"
+[[mr.field]]
+op = "7:0"
+name = "VrefCA"
+type = "R (only through the VrefCA command; OP[7] = 0)"
+default = "00101101"
+[[mr]]
+addr = 12
+name = "MR12 VrefCS Calibration Value"
+src = "3.5.14 Tables 49-50"
+[[mr.field]]
+op = "7:0"
+name = "VrefCS"
+type = "R (only through the VrefCS command)"
+default = "00101101"
+[[mr]]
+addr = 13
+name = "MR13 tCCD_L / tCCD_L_WR / tDLLK"
+src = "3.5.15 Tables 52-53 (p.40-41)"
+[[mr.field]]
+op = "3:0"
+name = "tCCD_L code"
+type = "R/W; also MPC 1000 xxxx (shadow, applied on DLL RESET or SRE CA9=L)"
+enc = "0000: 8/32/1024; 0001: 9/36/1024; 0010: 10/40/1280; 0011: 11/44/1280; 0100: 12/48/1536; 0101: 13/52/1536; 0110: 14/56/1792; 0111: 15/60/1792; 1000: 16/64/2048 (tCCD_L / tCCD_L_WR / tDLLK nCK); others reserved"
+[[mr]]
+addr = 14
+name = "MR14 Transparency ECC Configuration"
+src = "3.5.16 Tables 54-55"
+[[mr.field]]
+op = "3:0"
+name = "ECS Error Register Index (CID)"
+type = "R/W"
+[[mr.field]]
+op = "5"
+name = "Code Word / Row Count"
+type = "R/W"
+[[mr.field]]
+op = "6"
+name = "ECS Reset Counter"
+type = "W"
+[[mr.field]]
+op = "7"
+name = "ECS Mode (manual ECS enabled)"
+type = "R/W"
+[[mr]]
+addr = 15
+name = "MR15 ECS Error Threshold Count"
+src = "3.5.17 Tables 56-57; Table 9 default 011 = 256"
+[[mr.field]]
+op = "2:0"
+name = "ETC"
+type = "R/W"
+default = "011"
+
+[[mr]]
+addr = 25
+name = "MR25 Read Training Mode Settings"
+src = "3.5.27 Table 73 (p.46)"
+[[mr.field]]
+op = "0"
+name = "Read training pattern format"
+enc = "0 serial; 1 LFSR"
+[[mr.field]]
+op = "1"
+name = "LFSR0 pattern option"
+enc = "0 LFSR; 1 clock"
+[[mr.field]]
+op = "2"
+name = "LFSR1 pattern option"
+enc = "0 LFSR; 1 clock"
+[[mr.field]]
+op = "3"
+name = "Continuous burst mode"
+enc = "0 MRR command based; 1 continuous burst output"
+[[mr]]
+addr = 26
+name = "MR26 Read Pattern Data0 / LFSR0"
+src = "3.5.28 Tables 74-75 (p.47)"
+[[mr.field]]
+op = "7:0"
+name = "UI[7:0] (serial) / LFSR0 seed"
+default = "0x5A"
+[[mr]]
+addr = 27
+name = "MR27 Read Pattern Data1 / LFSR1"
+src = "3.5.29 Tables 76-77"
+[[mr.field]]
+op = "7:0"
+name = "UI[15:8] (serial) / LFSR1 seed"
+default = "0x3C"
+[[mr]]
+addr = 28
+name = "MR28 Read Pattern Invert DQL7:0"
+src = "3.5.30 Tables 78-79"
+[[mr.field]]
+op = "7:0"
+name = "invert DQ[7:0] (1 = invert)"
+[[mr]]
+addr = 29
+name = "MR29 Read Pattern Invert DQU7:0"
+src = "3.5.31 Tables 80-81"
+[[mr.field]]
+op = "7:0"
+name = "invert DQ[15:8]"
+[[mr]]
+addr = 30
+name = "MR30 Read LFSR Assignments"
+src = "3.5.32 Tables 82-83"
+[[mr.field]]
+op = "7:0"
+name = "per DQ pair: 0 LFSR0 / 1 LFSR1"
+[[mr]]
+addr = 31
+name = "MR31 Read Training Pattern Address"
+src = "3.5.33 Table 85 (p.51)"
+[[mr.field]]
+op = "7:0"
+name = "reserved address: an MRR to it returns the BL16 read training pattern"
+type = "R"
+
+[[mr]]
+addr = 32
+name = "MR32..MR36 ODT (CK/CS/CA/DQS_PARK/RTT_PARK/RTT_WR/RTT_NOM)"
+src = "3.5.34-3.5.38 Tables 86-95; Table 9 defaults"
+[[mr.field]]
+op = "7:0"
+name = "recorded as state only (resistances are not simulated electrically)"
+
+[[mr]]
+addr = 50
+name = "MR50 Write CRC Settings"
+src = "3.5.51 Tables 119-120 (p.74)"
+[[mr.field]]
+op = "0"
+name = "Read CRC enable"
+[[mr.field]]
+op = "1"
+name = "Write CRC enable lower nibble"
+[[mr.field]]
+op = "2"
+name = "Write CRC enable upper nibble"
+[[mr.field]]
+op = "3"
+name = "Write CRC error status (0 clear, 1 error)"
+type = "R/W"
+[[mr.field]]
+op = "4"
+name = "Write CRC auto-disable enable"
+[[mr.field]]
+op = "5"
+name = "Write CRC auto-disable status"
+type = "R"
+
+[[mr]]
+addr = 48
+name = "MR48 Write Pattern Mode"
+src = "3.5.50"
+[[mr.field]]
+op = "7:0"
+name = "write pattern byte used by WRP/WRPA (4.34)"
+
+# ---- registers of the refresh management, ECS, PPR, ODT and DFE features (JESD79-5 2020 Jul 3.5, 4.12, 4.29, 4.36, 4.41, 5.x)
+# MR14 (OP[7] manual ECS, OP[6] counter reset on the 0 -> 1 edge, OP[5] code word mode, OP[4] RFU) and MR15 (OP[2:0] ETC per Gb: 000 = 4, 001 = 16,
+# 010 = 64, 011 = 256 default, 100 = 1024, 101 = 4096, 110 / 111 RFU; OP[3] automatic ECS in self refresh; OP[7:4] RFU) are defined above (4.36, Tables 356, 360).
+[[mr]]
+addr = 16
+name = "MR16 / MR17 / MR18 Row address with the most errors (R[7:0], R[15:8], BG[2:0] BA[1:0] R[17:16])"
+src = "3.5.18-3.5.20 Table 362 (4.36.3)"
+[[mr.field]]
+op = "7:0"
+name = "R; MR18: OP[6:4] BG, OP[3:2] BA, OP[1:0] R[17:16]. Read only; loaded when the bank group counter wraps and EC reached EC0min (4.36.2)"
+type = "R"
+
+[[mr]]
+addr = 19
+name = "MR19 Max Row Error Count (REC)"
+src = "3.5.21 Table 362 / 363"
+[[mr.field]]
+op = "5:0"
+name = "REC[x] set when RETC x 2^x <= count <= 2 x RETC x 2^x - 1 (RETC = 4; REC5 unlimited)"
+type = "R"
+
+[[mr]]
+addr = 20
+name = "MR20 Error Count (EC)"
+src = "3.5.22 Table 361"
+[[mr.field]]
+op = "7:0"
+name = "EC[x] set when ETC x density(Gb) x 2^x <= errors <= 2 x that - 1 (EC7 unlimited). Read only"
+type = "R"
+
+[[mr]]
+addr = 23
+name = "MR23 PPR Settings"
+src = "3.5.25 Tables 68-69 (4.29)"
+[[mr.field]]
+op = "0"
+name = "hPPR enable"
+[[mr.field]]
+op = "1"
+name = "sPPR enable (not together with hPPR)"
+
+[[mr]]
+addr = 24
+name = "MR24 PPR Guard Key (write only)"
+src = "3.5.26 Tables 70-71, 4.29 Table 340"
+[[mr.field]]
+op = "7:0"
+name = "Seq1 0xCF, Seq2 0x73, Seq3 0xBB, Seq4 0x3B, four MRWs right after the MR23 enable"
+type = "W"
+
+[[mr]]
+addr = 33
+name = "MR33 CA ODT / DQS_RTT_PARK (MPC only)"
+src = "3.5.35 Tables 88-89"
+[[mr.field]]
+op = "5:3"
+name = "DQS_RTT_PARK: 000 off (default), 001 240, 010 120, 011 80, 100 60, 101 48, 110 40, 111 34 ohm (MPC 0101 0xxx)"
+type = "R"
+
+[[mr]]
+addr = 34
+name = "MR34 RTT_PARK and RTT_WR"
+src = "3.5.36 Tables 90-91"
+[[mr.field]]
+op = "2:0"
+name = "RTT_PARK (MPC 0101 1xxx only), default off"
+type = "R"
+[[mr.field]]
+op = "5:3"
+name = "RTT_WR, default 001 = 240 ohm"
+
+[[mr]]
+addr = 35
+name = "MR35 RTT_NOM_WR and RTT_NOM_RD"
+src = "3.5.37 Tables 92-93"
+[[mr.field]]
+op = "2:0"
+name = "RTT_NOM_WR, default 011 = 80 ohm"
+[[mr.field]]
+op = "5:3"
+name = "RTT_NOM_RD, default 011 = 80 ohm"
+
+[[mr]]
+addr = 37
+name = "MR37 / MR38 / MR39 ODTL offsets (write; non-target write; non-target read)"
+src = "3.5.39-3.5.41 Tables 96-101, 5.3.1 Table 386"
+[[mr.field]]
+op = "2:0"
+name = "ODTLon offset: MR37/38 001..111 = -4..+2 (100 = -1 default); MR39 010..110 = -3..+1 (100 = -1 default); others RFU"
+[[mr.field]]
+op = "5:3"
+name = "ODTLoff offset: MR37/38 001..111 = +4..-2 (101 = 0 default); MR39 010..110 = +3..-1 (101 = 0 default); others RFU. Valid when ODTLoff offset >= ODTLon offset (Table 386)"
+
+[[mr]]
+addr = 54
+name = "MR54-MR57 hPPR resources (read only)"
+src = "3.5.55-3.5.58 Tables 127-130 (4.29.1)"
+[[mr.field]]
+op = "7:0"
+name = "OP[k] of MR(54 + n): bank group 2n + k/4, bank k%4: 1 = hPPR resource available (one per bank; clears when used; nonexistent banks read 0)"
+type = "R"
+
+[[mr]]
+addr = 58
+name = "MR58 Refresh Management (read only, vendor)"
+src = "3.5.59 Tables 135-136 (4.41 Tables 375, 376, 379)"
+[[mr.field]]
+op = "0"
+name = "RFM required (0: CA9 of REF/RFM only has to be valid, the command is a REF)"
+[[mr.field]]
+op = "4:1"
+name = "RAAIMT: 0100 = 32 .. 1010 = 80 (FGR: half); others RFU"
+[[mr.field]]
+op = "7:5"
+name = "RAAMMT: 011..110 = 3x..6x RAAIMT (FGR 6x..12x); others RFU. Model default 0x69 = required, 32, 3x (defined here)"
+
+[[mr]]
+addr = 59
+name = "MR59 RFM RAA counter decrement per REF (read only, vendor)"
+src = "3.5.60 Tables 137-138 (4.41 Table 380)"
+[[mr.field]]
+op = "7:6"
+name = "00 = RAAIMT (default), 01 = RAAIMT x 0.5, 1x RFU"
+
+[[mr]]
+addr = 111
+name = "MR111 DFE global settings; MR112..MR255 DFE gain / tap bias per pin"
+src = "3.5.74-3.5.79 Tables 161-172, Table 144"
+[[mr.field]]
+op = "4:0"
+name = "MR111 OP[0] gain, OP[1..4] tap 1..4: 0 enabled (default), 1 disabled. Per pin MA = 0x70 + 8 x pin + k: k0 gain bias OP[2:0] steps 0..3 + sign OP[3]; k1..4 tap bias OP[5:0] steps 0..40 / 15 / 12 / 9, sign OP[6], enable OP[7]; k5..7 unused. Pins: DML 0, DMU 1, DQL0-7 2-9, DQU0-7 10-17. MRW to any of them: RD/WR only tDFE = 80 ns later (Table 20 note 2)"
+
+[[mpc]]
+src = "4.15.2 Table 290 (p.166)"
+ops = [
+  "0000 0000 Exit CS Training Mode", "0000 0001 Enter CS Training Mode", "0000 0010 DLL RESET", "0000 0011 Enter CA Training Mode",
+  "0000 0100 ZQCal Latch", "0000 0101 ZQCal Start", "0000 0110 Stop DQS Interval Oscillator", "0000 0111 Start DQS Interval Oscillator",
+  "0000 1000 Set 2N Command Timing", "0000 1001 Set 1N Command Timing", "0000 1010 Exit PDA Enumerate Programming Mode",
+  "0000 1011 Enter PDA Enumerate Programming Mode", "0000 1100 Manual ECS Operation", "0000 1101..0001 1110 RFU",
+  "0001 1111 Apply VrefCA, VrefCS and RTT_CA/CS/CK", "0010 0xxx Group A RTT_CK", "0010 1xxx Group B RTT_CK", "0011 0xxx Group A RTT_CS",
+  "0011 1xxx Group B RTT_CS", "0100 0xxx Group A RTT_CA", "0100 1xxx Group B RTT_CA", "0101 0xxx DQS_RTT_PARK", "0101 1xxx RTT_PARK",
+  "0110 xxxx PDA Enumerate ID", "0111 xxxx PDA Select ID", "1000 xxxx Configure tDLLK/tCCD_L"]

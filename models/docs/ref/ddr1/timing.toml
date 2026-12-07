@@ -1,0 +1,1865 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Table 11 is split in Part A (DDR333 / DDR266 / DDR200) and Part B (DDR400A / B / C) with the per-bin variations in Table 12; the AC column per grade is read here, the bin fields (tRCD, tRP, tRC, tRAS, tRRD, tWR, tCK per CL) live in speed_bins.toml.",
+  "tREFI prints the unit 'ms' in the extracted table; the values 15.6 and 7.8 are microseconds (64 ms / 8192 rows).",
+  "tIS / tIH / tDS / tDH are the base values at the reference slew rate (the 'fast slew rate' rows for tIS / tIH); the derating Tables 13-19 are not modelled (ideal step, defined here).",
+  "tDAL is printed '----' (note 27): the model uses (tWR / tCK) + (tRP / tCK), each rounded up, as the formula row tDAL.",
+  "tRAP ('tRCD or tRASmin') is an auto-precharge start constraint: the model resolves it as the lower alternative tRCD for the column command and starts the internal precharge no earlier than tRAS(min) (defined here).",
+  "tWPRE is 0.25 tCK for DDR200 - DDR333 and max(0.25 tCK, 1.5 ns) for DDR400; the 1.5 ns branch is not modelled for fast clocks (0.25 tCK at DDR400 5 ns = 1.25 ns < 1.5 ns: the larger value is used, defined here).",
+  "tXP is not a Table 11 row: the power-down text (p.44) says a valid executable command may be applied one clock cycle after CKE is registered high.",
+  "tCKE is not specified in JESD79F; no minimum CKE pulse width rule exists for DDR1.",
+  "tRFC and tXSNR print '64Mb, 512Mb' and '1Gb' rows: the first value is used for 128 / 256 / 512 Mb. 64 Mb is not a catalogued density here.",
+  "tREFI 15.6 us applies to 64 / 128 Mb, 7.8 us to 256 Mb - 1 Gb (note 18); the maximum interval between auto refresh commands is 9 x tREFI (eight postponed, note 18).",
+  "The CL = 1.5 and 3 (DDR200 - DDR333) optional CAS latencies and the tRPRES setup of CL = 1.5 are 'optional' in Table 11: accepted as optional cells in speed_bins.toml.",
+]
+
+[meta]
+source = "JEDEC JESD79F (2008): Table 11 (Parts A and B), Table 12, Functional Description"
+grades = ["DDR200", "DDR266", "DDR333", "DDR400"]
+row_schema = "one [[param]] per (name, grade, variant); keys: name, desc, group, grade, [density], min, max, unit, notes, src"
+absent_min_max = "a missing min or max key means the cell printed a dash (no limit / not specified)"
+
+[[param]]
+name = "tCH"
+desc = "CK high-level width"
+group = "clock"
+grade = "DDR200"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCH"
+desc = "CK high-level width"
+group = "clock"
+grade = "DDR266"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCH"
+desc = "CK high-level width"
+group = "clock"
+grade = "DDR333"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCH"
+desc = "CK high-level width"
+group = "clock"
+grade = "DDR400"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tCL"
+desc = "CK low-level width"
+group = "clock"
+grade = "DDR200"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCL"
+desc = "CK low-level width"
+group = "clock"
+grade = "DDR266"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCL"
+desc = "CK low-level width"
+group = "clock"
+grade = "DDR333"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCL"
+desc = "CK low-level width"
+group = "clock"
+grade = "DDR400"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tCKMAX"
+desc = "Clock cycle time maximum (every CL)"
+group = "clock"
+grade = "DDR200"
+max = { value = 12000 }
+unit = "ps"
+notes = [30]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCKMAX"
+desc = "Clock cycle time maximum (every CL)"
+group = "clock"
+grade = "DDR266"
+max = { value = 12000 }
+unit = "ps"
+notes = [30]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCKMAX"
+desc = "Clock cycle time maximum (every CL)"
+group = "clock"
+grade = "DDR333"
+max = { value = 12000 }
+unit = "ps"
+notes = [30]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tCKMAX"
+desc = "Clock cycle time maximum (every CL)"
+group = "clock"
+grade = "DDR400"
+max = { value = 12000 }
+unit = "ps"
+notes = [30]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDQSS"
+desc = "Write command to first DQS latching transition"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.75 }
+max = { value = 1.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSS"
+desc = "Write command to first DQS latching transition"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.75 }
+max = { value = 1.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSS"
+desc = "Write command to first DQS latching transition"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.75 }
+max = { value = 1.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSS"
+desc = "Write command to first DQS latching transition"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.72 }
+max = { value = 1.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input high pulse width"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input high pulse width"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input high pulse width"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input high pulse width"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input low pulse width"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input low pulse width"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input low pulse width"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input low pulse width"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.2 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tWPRES"
+desc = "Write preamble setup time"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0 }
+unit = "ps"
+notes = [17]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRES"
+desc = "Write preamble setup time"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0 }
+unit = "ps"
+notes = [17]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRES"
+desc = "Write preamble setup time"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0 }
+unit = "ps"
+notes = [17]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRES"
+desc = "Write preamble setup time"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0 }
+unit = "ps"
+notes = [17]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [16]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [16]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [16]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [16]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble (DDR400: max(0.25 tCK, 1.5 ns))"
+group = "strobe"
+grade = "DDR200"
+min = { value = 0.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble (DDR400: max(0.25 tCK, 1.5 ns))"
+group = "strobe"
+grade = "DDR266"
+min = { value = 0.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble (DDR400: max(0.25 tCK, 1.5 ns))"
+group = "strobe"
+grade = "DDR333"
+min = { value = 0.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble (DDR400: max(0.25 tCK, 1.5 ns))"
+group = "strobe"
+grade = "DDR400"
+min = { value = 0.25 }
+unit = "tCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (fast slew rate)"
+group = "ca"
+grade = "DDR200"
+min = { value = 1100 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (fast slew rate)"
+group = "ca"
+grade = "DDR266"
+min = { value = 900 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (fast slew rate)"
+group = "ca"
+grade = "DDR333"
+min = { value = 750 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (fast slew rate)"
+group = "ca"
+grade = "DDR400"
+min = { value = 600 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (fast slew rate)"
+group = "ca"
+grade = "DDR200"
+min = { value = 1100 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (fast slew rate)"
+group = "ca"
+grade = "DDR266"
+min = { value = 900 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (fast slew rate)"
+group = "ca"
+grade = "DDR333"
+min = { value = 750 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (fast slew rate)"
+group = "ca"
+grade = "DDR400"
+min = { value = 600 }
+unit = "ps"
+notes = ["i", 19, 21, 22, 23]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width (for each input)"
+group = "ca"
+grade = "DDR200"
+min = { value = 2500 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width (for each input)"
+group = "ca"
+grade = "DDR266"
+min = { value = 2200 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width (for each input)"
+group = "ca"
+grade = "DDR333"
+min = { value = 2200 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width (for each input)"
+group = "ca"
+grade = "DDR400"
+min = { value = 2200 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time"
+group = "data"
+grade = "DDR200"
+min = { value = 600 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time"
+group = "data"
+grade = "DDR266"
+min = { value = 500 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time"
+group = "data"
+grade = "DDR333"
+min = { value = 450 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time"
+group = "data"
+grade = "DDR400"
+min = { value = 400 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time"
+group = "data"
+grade = "DDR200"
+min = { value = 600 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time"
+group = "data"
+grade = "DDR266"
+min = { value = 500 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time"
+group = "data"
+grade = "DDR333"
+min = { value = 450 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time"
+group = "data"
+grade = "DDR400"
+min = { value = 400 }
+unit = "ps"
+notes = ["j", "k", 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width (for each input)"
+group = "data"
+grade = "DDR200"
+min = { value = 2000 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width (for each input)"
+group = "data"
+grade = "DDR266"
+min = { value = 1750 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width (for each input)"
+group = "data"
+grade = "DDR333"
+min = { value = 1750 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width (for each input)"
+group = "data"
+grade = "DDR400"
+min = { value = 1750 }
+unit = "ps"
+notes = [22]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR200"
+min = { value = -800 }
+max = { value = 800 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR266"
+min = { value = -750 }
+max = { value = 750 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR333"
+min = { value = -700 }
+max = { value = 700 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR400"
+min = { value = -700 }
+max = { value = 700 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK# (DDR333B: +-0.7 ns per Table 12)"
+group = "output"
+grade = "DDR200"
+min = { value = -800 }
+max = { value = 800 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK# (DDR333B: +-0.7 ns per Table 12)"
+group = "output"
+grade = "DDR266"
+min = { value = -750 }
+max = { value = 750 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK# (DDR333B: +-0.7 ns per Table 12)"
+group = "output"
+grade = "DDR333"
+min = { value = -700 }
+max = { value = 700 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK# (DDR333B: +-0.7 ns per Table 12)"
+group = "output"
+grade = "DDR400"
+min = { value = -600 }
+max = { value = 600 }
+unit = "ps"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tHZ"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR200"
+max = { value = 800 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tHZ"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR266"
+max = { value = 750 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tHZ"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR333"
+max = { value = 700 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tHZ"
+desc = "DQ and DQS high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR400"
+max = { value = 700 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tLZ"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR200"
+min = { value = -800 }
+max = { value = 800 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tLZ"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR266"
+min = { value = -750 }
+max = { value = 750 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tLZ"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR333"
+min = { value = -700 }
+max = { value = 700 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tLZ"
+desc = "DQ and DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR400"
+min = { value = -700 }
+max = { value = 700 }
+unit = "ps"
+notes = [15]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew (TSOP package)"
+group = "output"
+grade = "DDR200"
+max = { value = 600 }
+unit = "ps"
+notes = [26]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew (TSOP package)"
+group = "output"
+grade = "DDR266"
+max = { value = 500 }
+unit = "ps"
+notes = [26]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew (TSOP package)"
+group = "output"
+grade = "DDR333"
+max = { value = 450 }
+unit = "ps"
+notes = [26]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew (TSOP package)"
+group = "output"
+grade = "DDR400"
+max = { value = 400 }
+unit = "ps"
+notes = [26]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tQHS"
+desc = "Data hold skew factor (TSOP package)"
+group = "output"
+grade = "DDR200"
+max = { value = 1000 }
+unit = "ps"
+notes = [25]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tQHS"
+desc = "Data hold skew factor (TSOP package)"
+group = "output"
+grade = "DDR266"
+max = { value = 750 }
+unit = "ps"
+notes = [25]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tQHS"
+desc = "Data hold skew factor (TSOP package)"
+group = "output"
+grade = "DDR333"
+max = { value = 550 }
+unit = "ps"
+notes = [25]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tQHS"
+desc = "Data hold skew factor (TSOP package)"
+group = "output"
+grade = "DDR400"
+max = { value = 500 }
+unit = "ps"
+notes = [25]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble (CL = 2, 2.5, 3)"
+group = "output"
+grade = "DDR200"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [28, 33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble (CL = 2, 2.5, 3)"
+group = "output"
+grade = "DDR266"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [28, 33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble (CL = 2, 2.5, 3)"
+group = "output"
+grade = "DDR333"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [28, 33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble (CL = 2, 2.5, 3)"
+group = "output"
+grade = "DDR400"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [28, 33]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR200"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR266"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR333"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [33]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR400"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [33]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR200"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR266"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR333"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR400"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to READ command"
+group = "sr"
+grade = "DDR200"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to READ command"
+group = "sr"
+grade = "DDR266"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to READ command"
+group = "sr"
+grade = "DDR333"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to READ command"
+group = "sr"
+grade = "DDR400"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tMRD"
+desc = "MODE REGISTER SET command cycle time"
+group = "mrs"
+grade = "DDR200"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tMRD"
+desc = "MODE REGISTER SET command cycle time"
+group = "mrs"
+grade = "DDR266"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tMRD"
+desc = "MODE REGISTER SET command cycle time"
+group = "mrs"
+grade = "DDR333"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tMRD"
+desc = "MODE REGISTER SET command cycle time"
+group = "mrs"
+grade = "DDR400"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after the DLL reset before any executable command"
+group = "mrs"
+grade = "DDR200"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Initialization and Extended Mode Register (pp.7, 11)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after the DLL reset before any executable command"
+group = "mrs"
+grade = "DDR266"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Initialization and Extended Mode Register (pp.7, 11)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after the DLL reset before any executable command"
+group = "mrs"
+grade = "DDR333"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Initialization and Extended Mode Register (pp.7, 11)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after the DLL reset before any executable command"
+group = "mrs"
+grade = "DDR400"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Initialization and Extended Mode Register (pp.7, 11)"
+
+[[param]]
+name = "tXP"
+desc = "Power-down exit: executable command one clock after CKE high"
+group = "pd"
+grade = "DDR200"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Power-Down (p.44)"
+
+[[param]]
+name = "tXP"
+desc = "Power-down exit: executable command one clock after CKE high"
+group = "pd"
+grade = "DDR266"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Power-Down (p.44)"
+
+[[param]]
+name = "tXP"
+desc = "Power-down exit: executable command one clock after CKE high"
+group = "pd"
+grade = "DDR333"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Power-Down (p.44)"
+
+[[param]]
+name = "tXP"
+desc = "Power-down exit: executable command one clock after CKE high"
+group = "pd"
+grade = "DDR400"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79F Functional Description, Power-Down (p.44)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time = (tWR / tCK) + (tRP / tCK)"
+group = "bank"
+grade = "DDR200"
+min = { expr = "tWR + tRP" }
+unit = "nCK"
+notes = [27]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time = (tWR / tCK) + (tRP / tCK)"
+group = "bank"
+grade = "DDR266"
+min = { expr = "tWR + tRP" }
+unit = "nCK"
+notes = [27]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time = (tWR / tCK) + (tRP / tCK)"
+group = "bank"
+grade = "DDR333"
+min = { expr = "tWR + tRP" }
+unit = "nCK"
+notes = [27]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time = (tWR / tCK) + (tRP / tCK)"
+group = "bank"
+grade = "DDR400"
+min = { expr = "tWR + tRP" }
+unit = "nCK"
+notes = [27]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR200"
+density = "128Mb"
+min = { value = 80 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR200"
+density = "128Mb"
+min = { value = 80 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR200"
+density = "128Mb"
+max = { value = 15.6 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR200"
+density = "256Mb"
+min = { value = 80 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR200"
+density = "256Mb"
+min = { value = 80 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR200"
+density = "256Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR200"
+density = "512Mb"
+min = { value = 80 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR200"
+density = "512Mb"
+min = { value = 80 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR200"
+density = "512Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR200"
+density = "1024Mb"
+min = { value = 120 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR200"
+density = "1024Mb"
+min = { value = 130 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR200"
+density = "1024Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR266"
+density = "128Mb"
+min = { value = 75 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR266"
+density = "128Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR266"
+density = "128Mb"
+max = { value = 15.6 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR266"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR266"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR266"
+density = "256Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR266"
+density = "512Mb"
+min = { value = 75 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR266"
+density = "512Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR266"
+density = "512Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR266"
+density = "1024Mb"
+min = { value = 120 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR266"
+density = "1024Mb"
+min = { value = 127.5 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR266"
+density = "1024Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR333"
+density = "128Mb"
+min = { value = 72 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR333"
+density = "128Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR333"
+density = "128Mb"
+max = { value = 15.6 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR333"
+density = "256Mb"
+min = { value = 72 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR333"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR333"
+density = "256Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR333"
+density = "512Mb"
+min = { value = 72 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR333"
+density = "512Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR333"
+density = "512Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR333"
+density = "1024Mb"
+min = { value = 120 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR333"
+density = "1024Mb"
+min = { value = 126 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR333"
+density = "1024Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part A (pp.50-51)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR400"
+density = "128Mb"
+min = { value = 70 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR400"
+density = "128Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR400"
+density = "128Mb"
+max = { value = 15.6 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR400"
+density = "256Mb"
+min = { value = 70 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR400"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR400"
+density = "256Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR400"
+density = "512Mb"
+min = { value = 70 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR400"
+density = "512Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR400"
+density = "512Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Auto refresh to active / auto refresh command period"
+group = "refresh"
+grade = "DDR400"
+density = "1024Mb"
+min = { value = 120 }
+unit = "ns"
+notes = []
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to non-READ command"
+group = "sr"
+grade = "DDR400"
+density = "1024Mb"
+min = { value = 126 }
+unit = "ns"
+notes = [29]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR400"
+density = "1024Mb"
+max = { value = 7.8 }
+unit = "us"
+notes = [18, 31]
+src = "JESD79F Table 11 Part B (p.52)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before the NOP and CKE high"
+group = "init"
+grade = "DDR200"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79F Functional Description, Initialization (p.7)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before the NOP and CKE high"
+group = "init"
+grade = "DDR266"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79F Functional Description, Initialization (p.7)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before the NOP and CKE high"
+group = "init"
+grade = "DDR333"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79F Functional Description, Initialization (p.7)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before the NOP and CKE high"
+group = "init"
+grade = "DDR400"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79F Functional Description, Initialization (p.7)"
+

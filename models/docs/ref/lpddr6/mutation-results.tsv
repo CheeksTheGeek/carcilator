@@ -1,0 +1,174 @@
+OSC(lost)	rule:OSC(lost):+1	killed	train2::t_tospd_lost_count  
+OSC(lost)	rule:OSC(lost):-1	na	
+PDE(pre)	rule:PDE(pre):+1	killed	rules_state::pde_pre  
+PDE(pre)	rule:PDE(pre):-1	killed	rules_state::pde_pre  
+PDE(read)	rule:PDE(read):+1	killed	rules_state::pde_read  
+PDE(read)	rule:PDE(read):-1	killed	rules_state::pde_read  
+PDE(write)	rule:PDE(write):+1	killed	rules_state::pde_write  
+PDE(write)	rule:PDE(write):-1	killed	rules_state::pde_write  
+RDA->ACT	rule:RDA->ACT:+1	killed	rules_core::rda_act  
+RDA->ACT	rule:RDA->ACT:-1	killed	rules_core::rda_act  
+WRA->ACT	rule:WRA->ACT:+1	na	
+WRA->ACT	rule:WRA->ACT:-1	killed	rules_core::wra_act  
+nRTP	rule:nRTP:+1	killed	rules_core::n_rtp  
+nRTP	rule:nRTP:-1	killed	rules_core::n_rtp  
+nWTP	rule:nWTP:+1	killed	rules_core::n_wtp  
+nWTP	rule:nWTP:-1	na	
+tABO_ACT	lit:tABO_ACT:+1	killed	lits::t_abo_act_boundary  
+tABO_ACT	lit:tABO_ACT:-1	killed	lits::t_abo_act_boundary  
+tCA2DQ10L	lit:tCA2DQ10L:+1	killed	train::t_tca2dq10l  
+tCA2DQ10L	lit:tCA2DQ10L:-1	killed	train::t_tca2dq10l  
+tCASOFF2WS	rule:tCASOFF2WS:+1	killed	rules_state::t_casoff2ws  
+tCASOFF2WS	rule:tCASOFF2WS:-1	na	
+tCBTRTW	lit:tCBTRTW:+1	killed	train::t_tcbtrtw  
+tCBTRTW	lit:tCBTRTW:-1	killed	train::t_tcbtrtw  
+tCBTWCKPRE	lit:tCBTWCKPRE:+1	killed	train::t_tcbtwckpre  
+tCBTWCKPRE	lit:tCBTWCKPRE:-1	killed	train::t_tcbtwckpre  
+tCCD	rule:tCCD:+1	killed	rules_core::t_ccd_same_and_diff_bg  rules_state::ws_dup_and_missing  
+tCCD	rule:tCCD:-1	na	
+tCKCSH	lit:tCKCSH:+1	killed	clockstop::t_tcslck  lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKCSH	lit:tCKCSH:-1	killed	lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKSNC	rule:tCKSNC:+1	killed	rules_state::init_rules t_cksnc  train2::t_txpnt  
+tCKSNC	rule:tCKSNC:-1	na	
+tCKSNCPRE	lit:tCKSNCPRE:+1	killed	clockstop::t_tcslck  lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKSNCPRE	lit:tCKSNCPRE:-1	killed	lits::ck_restart_literal_boundaries  
+tCKSNOFF	rule:tCKSNOFF:+1	killed	rules_state::t_cksnoff t_cksnoff_odd_gap  
+tCKSNOFF	rule:tCKSNOFF:-1	killed	rules_state::t_cksnoff_odd_gap  
+tCKSSR	lit:tCKSSR:+1	killed	clockstop::t_tckssr t_tsreck  
+tCKSSR	lit:tCKSSR:-1	killed	clockstop::t_tckssr  
+tCMDPD	rule:tCMDPD:+1	killed	rules_state::t_cmdpd t_zqpd  
+tCMDPD	rule:tCMDPD:-1	na	
+tCSH	lit:tCSH:+1	killed	clockstop::t_tcslck  lits::power_down_exit_literal_boundaries  rules_state::t_ckcsh t_csh t_xp  train2::pdxnt_needs_dynamic_nt_odt t_tospd_lost_count t_txpnt  
+tCSH	lit:tCSH:-1	killed	lits::power_down_exit_literal_boundaries  
+tCSL	lit:tCSL:+1	killed	lits::power_down_exit_literal_boundaries  
+tCSL	lit:tCSL:-1	killed	lits::power_down_exit_literal_boundaries  
+tCSLCK	lit:tCSLCK:+1	killed	clockstop::t_tcslck  
+tCSLCK	lit:tCSLCK:-1	killed	clockstop::t_tcslck  
+tCSPD	lit:tCSPD:+1	killed	lits::power_down_exit_literal_boundaries  
+tCSPD	lit:tCSPD:-1	killed	lits::power_down_exit_literal_boundaries  rules_state::t_cspd  
+tDHtrain	lit:tDHtrain:+1	killed	train::cbt_exit_sequence_returns_to_commands cbt_flags_report_the_wrong_lane cbt_happy_path_is_clean cst_flags_pass_and_fail t_tca2dq10l t_tdhtrain_dq10 t_tdhtrain_dq6_0 t_tdhtrain_dq9 t_tdq11fsp t_trst2cbt t_tvrefca_train t_tvrefcs_train train_seq_pattern_without_vref  
+tDHtrain	lit:tDHtrain:-1	killed	train::t_tdhtrain_dq10 t_tdhtrain_dq6_0 t_tdhtrain_dq9  
+tDQ112DQ	lit:tDQ112DQ:+1	killed	train::t_tdq112dq  
+tDQ112DQ	lit:tDQ112DQ:-1	killed	train::t_tdq112dq  
+tDQ11FSP	lit:tDQ11FSP:+1	killed	train::t_tdq11fsp  
+tDQ11FSP	lit:tDQ11FSP:-1	killed	train::t_tdq11fsp  
+tDQ11HCK	lit:tDQ11HCK:+1	killed	train::t_tdq11hck_clock_stop  
+tDQ11HCK	lit:tDQ11HCK:-1	killed	train::t_tdq11hck_clock_stop  
+tDQ11HWCK	lit:tDQ11HWCK:+1	killed	train::t_tdq11hwck_hold  
+tDQ11HWCK	lit:tDQ11HWCK:-1	killed	train::t_tdq11hwck_hold  
+tDQ9PW	lit:tDQ9PW:+1	killed	train::cbt_exit_sequence_returns_to_commands cbt_flags_report_the_wrong_lane cbt_happy_path_is_clean cst_flags_pass_and_fail t_tca2dq10l t_tdq11fsp t_tdq9pw t_trst2cbt t_tvrefca_train t_tvrefcs_train train_seq_pattern_without_vref  
+tDQ9PW	lit:tDQ9PW:-1	killed	train::t_tdq9pw  
+tDStrain	lit:tDStrain:+1	killed	train::cbt_exit_sequence_returns_to_commands cbt_flags_report_the_wrong_lane cbt_happy_path_is_clean cst_flags_pass_and_fail t_tca2dq10l t_tcbtrtw t_tdhtrain_dq6_0 t_tdq112dq t_tdq11fsp t_tdstrain_dq10_and_dq6_0 t_trst2cbt t_tvrefca_train t_tvrefcs_train train_seq_pattern_without_vref  
+tDStrain	lit:tDStrain:-1	killed	train::t_tdstrain_dq10_and_dq6_0  
+tFAW	rule:tFAW:+1	killed	rules_core::t_faw  
+tFAW	rule:tFAW:-1	na	
+tFC	rule:tFC:+1	killed	rules_state::t_fc  
+tFC	rule:tFC:-1	killed	rules_state::t_fc  
+tINIT1	lit:tINIT1:+1	killed	lits::t_init1_and_pw_reset_boundaries  
+tINIT1	lit:tINIT1:-1	killed	lits::t_init1_and_pw_reset_boundaries  
+tINIT2	lit:tINIT2:+1	killed	lits::t_init2_boundary  
+tINIT2	lit:tINIT2:-1	killed	lits::t_init2_boundary  
+tINIT3	lit:tINIT3:+1	killed	lits::t_init3_and_init4_boundaries  
+tINIT3	lit:tINIT3:-1	killed	lits::t_init3_and_init4_boundaries  rules_state::init_rules  
+tINIT4	lit:tINIT4:+1	killed	lits::t_init3_and_init4_boundaries  
+tINIT4	lit:tINIT4:-1	killed	lits::t_init3_and_init4_boundaries  
+tINIT5	rule:tINIT5:+1	killed	rules_state::t_init5_boundary  
+tINIT5	rule:tINIT5:-1	killed	rules_state::t_init5_boundary  
+tMRD	rule:tMRD:+1	killed	rules_state::t_mrd  
+tMRD	rule:tMRD:-1	killed	rules_state::t_mrd  
+tMRR	rule:tMRR:+1	killed	rules_state::t_mrr  
+tMRR	rule:tMRR:-1	na	
+tMRW	rule:tMRW:+1	killed	rules_state::t_mrw  
+tMRW	rule:tMRW:-1	na	
+tMRWPD	rule:tMRWPD:+1	killed	rules_state::t_mrwpd  
+tMRWPD	rule:tMRWPD:-1	killed	rules_state::t_mrwpd  
+tPPD	rule:tPPD:+1	killed	rules_core::t_ppd  
+tPPD	rule:tPPD:-1	na	
+tPW_RESET	lit:tPW_RESET:+1	killed	lits::t_init1_and_pw_reset_boundaries  
+tPW_RESET	lit:tPW_RESET:-1	killed	lits::t_init1_and_pw_reset_boundaries  
+tRAS	rule:tRAS:+1	killed	rules_core::t_ras t_rc t_rpab t_rppb  rules_state::abo_cmd prac_alert_and_rfm t_abo_act t_rfmab  
+tRAS	rule:tRAS:-1	na	
+tRAS(max)	lit:tRAS_max:+1	killed	rules_state::t_ras_max  
+tRAS(max)	lit:tRAS_max:-1	killed	rules_state::t_ras_max  
+tRC	rule:tRC:+1	killed	rules_core::t_rpab  
+tRC	rule:tRC:-1	killed	rules_core::t_rc  
+tRCDr	rule:tRCDr:+1	killed	rules_core::t_rcdr  
+tRCDr	rule:tRCDr:-1	killed	rules_core::t_rcdr  
+tRCDw	rule:tRCDw:+1	killed	rules_core::t_rcdw  
+tRCDw	rule:tRCDw:-1	killed	rules_core::t_rcdw  
+tREFI(burst)	lit:tREFI_burst:+1	killed	rules_state::t_refi_burst_refdb_weight  
+tREFI(burst)	lit:tREFI_burst:-1	killed	rules_state::t_refi_burst t_refi_burst_refdb_weight  
+tREFI(postpone)	lit:tREFI_postpone:+1	killed	rules_state::t_refi_postpone  
+tREFI(postpone)	lit:tREFI_postpone:-1	killed	rules_state::t_refi_postpone  
+tRFCab	rule:tRFCab:+1	killed	rules_core::t_rfcab  
+tRFCab	rule:tRFCab:-1	na	
+tRFCdb	rule:tRFCdb:+1	killed	rules_core::t_rfcdb  
+tRFCdb	rule:tRFCdb:-1	killed	rules_core::t_rfcdb  
+tRFMab	rule:tRFMab:+1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMab	rule:tRFMab:-1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMpb	rule:tRFMpb:+1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMpb	rule:tRFMpb:-1	na	
+tRPab	rule:tRPab:+1	killed	rules_core::t_rpab  
+tRPab	rule:tRPab:-1	killed	rules_core::t_rpab  
+tRPpb	rule:tRPpb:+1	na	
+tRPpb	rule:tRPpb:-1	killed	rules_core::t_rppb  rules_state::t_rppb_before_refresh  
+tRRD	rule:tRRD:+1	killed	rules_core::t_ccd_same_and_diff_bg t_faw t_rrd t_rtw t_wtr  rules_state::t_wtr_l_after_bl48_write  
+tRRD	rule:tRRD:-1	na	
+tRST2CBT	lit:tRST2CBT:+1	killed	train::t_trst2cbt  
+tRST2CBT	lit:tRST2CBT:-1	killed	train::t_trst2cbt  
+tRTRRD	rule:tRTRRD:+1	killed	rules_state::t_rtrrd  
+tRTRRD	rule:tRTRRD:-1	killed	rules_state::t_rtrrd  
+tRTW	rule:tRTW:+1	killed	rules_core::t_rtw  
+tRTW	rule:tRTW:-1	killed	rules_core::t_rtw  
+tSR	rule:tSR:+1	killed	rules_state::t_sr  
+tSR	rule:tSR:-1	na	
+tSRECK	lit:tSRECK:+1	killed	clockstop::t_tckssr t_tsreck  
+tSRECK	lit:tSRECK:-1	killed	clockstop::t_tsreck  
+tSRX_MR	rule:tSRX_MR:+1	killed	rules_state::t_srx_mr  
+tSRX_MR	rule:tSRX_MR:-1	na	
+tVRCG	rule:tVRCG:+1	killed	rules_state::t_vrcg  
+tVRCG	rule:tVRCG:-1	killed	rules_state::t_vrcg  
+tVREFCA	rule:tVREFCA:+1	na	
+tVREFCA	rule:tVREFCA:-1	killed	vref::t_tvrefca_long t_tvrefca_short  
+tVREFCA(train)	lit:tVREFCA_trn:+1	killed	train::t_tvrefca_train  
+tVREFCA(train)	lit:tVREFCA_trn:-1	killed	train::t_tvrefca_train  
+tVREFCS	rule:tVREFCS:+1	na	
+tVREFCS	rule:tVREFCS:-1	killed	vref::t_tvrefcs_long t_tvrefcs_short  
+tVREFCS(train)	lit:tVREFCS_trn:+1	killed	train::t_tvrefcs_train  
+tVREFCS(train)	lit:tVREFCS_trn:-1	killed	train::t_tvrefcs_train  
+tVREFDQ	rule:tVREFDQ:+1	na	
+tVREFDQ	rule:tVREFDQ:-1	killed	vref::t_tvrefdq_long t_tvrefdq_short  
+tWCK2DQ11H	lit:tWCK2DQ11H:+1	killed	train::cbt_exit_sequence_returns_to_commands cbt_flags_report_the_wrong_lane cbt_happy_path_is_clean cst_flags_pass_and_fail t_tca2dq10l t_tcbtrtw t_tdhtrain_dq10 t_tdhtrain_dq6_0 t_tdhtrain_dq9 t_tdq112dq t_tdq11fsp t_tdq11hck_clock_stop t_tdq9pw t_tdstrain_dq10_and_dq6_0 t_trst2cbt t_tvrefca_train t_tvrefcs_train t_twck2dq11h_setup train_seq_exit_before_dq11_low train_seq_pattern_without_vref  
+tWCK2DQ11H	lit:tWCK2DQ11H:-1	killed	train::t_twck2dq11h_setup  
+tWCKSTOP	lit:tWCKSTOP:+1	killed	clockstop::t_twckstop  
+tWCKSTOP	lit:tWCKSTOP:-1	killed	clockstop::t_twckstop  
+tWLVWCKOFF	lit:tWLVWCKOFF:+1	killed	train2::t_twlvwckoff  
+tWLVWCKOFF	lit:tWLVWCKOFF:-1	killed	train2::t_twlvwckoff  
+tWLVWCKON	lit:tWLVWCKON:+1	killed	train2::t_twlvwckon  
+tWLVWCKON	lit:tWLVWCKON:-1	killed	train2::t_twlvwckon  
+tWLV_Pulse_Width	lit:tWLV_Pulse_Width:+1	killed	train2::wck2ck_leveling_feedback_follows_the_wlv_pulse  
+tWLV_Pulse_Width	lit:tWLV_Pulse_Width:-1	killed	train2::wck2ck_leveling_feedback_follows_the_wlv_pulse  
+tWLV_Write	rule:tWLV_Write:+1	killed	train2::t_twlv_write  
+tWLV_Write	rule:tWLV_Write:-1	na	
+tWRWTR	rule:tWRWTR:+1	killed	rules_state::t_wrwtr  
+tWRWTR	rule:tWRWTR:-1	na	
+tWTR_L	rule:tWTR_L:+1	killed	rules_core::t_wtr  rules_state::t_wtr_l_after_bl48_write t_wtr_with_write_link_protection  
+tWTR_L	rule:tWTR_L:-1	killed	rules_state::t_wtr_with_write_link_protection  
+tWTR_S	rule:tWTR_S:+1	killed	rules_core::t_wtr  rules_state::t_wtr_with_write_link_protection  
+tWTR_S	rule:tWTR_S:-1	killed	rules_state::t_wtr_with_write_link_protection  
+tXP	rule:tXP:+1	killed	lits::t_xp_exact_boundary  
+tXP	rule:tXP:-1	na	
+tXPNT	rule:tXPNT:+1	killed	train2::t_txpnt  
+tXPNT	rule:tXPNT:-1	na	
+tXSR	rule:tXSR:+1	killed	rules_state::t_xsr t_xsr_applies_to_cas_too  
+tXSR	rule:tXSR:-1	na	
+tZQLAT	rule:tZQLAT:+1	killed	rules_state::t_zqlat  
+tZQLAT	rule:tZQLAT:-1	na	
+tZQPD	rule:tZQPD:+1	killed	rules_state::t_zqpd  
+tZQPD	rule:tZQPD:-1	na	
+tdbR2act	rule:tdbR2act:+1	killed	rules_core::t_dbr2act  
+tdbR2act	rule:tdbR2act:-1	na	
+tdbR2dbR_L	rule:tdbR2dbR_L:+1	killed	rules_core::t_dbr2dbr  
+tdbR2dbR_L	rule:tdbR2dbR_L:-1	na	
+tdbR2dbR_S	rule:tdbR2dbR_S:+1	killed	rules_core::t_dbr2dbr  
+tdbR2dbR_S	rule:tdbR2dbR_S:-1	killed	rules_core::t_dbr2dbr  

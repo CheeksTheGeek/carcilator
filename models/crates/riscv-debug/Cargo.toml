@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "riscv-debug"
+description = "RISC-V External Debug Support 0.13.2 over JTAG: DTM, Debug Module, host debugger driver, reference target, rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }

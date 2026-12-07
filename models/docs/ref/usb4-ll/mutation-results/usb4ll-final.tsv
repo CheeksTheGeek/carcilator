@@ -1,0 +1,817 @@
+id	file	line	kind	rule	mutation	status	reason
+crates/usb4-ll/src/checker.rs:308:disable:disable RecoveryGen	crates/usb4-ll/src/checker.rs	308	disable	RecoveryGen	disable RecoveryGen	KILLED	
+crates/usb4-ll/src/checker.rs:307:invert:invert guard@307	crates/usb4-ll/src/checker.rs	307	invert	RecoveryGen	invert guard@307	KILLED	
+crates/usb4-ll/src/checker.rs:306:cmp:==->!=@306:33	crates/usb4-ll/src/checker.rs	306	cmp	RecoveryGen	==->!=@306:33	KILLED	
+crates/usb4-ll/src/checker.rs:306:logic:&&->||@306:50	crates/usb4-ll/src/checker.rs	306	logic	RecoveryGen	&&->||@306:50	KILLED	
+crates/usb4-ll/src/checker.rs:306:logic:||->&&@306:84	crates/usb4-ll/src/checker.rs	306	logic	RecoveryGen	||->&&@306:84	KILLED	
+crates/usb4-ll/src/checker.rs:320:invert:invert guard@320	crates/usb4-ll/src/checker.rs	320	invert	RecoveryTiming	invert guard@320	KILLED	
+crates/usb4-ll/src/checker.rs:318:lit:30->31@318:49	crates/usb4-ll/src/checker.rs	318	lit	RecoveryTiming	30->31@318:49	KILLED	
+crates/usb4-ll/src/checker.rs:320:cmp:>->>=@320:28	crates/usb4-ll/src/checker.rs	320	cmp	RecoveryTiming	>->>=@320:28	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (230 us / 1094 ps is not an integer)
+crates/usb4-ll/src/checker.rs:321:disable:disable RecoveryTiming	crates/usb4-ll/src/checker.rs	321	disable	RecoveryTiming	disable RecoveryTiming	KILLED	
+crates/usb4-ll/src/checker.rs:318:lit:30->29@318:49	crates/usb4-ll/src/checker.rs	318	lit	RecoveryTiming	30->29@318:49	KILLED	
+crates/usb4-ll/src/checker.rs:316:invert:invert guard@316	crates/usb4-ll/src/checker.rs	316	invert	RecoveryTiming	invert guard@316	KILLED	
+crates/usb4-ll/src/checker.rs:316:cmp:!=->==@316:17	crates/usb4-ll/src/checker.rs	316	cmp	RecoveryTiming	!=->==@316:17	KILLED	
+crates/usb4-ll/src/checker.rs:313:invert:invert guard@313	crates/usb4-ll/src/checker.rs	313	invert	RecoveryTiming	invert guard@313	KILLED	
+crates/usb4-ll/src/checker.rs:341:invert:invert guard@341	crates/usb4-ll/src/checker.rs	341	invert	RecoveryTiming	invert guard@341	KILLED	
+crates/usb4-ll/src/checker.rs:342:disable:disable RecoveryTiming	crates/usb4-ll/src/checker.rs	342	disable	RecoveryTiming	disable RecoveryTiming	KILLED	
+crates/usb4-ll/src/checker.rs:339:invert:invert guard@339	crates/usb4-ll/src/checker.rs	339	invert	RecoveryTiming	invert guard@339	KILLED	
+crates/usb4-ll/src/checker.rs:339:cmp:>->>=@339:49	crates/usb4-ll/src/checker.rs	339	cmp	RecoveryTiming	>->>=@339:49	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (150 us / 1094 ps is not an integer)
+crates/usb4-ll/src/checker.rs:369:disable:disable RecoveryAbort	crates/usb4-ll/src/checker.rs	369	disable	RecoveryAbort	disable RecoveryAbort	KILLED	
+crates/usb4-ll/src/checker.rs:339:logic:&&->||@339:45	crates/usb4-ll/src/checker.rs	339	logic	RecoveryTiming	&&->||@339:45	KILLED	
+crates/usb4-ll/src/checker.rs:366:invert:invert guard@366	crates/usb4-ll/src/checker.rs	366	invert	RecoveryAbort	invert guard@366	KILLED	
+crates/usb4-ll/src/checker.rs:366:lit:150->151@366:97	crates/usb4-ll/src/checker.rs	366	lit	RecoveryAbort	150->151@366:97	KILLED	
+crates/usb4-ll/src/checker.rs:366:lit:150->149@366:97	crates/usb4-ll/src/checker.rs	366	lit	RecoveryAbort	150->149@366:97	KILLED	
+crates/usb4-ll/src/checker.rs:368:invert:invert guard@368	crates/usb4-ll/src/checker.rs	368	invert	RecoveryAbort	invert guard@368	KILLED	
+crates/usb4-ll/src/checker.rs:401:invert:invert guard@401	crates/usb4-ll/src/checker.rs	401	invert	SbBitTime	invert guard@401	KILLED	
+crates/usb4-ll/src/checker.rs:366:cmp:>->>=@366:49	crates/usb4-ll/src/checker.rs	366	cmp	RecoveryAbort	>->>=@366:49	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tRecoveryAbort / tscale + 150 us is no multiple of 1094 ps for tscale 1, 5, 20, 100, 1000)
+crates/usb4-ll/src/checker.rs:366:logic:&&->||@366:45	crates/usb4-ll/src/checker.rs	366	logic	RecoveryAbort	&&->||@366:45	KILLED	
+crates/usb4-ll/src/checker.rs:402:disable:disable SbBitTime	crates/usb4-ll/src/checker.rs	402	disable	SbBitTime	disable SbBitTime	KILLED	
+crates/usb4-ll/src/checker.rs:389:disable:disable UnknownBits	crates/usb4-ll/src/checker.rs	389	disable	UnknownBits	disable UnknownBits	KILLED	
+crates/usb4-ll/src/checker.rs:400:lit:2->1@400:44	crates/usb4-ll/src/checker.rs	400	lit	SbBitTime	2->1@400:44	KILLED	
+crates/usb4-ll/src/checker.rs:400:lit:1->2@400:64	crates/usb4-ll/src/checker.rs	400	lit	SbBitTime	1->2@400:64	KILLED	
+crates/usb4-ll/src/checker.rs:401:cmp:<-><=@401:28	crates/usb4-ll/src/checker.rs	401	cmp	SbBitTime	<-><=@401:28	KILLED	
+crates/usb4-ll/src/checker.rs:401:cmp:>->>=@401:51	crates/usb4-ll/src/checker.rs	401	cmp	SbBitTime	>->>=@401:51	KILLED	
+crates/usb4-ll/src/checker.rs:395:invert:invert guard@395	crates/usb4-ll/src/checker.rs	395	invert	SbBitTime,SbFraming,SbSymbolGap	invert guard@395	KILLED	
+crates/usb4-ll/src/checker.rs:394:cmp:!=->==@394:40	crates/usb4-ll/src/checker.rs	394	cmp	SbBitTime,SbFraming,SbSymbolGap	!=->==@394:40	KILLED	
+crates/usb4-ll/src/checker.rs:401:logic:||->&&@401:45	crates/usb4-ll/src/checker.rs	401	logic	SbBitTime	||->&&@401:45	KILLED	
+crates/usb4-ll/src/checker.rs:400:lit:2->3@400:44	crates/usb4-ll/src/checker.rs	400	lit	SbBitTime	2->3@400:44	EQUIVALENT	the rounding point of the pulse length moves from 1/2 to 1/3 of a unit interval; a pulse whose rounding differs lies between 1.33 and 1.5 unit intervals (plus whole ones) and is outside [k * 970 ns, k * 1030 ns] for both k
+crates/usb4-ll/src/checker.rs:394:logic:||->&&@394:32	crates/usb4-ll/src/checker.rs	394	logic	SbBitTime,SbFraming,SbSymbolGap	||->&&@394:32	KILLED	
+crates/usb4-ll/src/checker.rs:417:disable:disable SbFraming	crates/usb4-ll/src/checker.rs	417	disable	SbFraming	disable SbFraming	KILLED	
+crates/usb4-ll/src/checker.rs:416:lit:10->11@416:64	crates/usb4-ll/src/checker.rs	416	lit	SbFraming	10->11@416:64	KILLED	
+crates/usb4-ll/src/checker.rs:416:invert:invert guard@416	crates/usb4-ll/src/checker.rs	416	invert	SbFraming	invert guard@416	KILLED	
+crates/usb4-ll/src/checker.rs:414:invert:invert guard@414	crates/usb4-ll/src/checker.rs	414	invert	SbFraming	invert guard@414	KILLED	
+crates/usb4-ll/src/checker.rs:416:lit:10->9@416:64	crates/usb4-ll/src/checker.rs	416	lit	SbFraming	10->9@416:64	KILLED	
+crates/usb4-ll/src/checker.rs:424:invert:invert guard@424	crates/usb4-ll/src/checker.rs	424	invert	SbSymbolGap	invert guard@424	KILLED	
+crates/usb4-ll/src/checker.rs:400:lit:1->0@400:64	crates/usb4-ll/src/checker.rs	400	lit	SbBitTime	1->0@400:64	EQUIVALENT	k is the number of unit intervals of a pulse, at least 1; with 0 a pulse shorter than half a unit interval is flagged because dur > 0 + tol, and with 1 because dur < 970 ns: the same verdict
+crates/usb4-ll/src/checker.rs:425:disable:disable SbSymbolGap	crates/usb4-ll/src/checker.rs	425	disable	SbSymbolGap	disable SbSymbolGap	KILLED	
+crates/usb4-ll/src/checker.rs:424:cmp:!=->==@424:41	crates/usb4-ll/src/checker.rs	424	cmp	SbSymbolGap	!=->==@424:41	KILLED	
+crates/usb4-ll/src/checker.rs:424:logic:&&->||@424:46	crates/usb4-ll/src/checker.rs	424	logic	SbSymbolGap	&&->||@424:46	KILLED	
+crates/usb4-ll/src/checker.rs:424:logic:&&->||@424:81	crates/usb4-ll/src/checker.rs	424	logic	SbSymbolGap	&&->||@424:81	KILLED	
+crates/usb4-ll/src/checker.rs:422:invert:invert guard@422	crates/usb4-ll/src/checker.rs	422	invert	SbSymbolGap	invert guard@422	KILLED	
+crates/usb4-ll/src/checker.rs:422:cmp:==->!=@422:50	crates/usb4-ll/src/checker.rs	422	cmp	SbSymbolGap	==->!=@422:50	KILLED	
+crates/usb4-ll/src/checker.rs:416:cmp:<=-><@416:61	crates/usb4-ll/src/checker.rs	416	cmp	SbFraming	<=-><@416:61	KILLED	
+crates/usb4-ll/src/checker.rs:422:logic:&&->||@422:18	crates/usb4-ll/src/checker.rs	422	logic	SbSymbolGap	&&->||@422:18	KILLED	
+crates/usb4-ll/src/checker.rs:422:logic:&&->||@422:42	crates/usb4-ll/src/checker.rs	422	logic	SbSymbolGap	&&->||@422:42	KILLED	
+crates/usb4-ll/src/checker.rs:424:cmp:>->>=@424:52	crates/usb4-ll/src/checker.rs	424	cmp	SbSymbolGap	>->>=@424:52	KILLED	
+crates/usb4-ll/src/checker.rs:465:invert:invert guard@465	crates/usb4-ll/src/checker.rs	465	invert	SbFraming	invert guard@465	KILLED	
+crates/usb4-ll/src/checker.rs:465:lit:0->1@465:38	crates/usb4-ll/src/checker.rs	465	lit	SbFraming	0->1@465:38	KILLED	
+crates/usb4-ll/src/checker.rs:465:cmp:==->!=@465:35	crates/usb4-ll/src/checker.rs	465	cmp	SbFraming	==->!=@465:35	KILLED	
+crates/usb4-ll/src/checker.rs:457:lit:10->11@457:41	crates/usb4-ll/src/checker.rs	457	lit	SbFraming	10->11@457:41	KILLED	
+crates/usb4-ll/src/checker.rs:457:invert:invert guard@457	crates/usb4-ll/src/checker.rs	457	invert	SbFraming	invert guard@457	KILLED	
+crates/usb4-ll/src/checker.rs:424:lit:0->1@424:44	crates/usb4-ll/src/checker.rs	424	lit	SbSymbolGap	0->1@424:44	EQUIVALENT	last_end is 0 only before the first Symbol; no Symbol ends at 1 ps
+crates/usb4-ll/src/checker.rs:457:lit:10->9@457:41	crates/usb4-ll/src/checker.rs	457	lit	SbFraming	10->9@457:41	KILLED	
+crates/usb4-ll/src/checker.rs:457:cmp:==->!=@457:38	crates/usb4-ll/src/checker.rs	457	cmp	SbFraming	==->!=@457:38	KILLED	
+crates/usb4-ll/src/checker.rs:454:invert:invert guard@454	crates/usb4-ll/src/checker.rs	454	invert	SbFraming	invert guard@454	KILLED	
+crates/usb4-ll/src/checker.rs:454:lit:2->1@454:62	crates/usb4-ll/src/checker.rs	454	lit	SbFraming	2->1@454:62	KILLED	
+crates/usb4-ll/src/checker.rs:451:invert:invert guard@451	crates/usb4-ll/src/checker.rs	451	invert	SbFraming	invert guard@451	KILLED	
+crates/usb4-ll/src/checker.rs:481:invert:invert guard@481	crates/usb4-ll/src/checker.rs	481	invert	InitUfpEarlyHigh	invert guard@481	KILLED	
+crates/usb4-ll/src/checker.rs:454:cmp:>=->>@454:17	crates/usb4-ll/src/checker.rs	454	cmp	SbFraming	>=->>@454:17	EQUIVALENT	a bit is sampled when t reaches the middle of the bit; with '>' one grid step later; no bit edge of a legal unit interval (970 .. 1030 ns) falls within one grid step of a sampling instant (it would need a UI of 1000 - 500/m ns, m >= 17, for a Symbol of ten bits)
+crates/usb4-ll/src/checker.rs:466:disable:disable SbFraming	crates/usb4-ll/src/checker.rs	466	disable	SbFraming	disable SbFraming	KILLED	
+crates/usb4-ll/src/checker.rs:481:logic:&&->||@481:19	crates/usb4-ll/src/checker.rs	481	logic	InitUfpEarlyHigh	&&->||@481:19	KILLED	
+crates/usb4-ll/src/checker.rs:482:disable:disable InitUfpEarlyHigh	crates/usb4-ll/src/checker.rs	482	disable	InitUfpEarlyHigh	disable InitUfpEarlyHigh	KILLED	
+crates/usb4-ll/src/checker.rs:479:lit:1->2@479:32	crates/usb4-ll/src/checker.rs	479	lit	InitUfpEarlyHigh	1->2@479:32	KILLED	
+crates/usb4-ll/src/checker.rs:481:cmp:<-><=@481:64	crates/usb4-ll/src/checker.rs	481	cmp	InitUfpEarlyHigh	<-><=@481:64	KILLED	
+crates/usb4-ll/src/checker.rs:479:lit:1->0@479:32	crates/usb4-ll/src/checker.rs	479	lit	InitUfpEarlyHigh	1->0@479:32	KILLED	
+crates/usb4-ll/src/checker.rs:478:invert:invert guard@478	crates/usb4-ll/src/checker.rs	478	invert	InitUfpEarlyHigh	invert guard@478	KILLED	
+crates/usb4-ll/src/checker.rs:478:cmp:==->!=@478:13	crates/usb4-ll/src/checker.rs	478	cmp	InitUfpEarlyHigh	==->!=@478:13	KILLED	
+crates/usb4-ll/src/checker.rs:477:lit:1->0@477:41	crates/usb4-ll/src/checker.rs	477	lit	InitUfpEarlyHigh	1->0@477:41	KILLED	
+crates/usb4-ll/src/checker.rs:454:lit:2->3@454:62	crates/usb4-ll/src/checker.rs	454	lit	SbFraming	2->3@454:62	KILLED	
+crates/usb4-ll/src/checker.rs:506:disable:disable SbLtFields	crates/usb4-ll/src/checker.rs	506	disable	SbLtFields	disable SbLtFields	KILLED	
+crates/usb4-ll/src/checker.rs:505:lit:0x10->17@505:43	crates/usb4-ll/src/checker.rs	505	lit	SbLtFields	0x10->17@505:43	KILLED	
+crates/usb4-ll/src/checker.rs:505:invert:invert guard@505	crates/usb4-ll/src/checker.rs	505	invert	SbLtFields	invert guard@505	KILLED	
+crates/usb4-ll/src/checker.rs:505:lit:0x10->15@505:43	crates/usb4-ll/src/checker.rs	505	lit	SbLtFields	0x10->15@505:43	KILLED	
+crates/usb4-ll/src/checker.rs:505:cmp:!=->==@505:48	crates/usb4-ll/src/checker.rs	505	cmp	SbLtFields	!=->==@505:48	KILLED	
+crates/usb4-ll/src/checker.rs:505:logic:||->&&@505:34	crates/usb4-ll/src/checker.rs	505	logic	SbLtFields	||->&&@505:34	KILLED	
+crates/usb4-ll/src/checker.rs:505:lit:0->1@505:51	crates/usb4-ll/src/checker.rs	505	lit	SbLtFields	0->1@505:51	KILLED	
+crates/usb4-ll/src/checker.rs:504:lit:5->6@504:35	crates/usb4-ll/src/checker.rs	504	lit	SbLtFields	5->6@504:35	KILLED	
+crates/usb4-ll/src/checker.rs:504:lit:1->2@504:40	crates/usb4-ll/src/checker.rs	504	lit	SbLtFields	1->2@504:40	KILLED	
+crates/usb4-ll/src/checker.rs:504:lit:5->4@504:35	crates/usb4-ll/src/checker.rs	504	lit	SbLtFields	5->4@504:35	KILLED	
+crates/usb4-ll/src/checker.rs:504:lit:1->0@504:40	crates/usb4-ll/src/checker.rs	504	lit	SbLtFields	1->0@504:40	KILLED	
+crates/usb4-ll/src/checker.rs:503:lit:7->6@503:51	crates/usb4-ll/src/checker.rs	503	lit	SbLtFields	7->6@503:51	KILLED	
+crates/usb4-ll/src/checker.rs:480:cmp:>=->>@480:89	crates/usb4-ll/src/checker.rs	480	cmp	InitUfpEarlyHigh	>=->>@480:89	KILLED	
+crates/usb4-ll/src/checker.rs:503:lit:7->8@503:51	crates/usb4-ll/src/checker.rs	503	lit	SbLtFields	7->8@503:51	KILLED	
+crates/usb4-ll/src/checker.rs:523:disable:disable SbLtFields	crates/usb4-ll/src/checker.rs	523	disable	SbLtFields	disable SbLtFields	KILLED	
+crates/usb4-ll/src/checker.rs:522:invert:invert guard@522	crates/usb4-ll/src/checker.rs	522	invert	SbLtFields	invert guard@522	KILLED	
+crates/usb4-ll/src/checker.rs:522:lit:7->6@522:25	crates/usb4-ll/src/checker.rs	522	lit	SbLtFields	7->6@522:25	KILLED	
+crates/usb4-ll/src/checker.rs:522:lit:7->8@522:25	crates/usb4-ll/src/checker.rs	522	lit	SbLtFields	7->8@522:25	KILLED	
+crates/usb4-ll/src/checker.rs:522:lit:0->1@522:30	crates/usb4-ll/src/checker.rs	522	lit	SbLtFields	0->1@522:30	KILLED	
+crates/usb4-ll/src/checker.rs:477:lit:1->2@477:41	crates/usb4-ll/src/checker.rs	477	lit	InitUfpEarlyHigh	1->2@477:41	KILLED	
+crates/usb4-ll/src/checker.rs:522:cmp:!=->==@522:27	crates/usb4-ll/src/checker.rs	522	cmp	SbLtFields	!=->==@522:27	KILLED	
+crates/usb4-ll/src/checker.rs:477:lit:0->1@477:52	crates/usb4-ll/src/checker.rs	477	lit	InitUfpEarlyHigh	0->1@477:52	KILLED	
+crates/usb4-ll/src/checker.rs:522:cmp:!=->==@522:38	crates/usb4-ll/src/checker.rs	522	cmp	SbLtFields	!=->==@522:38	KILLED	
+crates/usb4-ll/src/checker.rs:522:logic:&&->||@522:63	crates/usb4-ll/src/checker.rs	522	logic	SbLtFields	&&->||@522:63	KILLED	
+crates/usb4-ll/src/checker.rs:522:cmp:!=->==@522:68	crates/usb4-ll/src/checker.rs	522	cmp	SbLtFields	!=->==@522:68	KILLED	
+crates/usb4-ll/src/checker.rs:522:logic:||->&&@522:32	crates/usb4-ll/src/checker.rs	522	logic	SbLtFields	||->&&@522:32	KILLED	
+crates/usb4-ll/src/checker.rs:539:disable:disable SbStx	crates/usb4-ll/src/checker.rs	539	disable	SbStx	disable SbStx	KILLED	
+crates/usb4-ll/src/checker.rs:538:lit:2->3@538:56	crates/usb4-ll/src/checker.rs	538	lit	SbStx	2->3@538:56	KILLED	
+crates/usb4-ll/src/checker.rs:538:cmp:!=->==@538:15	crates/usb4-ll/src/checker.rs	538	cmp	SbStx	!=->==@538:15	KILLED	
+crates/usb4-ll/src/checker.rs:538:logic:||->&&@538:39	crates/usb4-ll/src/checker.rs	538	logic	SbStx	||->&&@538:39	KILLED	
+crates/usb4-ll/src/checker.rs:538:lit:2->1@538:56	crates/usb4-ll/src/checker.rs	538	lit	SbStx	2->1@538:56	KILLED	
+crates/usb4-ll/src/checker.rs:538:invert:invert guard@538	crates/usb4-ll/src/checker.rs	538	invert	SbStx	invert guard@538	KILLED	
+crates/usb4-ll/src/checker.rs:538:cmp:!=->==@538:53	crates/usb4-ll/src/checker.rs	538	cmp	SbStx	!=->==@538:53	KILLED	
+crates/usb4-ll/src/checker.rs:546:invert:invert guard@546	crates/usb4-ll/src/checker.rs	546	invert	SbBroadcastParams	invert guard@546	KILLED	
+crates/usb4-ll/src/checker.rs:547:disable:disable SbBroadcastParams	crates/usb4-ll/src/checker.rs	547	disable	SbBroadcastParams	disable SbBroadcastParams	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0->1@546:24	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0->1@546:24	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0xE2->227@546:16	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0xE2->227@546:16	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0x10->17@546:34	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0x10->17@546:34	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0xE2->225@546:16	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0xE2->225@546:16	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0x10->15@546:34	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0x10->15@546:34	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0->1@546:42	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0->1@546:42	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:1->0@546:52	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	1->0@546:52	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:1->2@546:52	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	1->2@546:52	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:1->2@546:75	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	1->2@546:75	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0->1@546:57	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0->1@546:57	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:2->3@546:79	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	2->3@546:79	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:1->0@546:75	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	1->0@546:75	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:2->1@546:79	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	2->1@546:79	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:4->5@546:83	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	4->5@546:83	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:4->5@546:95	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	4->5@546:95	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:4->3@546:95	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	4->3@546:95	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:4->3@546:83	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	4->3@546:83	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0x08->9@546:105	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0x08->9@546:105	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0x08->7@546:105	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0x08->7@546:105	KILLED	
+crates/usb4-ll/src/checker.rs:546:lit:0->1@546:113	crates/usb4-ll/src/checker.rs	546	lit	SbBroadcastParams	0->1@546:113	KILLED	
+crates/usb4-ll/src/checker.rs:546:cmp:!=->==@546:21	crates/usb4-ll/src/checker.rs	546	cmp	SbBroadcastParams	!=->==@546:21	KILLED	
+crates/usb4-ll/src/checker.rs:546:cmp:==->!=@546:54	crates/usb4-ll/src/checker.rs	546	cmp	SbBroadcastParams	==->!=@546:54	KILLED	
+crates/usb4-ll/src/checker.rs:546:cmp:==->!=@546:92	crates/usb4-ll/src/checker.rs	546	cmp	SbBroadcastParams	==->!=@546:92	KILLED	
+crates/usb4-ll/src/checker.rs:546:cmp:!=->==@546:39	crates/usb4-ll/src/checker.rs	546	cmp	SbBroadcastParams	!=->==@546:39	KILLED	
+crates/usb4-ll/src/checker.rs:546:logic:||->&&@546:26	crates/usb4-ll/src/checker.rs	546	logic	SbBroadcastParams	||->&&@546:26	KILLED	
+crates/usb4-ll/src/checker.rs:546:cmp:!=->==@546:110	crates/usb4-ll/src/checker.rs	546	cmp	SbBroadcastParams	!=->==@546:110	KILLED	
+crates/usb4-ll/src/checker.rs:546:logic:||->&&@546:44	crates/usb4-ll/src/checker.rs	546	logic	SbBroadcastParams	||->&&@546:44	KILLED	
+crates/usb4-ll/src/checker.rs:546:logic:||->&&@546:59	crates/usb4-ll/src/checker.rs	546	logic	SbBroadcastParams	||->&&@546:59	KILLED	
+crates/usb4-ll/src/checker.rs:546:logic:&&->||@546:97	crates/usb4-ll/src/checker.rs	546	logic	SbBroadcastParams	&&->||@546:97	KILLED	
+crates/usb4-ll/src/checker.rs:545:lit:4->5@545:22	crates/usb4-ll/src/checker.rs	545	lit	SbBroadcastParams	4->5@545:22	KILLED	
+crates/usb4-ll/src/checker.rs:546:logic:||->&&@546:86	crates/usb4-ll/src/checker.rs	546	logic	SbBroadcastParams	||->&&@546:86	KILLED	
+crates/usb4-ll/src/checker.rs:545:lit:4->3@545:22	crates/usb4-ll/src/checker.rs	545	lit	SbBroadcastParams	4->3@545:22	KILLED	
+crates/usb4-ll/src/checker.rs:550:logic:&&->||@550:38	crates/usb4-ll/src/checker.rs	550	logic	InitReadLinkConfig	&&->||@550:38	KILLED	
+crates/usb4-ll/src/checker.rs:550:invert:invert guard@550	crates/usb4-ll/src/checker.rs	550	invert	InitReadLinkConfig	invert guard@550	KILLED	
+crates/usb4-ll/src/checker.rs:556:invert:invert guard@556	crates/usb4-ll/src/checker.rs	556	invert	InitBroadcastInterval	invert guard@556	KILLED	
+crates/usb4-ll/src/checker.rs:551:disable:disable InitReadLinkConfig	crates/usb4-ll/src/checker.rs	551	disable	InitReadLinkConfig	disable InitReadLinkConfig	KILLED	
+crates/usb4-ll/src/checker.rs:556:cmp:<-><=@556:32	crates/usb4-ll/src/checker.rs	556	cmp	InitBroadcastInterval	<-><=@556:32	KILLED	
+crates/usb4-ll/src/checker.rs:587:invert:invert guard@587	crates/usb4-ll/src/checker.rs	587	invert	InitDecision	invert guard@587	KILLED	
+crates/usb4-ll/src/checker.rs:587:cmp:!=->==@587:18	crates/usb4-ll/src/checker.rs	587	cmp	InitDecision	!=->==@587:18	KILLED	
+crates/usb4-ll/src/checker.rs:556:cmp:>->>=@556:43	crates/usb4-ll/src/checker.rs	556	cmp	InitBroadcastInterval	>->>=@556:43	KILLED	
+crates/usb4-ll/src/checker.rs:556:logic:||->&&@556:38	crates/usb4-ll/src/checker.rs	556	logic	InitBroadcastInterval	||->&&@556:38	KILLED	
+crates/usb4-ll/src/checker.rs:587:cmp:!=->==@587:36	crates/usb4-ll/src/checker.rs	587	cmp	InitDecision	!=->==@587:36	KILLED	
+crates/usb4-ll/src/checker.rs:586:lit:4->3@586:27	crates/usb4-ll/src/checker.rs	586	lit	InitDecision	4->3@586:27	KILLED	
+crates/usb4-ll/src/checker.rs:586:lit:4->5@586:27	crates/usb4-ll/src/checker.rs	586	lit	InitDecision	4->5@586:27	KILLED	
+crates/usb4-ll/src/checker.rs:586:lit:0->1@586:32	crates/usb4-ll/src/checker.rs	586	lit	InitDecision	0->1@586:32	KILLED	
+crates/usb4-ll/src/checker.rs:557:disable:disable InitBroadcastInterval	crates/usb4-ll/src/checker.rs	557	disable	InitBroadcastInterval	disable InitBroadcastInterval	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:4->5@585:37	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	4->5@585:37	KILLED	
+crates/usb4-ll/src/checker.rs:586:cmp:!=->==@586:29	crates/usb4-ll/src/checker.rs	586	cmp	InitDecision	!=->==@586:29	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:4->3@585:37	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	4->3@585:37	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:1->0@585:55	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	1->0@585:55	KILLED	
+crates/usb4-ll/src/checker.rs:588:disable:disable InitDecision	crates/usb4-ll/src/checker.rs	588	disable	InitDecision	disable InitDecision	KILLED	
+crates/usb4-ll/src/checker.rs:587:logic:||->&&@587:29	crates/usb4-ll/src/checker.rs	587	logic	InitDecision	||->&&@587:29	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:1->2@585:55	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	1->2@585:55	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:2->3@585:85	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	2->3@585:85	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:3->2@585:68	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	3->2@585:68	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:1->2@585:122	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	1->2@585:122	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:3->4@585:68	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	3->4@585:68	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:1->0@585:122	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	1->0@585:122	KILLED	
+crates/usb4-ll/src/checker.rs:585:cmp:==->!=@585:52	crates/usb4-ll/src/checker.rs	585	cmp	InitDecision	==->!=@585:52	KILLED	
+crates/usb4-ll/src/checker.rs:585:cmp:==->!=@585:82	crates/usb4-ll/src/checker.rs	585	cmp	InitDecision	==->!=@585:82	KILLED	
+crates/usb4-ll/src/checker.rs:599:disable:disable SbStx	crates/usb4-ll/src/checker.rs	599	disable	SbStx	disable SbStx	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:2->3@585:98	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	2->3@585:98	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:2->1@585:85	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	2->1@585:85	KILLED	
+crates/usb4-ll/src/checker.rs:598:lit:0xDE->221@598:21	crates/usb4-ll/src/checker.rs	598	lit	SbStx	0xDE->221@598:21	KILLED	
+crates/usb4-ll/src/checker.rs:598:invert:invert guard@598	crates/usb4-ll/src/checker.rs	598	invert	SbStx	invert guard@598	KILLED	
+crates/usb4-ll/src/checker.rs:598:lit:0xDE->223@598:21	crates/usb4-ll/src/checker.rs	598	lit	SbStx	0xDE->223@598:21	KILLED	
+crates/usb4-ll/src/checker.rs:598:lit:0x04->5@598:29	crates/usb4-ll/src/checker.rs	598	lit	SbStx	0x04->5@598:29	KILLED	
+crates/usb4-ll/src/checker.rs:598:lit:0x04->3@598:29	crates/usb4-ll/src/checker.rs	598	lit	SbStx	0x04->3@598:29	KILLED	
+crates/usb4-ll/src/checker.rs:598:cmp:!=->==@598:26	crates/usb4-ll/src/checker.rs	598	cmp	SbStx	!=->==@598:26	KILLED	
+crates/usb4-ll/src/checker.rs:595:lit:1->2@595:24	crates/usb4-ll/src/checker.rs	595	lit	SbStx	1->2@595:24	KILLED	
+crates/usb4-ll/src/checker.rs:596:invert:invert guard@596	crates/usb4-ll/src/checker.rs	596	invert	SbStx	invert guard@596	KILLED	
+crates/usb4-ll/src/checker.rs:595:lit:1->0@595:24	crates/usb4-ll/src/checker.rs	595	lit	SbStx	1->0@595:24	KILLED	
+crates/usb4-ll/src/checker.rs:595:lit:1->2@595:29	crates/usb4-ll/src/checker.rs	595	lit	SbStx	1->2@595:29	KILLED	
+crates/usb4-ll/src/checker.rs:595:lit:1->0@595:29	crates/usb4-ll/src/checker.rs	595	lit	SbStx	1->0@595:29	KILLED	
+crates/usb4-ll/src/checker.rs:602:invert:invert guard@602	crates/usb4-ll/src/checker.rs	602	invert	SbStuffing	invert guard@602	KILLED	
+crates/usb4-ll/src/checker.rs:595:cmp:==->!=@595:26	crates/usb4-ll/src/checker.rs	595	cmp	SbStx	==->!=@595:26	KILLED	
+crates/usb4-ll/src/checker.rs:602:cmp:>->>=@602:21	crates/usb4-ll/src/checker.rs	602	cmp	SbStuffing	>->>=@602:21	KILLED	
+crates/usb4-ll/src/checker.rs:610:disable:disable SbCmdLength	crates/usb4-ll/src/checker.rs	610	disable	SbCmdLength	disable SbCmdLength	KILLED	
+crates/usb4-ll/src/checker.rs:609:invert:invert guard@609	crates/usb4-ll/src/checker.rs	609	invert	SbCmdLength	invert guard@609	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:64->65@609:25	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	64->65@609:25	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:64->63@609:25	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	64->63@609:25	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:2->1@609:51	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	2->1@609:51	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:2->3@609:51	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	2->3@609:51	KILLED	
+crates/usb4-ll/src/checker.rs:585:lit:2->1@585:98	crates/usb4-ll/src/checker.rs	585	lit	InitDecision	2->1@585:98	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:2->1@609:84	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	2->1@609:84	KILLED	
+crates/usb4-ll/src/checker.rs:609:lit:2->3@609:84	crates/usb4-ll/src/checker.rs	609	lit	SbCmdLength	2->3@609:84	KILLED	
+crates/usb4-ll/src/checker.rs:609:cmp:>->>=@609:22	crates/usb4-ll/src/checker.rs	609	cmp	SbCmdLength	>->>=@609:22	KILLED	
+crates/usb4-ll/src/checker.rs:609:cmp:!=->==@609:48	crates/usb4-ll/src/checker.rs	609	cmp	SbCmdLength	!=->==@609:48	KILLED	
+crates/usb4-ll/src/checker.rs:609:cmp:!=->==@609:81	crates/usb4-ll/src/checker.rs	609	cmp	SbCmdLength	!=->==@609:81	KILLED	
+crates/usb4-ll/src/checker.rs:609:logic:||->&&@609:28	crates/usb4-ll/src/checker.rs	609	logic	SbCmdLength	||->&&@609:28	KILLED	
+crates/usb4-ll/src/checker.rs:609:logic:||->&&@609:60	crates/usb4-ll/src/checker.rs	609	logic	SbCmdLength	||->&&@609:60	KILLED	
+crates/usb4-ll/src/checker.rs:608:lit:0x7F->128@608:43	crates/usb4-ll/src/checker.rs	608	lit	SbCmdLength	0x7F->128@608:43	KILLED	
+crates/usb4-ll/src/checker.rs:609:logic:&&->||@609:67	crates/usb4-ll/src/checker.rs	609	logic	SbCmdLength	&&->||@609:67	KILLED	
+crates/usb4-ll/src/checker.rs:609:logic:&&->||@609:34	crates/usb4-ll/src/checker.rs	609	logic	SbCmdLength	&&->||@609:34	KILLED	
+crates/usb4-ll/src/checker.rs:608:lit:0x80->127@608:69	crates/usb4-ll/src/checker.rs	608	lit	SbCmdLength	0x80->127@608:69	KILLED	
+crates/usb4-ll/src/checker.rs:608:lit:0x7F->126@608:43	crates/usb4-ll/src/checker.rs	608	lit	SbCmdLength	0x7F->126@608:43	KILLED	
+crates/usb4-ll/src/checker.rs:608:lit:0x80->129@608:69	crates/usb4-ll/src/checker.rs	608	lit	SbCmdLength	0x80->129@608:69	KILLED	
+crates/usb4-ll/src/checker.rs:608:lit:0->1@608:77	crates/usb4-ll/src/checker.rs	608	lit	SbCmdLength	0->1@608:77	KILLED	
+crates/usb4-ll/src/checker.rs:608:cmp:!=->==@608:74	crates/usb4-ll/src/checker.rs	608	cmp	SbCmdLength	!=->==@608:74	KILLED	
+crates/usb4-ll/src/checker.rs:607:lit:2->3@607:29	crates/usb4-ll/src/checker.rs	607	lit	SbCmdLength	2->3@607:29	KILLED	
+crates/usb4-ll/src/checker.rs:607:invert:invert guard@607	crates/usb4-ll/src/checker.rs	607	invert	SbCmdLength	invert guard@607	KILLED	
+crates/usb4-ll/src/checker.rs:603:disable:disable SbStuffing	crates/usb4-ll/src/checker.rs	603	disable	SbStuffing	disable SbStuffing	EQUIVALENT	the same violation (a Transaction of more than 66 Data Symbols) is reported by the receive state machine, which discards it (U4L-S6 at the Discard event); this second emission can never be the only one
+crates/usb4-ll/src/checker.rs:607:lit:2->1@607:29	crates/usb4-ll/src/checker.rs	607	lit	SbCmdLength	2->1@607:29	KILLED	
+crates/usb4-ll/src/checker.rs:607:cmp:>=->>@607:26	crates/usb4-ll/src/checker.rs	607	cmp	SbCmdLength	>=->>@607:26	KILLED	
+crates/usb4-ll/src/checker.rs:605:invert:invert guard@605	crates/usb4-ll/src/checker.rs	605	invert	SbCmdExclusive,SbCmdLength	invert guard@605	KILLED	
+crates/usb4-ll/src/checker.rs:619:invert:invert guard@619	crates/usb4-ll/src/checker.rs	619	invert	SbCmdExclusive	invert guard@619	KILLED	
+crates/usb4-ll/src/checker.rs:620:disable:disable SbCmdExclusive	crates/usb4-ll/src/checker.rs	620	disable	SbCmdExclusive	disable SbCmdExclusive	KILLED	
+crates/usb4-ll/src/checker.rs:619:logic:||->&&@619:25	crates/usb4-ll/src/checker.rs	619	logic	SbCmdExclusive	||->&&@619:25	KILLED	
+crates/usb4-ll/src/checker.rs:619:logic:||->&&@619:37	crates/usb4-ll/src/checker.rs	619	logic	SbCmdExclusive	||->&&@619:37	KILLED	
+crates/usb4-ll/src/checker.rs:618:lit:2->3@618:60	crates/usb4-ll/src/checker.rs	618	lit	SbCmdExclusive	2->3@618:60	KILLED	
+crates/usb4-ll/src/checker.rs:618:lit:2->1@618:60	crates/usb4-ll/src/checker.rs	618	lit	SbCmdExclusive	2->1@618:60	KILLED	
+crates/usb4-ll/src/checker.rs:618:cmp:>=->>@618:57	crates/usb4-ll/src/checker.rs	618	cmp	SbCmdExclusive	>=->>@618:57	KILLED	
+crates/usb4-ll/src/checker.rs:614:invert:invert guard@614	crates/usb4-ll/src/checker.rs	614	invert	SbCmdExclusive	invert guard@614	KILLED	
+crates/usb4-ll/src/checker.rs:617:cmp:>=->>@617:65	crates/usb4-ll/src/checker.rs	617	cmp	SbCmdExclusive	>=->>@617:65	KILLED	
+crates/usb4-ll/src/checker.rs:635:invert:invert guard@635	crates/usb4-ll/src/checker.rs	635	invert	SbCmdResponseTime	invert guard@635	KILLED	
+crates/usb4-ll/src/checker.rs:634:lit:6->7@634:60	crates/usb4-ll/src/checker.rs	634	lit	SbCmdResponseTime	6->7@634:60	KILLED	
+crates/usb4-ll/src/checker.rs:636:disable:disable SbCmdResponseTime	crates/usb4-ll/src/checker.rs	636	disable	SbCmdResponseTime	disable SbCmdResponseTime	KILLED	
+crates/usb4-ll/src/checker.rs:634:lit:10->11@634:22	crates/usb4-ll/src/checker.rs	634	lit	SbCmdResponseTime	10->11@634:22	KILLED	
+crates/usb4-ll/src/checker.rs:635:cmp:>->>=@635:35	crates/usb4-ll/src/checker.rs	635	cmp	SbCmdResponseTime	>->>=@635:35	KILLED	
+crates/usb4-ll/src/checker.rs:662:invert:invert guard@662	crates/usb4-ll/src/checker.rs	662	invert	SbResponseFields	invert guard@662	KILLED	
+crates/usb4-ll/src/checker.rs:672:invert:invert guard@672	crates/usb4-ll/src/checker.rs	672	invert	UnknownBits	invert guard@672	KILLED	
+crates/usb4-ll/src/checker.rs:634:lit:10->9@634:22	crates/usb4-ll/src/checker.rs	634	lit	SbCmdResponseTime	10->9@634:22	KILLED	
+crates/usb4-ll/src/checker.rs:672:logic:&&->||@672:30	crates/usb4-ll/src/checker.rs	672	logic	UnknownBits	&&->||@672:30	KILLED	
+crates/usb4-ll/src/checker.rs:634:lit:6->5@634:60	crates/usb4-ll/src/checker.rs	634	lit	SbCmdResponseTime	6->5@634:60	KILLED	
+crates/usb4-ll/src/checker.rs:673:disable:disable UnknownBits	crates/usb4-ll/src/checker.rs	673	disable	UnknownBits	disable UnknownBits	KILLED	
+crates/usb4-ll/src/checker.rs:663:disable:disable SbResponseFields	crates/usb4-ll/src/checker.rs	663	disable	SbResponseFields	disable SbResponseFields	KILLED	
+crates/usb4-ll/src/checker.rs:672:cmp:!=->==@672:18	crates/usb4-ll/src/checker.rs	672	cmp	UnknownBits	!=->==@672:18	KILLED	
+crates/usb4-ll/src/checker.rs:691:invert:invert guard@691	crates/usb4-ll/src/checker.rs	691	invert	Cl4OffCount	invert guard@691	KILLED	
+crates/usb4-ll/src/checker.rs:692:disable:disable Cl4OffCount	crates/usb4-ll/src/checker.rs	692	disable	Cl4OffCount	disable Cl4OffCount	KILLED	
+crates/usb4-ll/src/checker.rs:691:lit:126->127@691:28	crates/usb4-ll/src/checker.rs	691	lit	Cl4OffCount	126->127@691:28	KILLED	
+crates/usb4-ll/src/checker.rs:691:cmp:!=->==@691:25	crates/usb4-ll/src/checker.rs	691	cmp	Cl4OffCount	!=->==@691:25	KILLED	
+crates/usb4-ll/src/checker.rs:691:lit:126->125@691:28	crates/usb4-ll/src/checker.rs	691	lit	Cl4OffCount	126->125@691:28	KILLED	
+crates/usb4-ll/src/checker.rs:688:invert:invert guard@688	crates/usb4-ll/src/checker.rs	688	invert	Cl4OffCount,Cl4TxOff	invert guard@688	KILLED	
+crates/usb4-ll/src/checker.rs:688:cmp:>->>=@688:41	crates/usb4-ll/src/checker.rs	688	cmp	Cl4OffCount,Cl4TxOff	>->>=@688:41	KILLED	
+crates/usb4-ll/src/checker.rs:691:logic:||->&&@691:32	crates/usb4-ll/src/checker.rs	691	logic	Cl4OffCount	||->&&@691:32	KILLED	
+crates/usb4-ll/src/checker.rs:688:lit:0->1@688:44	crates/usb4-ll/src/checker.rs	688	lit	Cl4OffCount,Cl4TxOff	0->1@688:44	KILLED	
+crates/usb4-ll/src/checker.rs:697:disable:disable Cl4OffCount	crates/usb4-ll/src/checker.rs	697	disable	Cl4OffCount	disable Cl4OffCount	KILLED	
+crates/usb4-ll/src/checker.rs:696:cmp:!=->==@696:48	crates/usb4-ll/src/checker.rs	696	cmp	Cl4OffCount	!=->==@696:48	KILLED	
+crates/usb4-ll/src/checker.rs:696:lit:0->1@696:51	crates/usb4-ll/src/checker.rs	696	lit	Cl4OffCount	0->1@696:51	KILLED	
+crates/usb4-ll/src/checker.rs:696:invert:invert guard@696	crates/usb4-ll/src/checker.rs	696	invert	Cl4OffCount	invert guard@696	KILLED	
+crates/usb4-ll/src/checker.rs:696:cmp:!=->==@696:74	crates/usb4-ll/src/checker.rs	696	cmp	Cl4OffCount	!=->==@696:74	KILLED	
+crates/usb4-ll/src/checker.rs:700:disable:disable Cl4TxOff	crates/usb4-ll/src/checker.rs	700	disable	Cl4TxOff	disable Cl4TxOff	KILLED	
+crates/usb4-ll/src/checker.rs:696:logic:&&->||@696:53	crates/usb4-ll/src/checker.rs	696	logic	Cl4OffCount	&&->||@696:53	KILLED	
+crates/usb4-ll/src/checker.rs:699:invert:invert guard@699	crates/usb4-ll/src/checker.rs	699	invert	Cl4TxOff	invert guard@699	KILLED	
+crates/usb4-ll/src/checker.rs:728:disable:disable UnitKind	crates/usb4-ll/src/checker.rs	728	disable	UnitKind	disable UnitKind	KILLED	
+crates/usb4-ll/src/checker.rs:699:cmp:>->>=@699:24	crates/usb4-ll/src/checker.rs	699	cmp	Cl4TxOff	>->>=@699:24	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tTxOff 150 ns + 1094 ps = 138.1 units)
+crates/usb4-ll/src/checker.rs:727:invert:invert guard@727	crates/usb4-ll/src/checker.rs	727	invert	UnitKind	invert guard@727	KILLED	
+crates/usb4-ll/src/checker.rs:739:cmp:==->!=@739:22	crates/usb4-ll/src/checker.rs	739	cmp	UnitKind	==->!=@739:22	KILLED	
+crates/usb4-ll/src/checker.rs:739:invert:invert guard@739	crates/usb4-ll/src/checker.rs	739	invert	UnitKind	invert guard@739	KILLED	
+crates/usb4-ll/src/checker.rs:732:disable:disable IllegalTrit	crates/usb4-ll/src/checker.rs	732	disable	IllegalTrit	disable IllegalTrit	KILLED	
+crates/usb4-ll/src/checker.rs:731:invert:invert guard@731	crates/usb4-ll/src/checker.rs	731	invert	IllegalTrit	invert guard@731	KILLED	
+crates/usb4-ll/src/checker.rs:777:invert:invert guard@777	crates/usb4-ll/src/checker.rs	777	invert	InitPhase4Gate	invert guard@777	KILLED	
+crates/usb4-ll/src/checker.rs:740:disable:disable UnitKind	crates/usb4-ll/src/checker.rs	740	disable	UnitKind	disable UnitKind	KILLED	
+crates/usb4-ll/src/checker.rs:778:disable:disable InitPhase4Gate	crates/usb4-ll/src/checker.rs	778	disable	InitPhase4Gate	disable InitPhase4Gate	KILLED	
+crates/usb4-ll/src/checker.rs:762:disable:disable CompPattern	crates/usb4-ll/src/checker.rs	762	disable	CompPattern	disable CompPattern	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:2->3@777:16	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	2->3@777:16	KILLED	
+crates/usb4-ll/src/checker.rs:761:invert:invert guard@761	crates/usb4-ll/src/checker.rs	761	invert	CompPattern	invert guard@761	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:1->0@777:27	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	1->0@777:27	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:1->2@777:27	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	1->2@777:27	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:2->1@777:16	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	2->1@777:16	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:2->3@777:52	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	2->3@777:52	KILLED	
+crates/usb4-ll/src/checker.rs:777:cmp:<-><=@777:13	crates/usb4-ll/src/checker.rs	777	cmp	InitPhase4Gate	<-><=@777:13	KILLED	
+crates/usb4-ll/src/checker.rs:777:cmp:<-><=@777:72	crates/usb4-ll/src/checker.rs	777	cmp	InitPhase4Gate	<-><=@777:72	KILLED	
+crates/usb4-ll/src/checker.rs:777:lit:2->1@777:52	crates/usb4-ll/src/checker.rs	777	lit	InitPhase4Gate	2->1@777:52	KILLED	
+crates/usb4-ll/src/checker.rs:825:disable:disable SyncHeader	crates/usb4-ll/src/checker.rs	825	disable	SyncHeader	disable SyncHeader	KILLED	
+crates/usb4-ll/src/checker.rs:819:invert:invert guard@819	crates/usb4-ll/src/checker.rs	819	invert	SyncHeader	invert guard@819	KILLED	
+crates/usb4-ll/src/checker.rs:819:cmp:==->!=@819:18	crates/usb4-ll/src/checker.rs	819	cmp	SyncHeader	==->!=@819:18	KILLED	
+crates/usb4-ll/src/checker.rs:824:invert:invert guard@824	crates/usb4-ll/src/checker.rs	824	invert	SyncHeader	invert guard@824	KILLED	
+crates/usb4-ll/src/checker.rs:832:disable:disable UnitKind	crates/usb4-ll/src/checker.rs	832	disable	UnitKind	disable UnitKind	KILLED	
+crates/usb4-ll/src/checker.rs:831:cmp:!=->==@831:19	crates/usb4-ll/src/checker.rs	831	cmp	UnitKind	!=->==@831:19	KILLED	
+crates/usb4-ll/src/checker.rs:831:invert:invert guard@831	crates/usb4-ll/src/checker.rs	831	invert	UnitKind	invert guard@831	KILLED	
+crates/usb4-ll/src/checker.rs:829:invert:invert guard@829	crates/usb4-ll/src/checker.rs	829	invert	FecStart23,UnitKind	invert guard@829	KILLED	
+crates/usb4-ll/src/checker.rs:777:cmp:<-><=@777:24	crates/usb4-ll/src/checker.rs	777	cmp	InitPhase4Gate	<-><=@777:24	KILLED	
+crates/usb4-ll/src/checker.rs:839:disable:disable FecStart23	crates/usb4-ll/src/checker.rs	839	disable	FecStart23	disable FecStart23	KILLED	
+crates/usb4-ll/src/checker.rs:829:cmp:==->!=@829:18	crates/usb4-ll/src/checker.rs	829	cmp	FecStart23,UnitKind	==->!=@829:18	KILLED	
+crates/usb4-ll/src/checker.rs:838:logic:||->&&@838:19	crates/usb4-ll/src/checker.rs	838	logic	FecStart23	||->&&@838:19	KILLED	
+crates/usb4-ll/src/checker.rs:838:invert:invert guard@838	crates/usb4-ll/src/checker.rs	838	invert	FecStart23	invert guard@838	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:2->1@837:34	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	2->1@837:34	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:2->3@837:34	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	2->3@837:34	KILLED	
+crates/usb4-ll/src/checker.rs:777:logic:||->&&@777:18	crates/usb4-ll/src/checker.rs	777	logic	InitPhase4Gate	||->&&@777:18	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->2@837:74	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->2@837:74	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->0@837:74	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->0@837:74	KILLED	
+crates/usb4-ll/src/checker.rs:777:logic:||->&&@777:29	crates/usb4-ll/src/checker.rs	777	logic	InitPhase4Gate	||->&&@777:29	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->2@837:152	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->2@837:152	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->0@837:152	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->0@837:152	KILLED	
+crates/usb4-ll/src/checker.rs:837:cmp:==->!=@837:31	crates/usb4-ll/src/checker.rs	837	cmp	FecStart23	==->!=@837:31	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->0@837:56	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->0@837:56	EQUIVALENT	slos2_full >= 1 is implied by slos_n == len - 1 (same reason)
+crates/usb4-ll/src/checker.rs:837:cmp:==->!=@837:71	crates/usb4-ll/src/checker.rs	837	cmp	FecStart23	==->!=@837:71	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->2@837:56	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->2@837:56	KILLED	
+crates/usb4-ll/src/checker.rs:837:cmp:==->!=@837:130	crates/usb4-ll/src/checker.rs	837	cmp	FecStart23	==->!=@837:130	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->0@837:113	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->0@837:113	EQUIVALENT	slos1_full >= 1 is implied by slos_n == len - 1: the counter is incremented exactly when the last Symbol of a SLOS arrives
+crates/usb4-ll/src/checker.rs:837:logic:&&->||@837:36	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	&&->||@837:36	KILLED	
+crates/usb4-ll/src/checker.rs:837:logic:||->&&@837:59	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	||->&&@837:59	KILLED	
+crates/usb4-ll/src/checker.rs:837:logic:&&->||@837:76	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	&&->||@837:76	KILLED	
+crates/usb4-ll/src/checker.rs:837:logic:&&->||@837:93	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	&&->||@837:93	KILLED	
+crates/usb4-ll/src/checker.rs:837:cmp:>=->>@837:53	crates/usb4-ll/src/checker.rs	837	cmp	FecStart23	>=->>@837:53	KILLED	
+crates/usb4-ll/src/checker.rs:837:logic:&&->||@837:117	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	&&->||@837:117	KILLED	
+crates/usb4-ll/src/checker.rs:837:logic:&&->||@837:155	crates/usb4-ll/src/checker.rs	837	logic	FecStart23	&&->||@837:155	KILLED	
+crates/usb4-ll/src/checker.rs:885:invert:invert guard@885	crates/usb4-ll/src/checker.rs	885	invert	SlosContent	invert guard@885	KILLED	
+crates/usb4-ll/src/checker.rs:889:disable:disable TrainLock1	crates/usb4-ll/src/checker.rs	889	disable	TrainLock1	disable TrainLock1	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:1->2@888:39	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	1->2@888:39	KILLED	
+crates/usb4-ll/src/checker.rs:888:invert:invert guard@888	crates/usb4-ll/src/checker.rs	888	invert	TrainLock1	invert guard@888	KILLED	
+crates/usb4-ll/src/checker.rs:837:lit:1->2@837:113	crates/usb4-ll/src/checker.rs	837	lit	FecStart23	1->2@837:113	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:1->0@888:39	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	1->0@888:39	KILLED	
+crates/usb4-ll/src/checker.rs:837:cmp:>=->>@837:110	crates/usb4-ll/src/checker.rs	837	cmp	FecStart23	>=->>@837:110	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:2->3@888:49	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	2->3@888:49	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:0->1@888:59	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	0->1@888:59	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:2->1@888:77	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	2->1@888:77	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:2->1@888:49	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	2->1@888:49	KILLED	
+crates/usb4-ll/src/checker.rs:888:cmp:==->!=@888:36	crates/usb4-ll/src/checker.rs	888	cmp	TrainLock1	==->!=@888:36	KILLED	
+crates/usb4-ll/src/checker.rs:888:cmp:<-><=@888:46	crates/usb4-ll/src/checker.rs	888	cmp	TrainLock1	<-><=@888:46	KILLED	
+crates/usb4-ll/src/checker.rs:888:cmp:!=->==@888:74	crates/usb4-ll/src/checker.rs	888	cmp	TrainLock1	!=->==@888:74	KILLED	
+crates/usb4-ll/src/checker.rs:888:cmp:==->!=@888:56	crates/usb4-ll/src/checker.rs	888	cmp	TrainLock1	==->!=@888:56	KILLED	
+crates/usb4-ll/src/checker.rs:888:logic:&&->||@888:23	crates/usb4-ll/src/checker.rs	888	logic	TrainLock1	&&->||@888:23	KILLED	
+crates/usb4-ll/src/checker.rs:888:logic:&&->||@888:41	crates/usb4-ll/src/checker.rs	888	logic	TrainLock1	&&->||@888:41	KILLED	
+crates/usb4-ll/src/checker.rs:892:disable:disable TrainOrder	crates/usb4-ll/src/checker.rs	892	disable	TrainOrder	disable TrainOrder	KILLED	
+crates/usb4-ll/src/checker.rs:888:logic:&&->||@888:61	crates/usb4-ll/src/checker.rs	888	logic	TrainLock1	&&->||@888:61	KILLED	
+crates/usb4-ll/src/checker.rs:888:logic:&&->||@888:51	crates/usb4-ll/src/checker.rs	888	logic	TrainLock1	&&->||@888:51	KILLED	
+crates/usb4-ll/src/checker.rs:891:invert:invert guard@891	crates/usb4-ll/src/checker.rs	891	invert	TrainOrder	invert guard@891	KILLED	
+crates/usb4-ll/src/checker.rs:891:lit:0->1@891:39	crates/usb4-ll/src/checker.rs	891	lit	TrainOrder	0->1@891:39	KILLED	
+crates/usb4-ll/src/checker.rs:891:logic:&&->||@891:23	crates/usb4-ll/src/checker.rs	891	logic	TrainOrder	&&->||@891:23	KILLED	
+crates/usb4-ll/src/checker.rs:901:disable:disable TsFields	crates/usb4-ll/src/checker.rs	901	disable	TsFields	disable TsFields	KILLED	
+crates/usb4-ll/src/checker.rs:900:invert:invert guard@900	crates/usb4-ll/src/checker.rs	900	invert	TsFields	invert guard@900	KILLED	
+crates/usb4-ll/src/checker.rs:891:cmp:==->!=@891:36	crates/usb4-ll/src/checker.rs	891	cmp	TrainOrder	==->!=@891:36	KILLED	
+crates/usb4-ll/src/checker.rs:900:lit:29->30@900:73	crates/usb4-ll/src/checker.rs	900	lit	TsFields	29->30@900:73	KILLED	
+crates/usb4-ll/src/checker.rs:900:lit:29->28@900:73	crates/usb4-ll/src/checker.rs	900	lit	TsFields	29->28@900:73	KILLED	
+crates/usb4-ll/src/checker.rs:886:disable:disable SlosContent	crates/usb4-ll/src/checker.rs	886	disable	SlosContent	disable SlosContent	KILLED	
+crates/usb4-ll/src/checker.rs:900:lit:7->6@900:79	crates/usb4-ll/src/checker.rs	900	lit	TsFields	7->6@900:79	KILLED	
+crates/usb4-ll/src/checker.rs:900:lit:7->8@900:79	crates/usb4-ll/src/checker.rs	900	lit	TsFields	7->8@900:79	KILLED	
+crates/usb4-ll/src/checker.rs:900:lit:0->1@900:84	crates/usb4-ll/src/checker.rs	900	lit	TsFields	0->1@900:84	KILLED	
+crates/usb4-ll/src/checker.rs:900:cmp:!=->==@900:51	crates/usb4-ll/src/checker.rs	900	cmp	TsFields	!=->==@900:51	KILLED	
+crates/usb4-ll/src/checker.rs:900:cmp:!=->==@900:36	crates/usb4-ll/src/checker.rs	900	cmp	TsFields	!=->==@900:36	KILLED	
+crates/usb4-ll/src/checker.rs:900:logic:||->&&@900:41	crates/usb4-ll/src/checker.rs	900	logic	TsFields	||->&&@900:41	KILLED	
+crates/usb4-ll/src/checker.rs:920:disable:disable Skip23	crates/usb4-ll/src/checker.rs	920	disable	Skip23	disable Skip23	KILLED	
+crates/usb4-ll/src/checker.rs:900:cmp:!=->==@900:81	crates/usb4-ll/src/checker.rs	900	cmp	TsFields	!=->==@900:81	KILLED	
+crates/usb4-ll/src/checker.rs:900:logic:||->&&@900:62	crates/usb4-ll/src/checker.rs	900	logic	TsFields	||->&&@900:62	KILLED	
+crates/usb4-ll/src/checker.rs:919:invert:invert guard@919	crates/usb4-ll/src/checker.rs	919	invert	Skip23	invert guard@919	KILLED	
+crates/usb4-ll/src/checker.rs:919:lit:1->2@919:38	crates/usb4-ll/src/checker.rs	919	lit	Skip23	1->2@919:38	KILLED	
+crates/usb4-ll/src/checker.rs:919:lit:2->3@919:54	crates/usb4-ll/src/checker.rs	919	lit	Skip23	2->3@919:54	KILLED	
+crates/usb4-ll/src/checker.rs:919:lit:2->1@919:54	crates/usb4-ll/src/checker.rs	919	lit	Skip23	2->1@919:54	KILLED	
+crates/usb4-ll/src/checker.rs:919:lit:1->0@919:38	crates/usb4-ll/src/checker.rs	919	lit	Skip23	1->0@919:38	KILLED	
+crates/usb4-ll/src/checker.rs:919:cmp:==->!=@919:35	crates/usb4-ll/src/checker.rs	919	cmp	Skip23	==->!=@919:35	KILLED	
+crates/usb4-ll/src/checker.rs:919:logic:||->&&@919:40	crates/usb4-ll/src/checker.rs	919	logic	Skip23	||->&&@919:40	KILLED	
+crates/usb4-ll/src/checker.rs:919:cmp:==->!=@919:51	crates/usb4-ll/src/checker.rs	919	cmp	Skip23	==->!=@919:51	KILLED	
+crates/usb4-ll/src/checker.rs:928:invert:invert guard@928	crates/usb4-ll/src/checker.rs	928	invert	DeskewSend	invert guard@928	KILLED	
+crates/usb4-ll/src/checker.rs:929:disable:disable DeskewSend	crates/usb4-ll/src/checker.rs	929	disable	DeskewSend	disable DeskewSend	KILLED	
+crates/usb4-ll/src/checker.rs:926:lit:2->1@926:53	crates/usb4-ll/src/checker.rs	926	lit	DeskewSend	2->1@926:53	KILLED	
+crates/usb4-ll/src/checker.rs:928:cmp:>->>=@928:31	crates/usb4-ll/src/checker.rs	928	cmp	DeskewSend	>->>=@928:31	KILLED	
+crates/usb4-ll/src/checker.rs:926:lit:2->3@926:53	crates/usb4-ll/src/checker.rs	926	lit	DeskewSend	2->3@926:53	KILLED	
+crates/usb4-ll/src/checker.rs:926:lit:1->0@926:64	crates/usb4-ll/src/checker.rs	926	lit	DeskewSend	1->0@926:64	KILLED	
+crates/usb4-ll/src/checker.rs:926:cmp:==->!=@926:40	crates/usb4-ll/src/checker.rs	926	cmp	DeskewSend	==->!=@926:40	KILLED	
+crates/usb4-ll/src/checker.rs:926:lit:1->2@926:64	crates/usb4-ll/src/checker.rs	926	lit	DeskewSend	1->2@926:64	KILLED	
+crates/usb4-ll/src/checker.rs:938:invert:invert guard@938	crates/usb4-ll/src/checker.rs	938	invert	TsFields	invert guard@938	KILLED	
+crates/usb4-ll/src/checker.rs:888:lit:2->3@888:77	crates/usb4-ll/src/checker.rs	888	lit	TrainLock1	2->3@888:77	EQUIVALENT	prev_mode != 2 is implied by prev_mode == 1 in the same conjunction
+crates/usb4-ll/src/checker.rs:938:logic:&&->||@938:49	crates/usb4-ll/src/checker.rs	938	logic	TsFields	&&->||@938:49	KILLED	
+crates/usb4-ll/src/checker.rs:938:cmp:==->!=@938:58	crates/usb4-ll/src/checker.rs	938	cmp	TsFields	==->!=@938:58	KILLED	
+crates/usb4-ll/src/checker.rs:939:disable:disable TsFields	crates/usb4-ll/src/checker.rs	939	disable	TsFields	disable TsFields	KILLED	
+crates/usb4-ll/src/checker.rs:938:logic:||->&&@938:71	crates/usb4-ll/src/checker.rs	938	logic	TsFields	||->&&@938:71	KILLED	
+crates/usb4-ll/src/checker.rs:938:cmp:==->!=@938:79	crates/usb4-ll/src/checker.rs	938	cmp	TsFields	==->!=@938:79	KILLED	
+crates/usb4-ll/src/checker.rs:937:lit:10->11@937:35	crates/usb4-ll/src/checker.rs	937	lit	TsFields	10->11@937:35	KILLED	
+crates/usb4-ll/src/checker.rs:941:disable:disable OsContent	crates/usb4-ll/src/checker.rs	941	disable	OsContent	disable OsContent	KILLED	
+crates/usb4-ll/src/checker.rs:957:disable:disable DeskewSend	crates/usb4-ll/src/checker.rs	957	disable	DeskewSend	disable DeskewSend	KILLED	
+crates/usb4-ll/src/checker.rs:968:disable:disable StartOfData23	crates/usb4-ll/src/checker.rs	968	disable	StartOfData23	disable StartOfData23	KILLED	
+crates/usb4-ll/src/checker.rs:954:invert:invert guard@954	crates/usb4-ll/src/checker.rs	954	invert	DeskewSend	invert guard@954	KILLED	
+crates/usb4-ll/src/checker.rs:967:invert:invert guard@967	crates/usb4-ll/src/checker.rs	967	invert	StartOfData23	invert guard@967	KILLED	
+crates/usb4-ll/src/checker.rs:937:lit:10->9@937:35	crates/usb4-ll/src/checker.rs	937	lit	TsFields	10->9@937:35	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:2->1@966:95	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	2->1@966:95	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->5@966:108	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->5@966:108	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:2->3@966:95	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	2->3@966:95	KILLED	
+crates/usb4-ll/src/checker.rs:937:lit:0x3F->64@937:41	crates/usb4-ll/src/checker.rs	937	lit	TsFields	0x3F->64@937:41	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->3@966:108	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->3@966:108	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->5@966:130	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->5@966:130	KILLED	
+crates/usb4-ll/src/checker.rs:937:lit:0x3F->62@937:41	crates/usb4-ll/src/checker.rs	937	lit	TsFields	0x3F->62@937:41	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->5@966:171	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->5@966:171	KILLED	
+crates/usb4-ll/src/checker.rs:966:cmp:==->!=@966:143	crates/usb4-ll/src/checker.rs	966	cmp	StartOfData23	==->!=@966:143	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->3@966:130	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->3@966:130	KILLED	
+crates/usb4-ll/src/checker.rs:966:cmp:==->!=@966:79	crates/usb4-ll/src/checker.rs	966	cmp	StartOfData23	==->!=@966:79	KILLED	
+crates/usb4-ll/src/checker.rs:966:cmp:<-><=@966:168	crates/usb4-ll/src/checker.rs	966	cmp	StartOfData23	<-><=@966:168	KILLED	
+crates/usb4-ll/src/checker.rs:966:logic:||->&&@966:158	crates/usb4-ll/src/checker.rs	966	logic	StartOfData23	||->&&@966:158	KILLED	
+crates/usb4-ll/src/checker.rs:965:cmp:>->>=@965:60	crates/usb4-ll/src/checker.rs	965	cmp	StartOfData23	>->>=@965:60	KILLED	
+crates/usb4-ll/src/checker.rs:960:invert:invert guard@960	crates/usb4-ll/src/checker.rs	960	invert	StartOfData23	invert guard@960	KILLED	
+crates/usb4-ll/src/checker.rs:964:invert:invert guard@964	crates/usb4-ll/src/checker.rs	964	invert	StartOfData23	invert guard@964	KILLED	
+crates/usb4-ll/src/checker.rs:983:disable:disable TrainTs2Count	crates/usb4-ll/src/checker.rs	983	disable	TrainTs2Count	disable TrainTs2Count	KILLED	
+crates/usb4-ll/src/checker.rs:981:cmp:<-><=@981:21	crates/usb4-ll/src/checker.rs	981	cmp	TrainTs2Count	<-><=@981:21	KILLED	
+crates/usb4-ll/src/checker.rs:981:invert:invert guard@981	crates/usb4-ll/src/checker.rs	981	invert	TrainTs2Count	invert guard@981	KILLED	
+crates/usb4-ll/src/checker.rs:979:lit:4->3@979:19	crates/usb4-ll/src/checker.rs	979	lit	TrainTs2Count	4->3@979:19	KILLED	
+crates/usb4-ll/src/checker.rs:966:lit:4->3@966:171	crates/usb4-ll/src/checker.rs	966	lit	StartOfData23	4->3@966:171	EQUIVALENT	a Data Symbol carries 8 or 16 bytes, always a whole number of 4-byte chunks: c.len() < 4 is never true
+crates/usb4-ll/src/checker.rs:979:invert:invert guard@979	crates/usb4-ll/src/checker.rs	979	invert	TrainTs2Count	invert guard@979	KILLED	
+crates/usb4-ll/src/checker.rs:997:disable:disable TrainLock2	crates/usb4-ll/src/checker.rs	997	disable	TrainLock2	disable TrainLock2	KILLED	
+crates/usb4-ll/src/checker.rs:979:lit:4->5@979:19	crates/usb4-ll/src/checker.rs	979	lit	TrainTs2Count	4->5@979:19	KILLED	
+crates/usb4-ll/src/checker.rs:979:cmp:==->!=@979:16	crates/usb4-ll/src/checker.rs	979	cmp	TrainTs2Count	==->!=@979:16	KILLED	
+crates/usb4-ll/src/checker.rs:996:invert:invert guard@996	crates/usb4-ll/src/checker.rs	996	invert	TrainLock2	invert guard@996	KILLED	
+crates/usb4-ll/src/checker.rs:996:lit:2->3@996:27	crates/usb4-ll/src/checker.rs	996	lit	TrainLock2	2->3@996:27	KILLED	
+crates/usb4-ll/src/checker.rs:996:cmp:<-><=@996:24	crates/usb4-ll/src/checker.rs	996	cmp	TrainLock2	<-><=@996:24	KILLED	
+crates/usb4-ll/src/checker.rs:996:lit:2->1@996:27	crates/usb4-ll/src/checker.rs	996	lit	TrainLock2	2->1@996:27	KILLED	
+crates/usb4-ll/src/checker.rs:994:invert:invert guard@994	crates/usb4-ll/src/checker.rs	994	invert	TrainLock2	invert guard@994	KILLED	
+crates/usb4-ll/src/checker.rs:994:lit:2->3@994:27	crates/usb4-ll/src/checker.rs	994	lit	TrainLock2	2->3@994:27	KILLED	
+crates/usb4-ll/src/checker.rs:994:lit:2->1@994:27	crates/usb4-ll/src/checker.rs	994	lit	TrainLock2	2->1@994:27	KILLED	
+crates/usb4-ll/src/checker.rs:992:invert:invert guard@992	crates/usb4-ll/src/checker.rs	992	invert	FecStart23,TrainLock2,TrainOrder	invert guard@992	KILLED	
+crates/usb4-ll/src/checker.rs:994:cmp:==->!=@994:24	crates/usb4-ll/src/checker.rs	994	cmp	TrainLock2	==->!=@994:24	KILLED	
+crates/usb4-ll/src/checker.rs:992:lit:3->4@992:23	crates/usb4-ll/src/checker.rs	992	lit	FecStart23,TrainLock2,TrainOrder	3->4@992:23	KILLED	
+crates/usb4-ll/src/checker.rs:992:lit:3->2@992:23	crates/usb4-ll/src/checker.rs	992	lit	FecStart23,TrainLock2,TrainOrder	3->2@992:23	KILLED	
+crates/usb4-ll/src/checker.rs:979:logic:&&->||@979:21	crates/usb4-ll/src/checker.rs	979	logic	TrainTs2Count	&&->||@979:21	KILLED	
+crates/usb4-ll/src/checker.rs:992:cmp:!=->==@992:20	crates/usb4-ll/src/checker.rs	992	cmp	FecStart23,TrainLock2,TrainOrder	!=->==@992:20	KILLED	
+crates/usb4-ll/src/checker.rs:991:invert:invert guard@991	crates/usb4-ll/src/checker.rs	991	invert	FecStart23,TrainLock2,TrainOrder	invert guard@991	KILLED	
+crates/usb4-ll/src/checker.rs:1000:disable:disable TrainOrder	crates/usb4-ll/src/checker.rs	1000	disable	TrainOrder	disable TrainOrder	KILLED	
+crates/usb4-ll/src/checker.rs:999:invert:invert guard@999	crates/usb4-ll/src/checker.rs	999	invert	TrainOrder	invert guard@999	KILLED	
+crates/usb4-ll/src/checker.rs:965:lit:0->1@965:63	crates/usb4-ll/src/checker.rs	965	lit	StartOfData23	0->1@965:63	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:4->5@999:62	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	4->5@999:62	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:4->3@999:62	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	4->3@999:62	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:0->1@999:47	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	0->1@999:47	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:1->2@999:34	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	1->2@999:34	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:1->0@999:34	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	1->0@999:34	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:5->6@999:75	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	5->6@999:75	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:31	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:31	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:0->1@999:101	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	0->1@999:101	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:59	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:59	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:44	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:44	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:5->4@999:75	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	5->4@999:75	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:98	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:98	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:6->5@999:88	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	6->5@999:88	KILLED	
+crates/usb4-ll/src/checker.rs:999:lit:6->7@999:88	crates/usb4-ll/src/checker.rs	999	lit	TrainOrder	6->7@999:88	KILLED	
+crates/usb4-ll/src/checker.rs:999:logic:||->&&@999:49	crates/usb4-ll/src/checker.rs	999	logic	TrainOrder	||->&&@999:49	KILLED	
+crates/usb4-ll/src/checker.rs:999:logic:||->&&@999:64	crates/usb4-ll/src/checker.rs	999	logic	TrainOrder	||->&&@999:64	KILLED	
+crates/usb4-ll/src/checker.rs:999:logic:&&->||@999:91	crates/usb4-ll/src/checker.rs	999	logic	TrainOrder	&&->||@999:91	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:85	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:85	KILLED	
+crates/usb4-ll/src/checker.rs:1004:invert:invert guard@1004	crates/usb4-ll/src/checker.rs	1004	invert	FecStart23	invert guard@1004	KILLED	
+crates/usb4-ll/src/checker.rs:999:cmp:==->!=@999:72	crates/usb4-ll/src/checker.rs	999	cmp	TrainOrder	==->!=@999:72	KILLED	
+crates/usb4-ll/src/checker.rs:1003:lit:4->5@1003:81	crates/usb4-ll/src/checker.rs	1003	lit	FecStart23	4->5@1003:81	KILLED	
+crates/usb4-ll/src/checker.rs:1003:lit:4->3@1003:81	crates/usb4-ll/src/checker.rs	1003	lit	FecStart23	4->3@1003:81	KILLED	
+crates/usb4-ll/src/checker.rs:1003:lit:0->1@1003:86	crates/usb4-ll/src/checker.rs	1003	lit	FecStart23	0->1@1003:86	KILLED	
+crates/usb4-ll/src/checker.rs:1003:cmp:!=->==@1003:83	crates/usb4-ll/src/checker.rs	1003	cmp	FecStart23	!=->==@1003:83	KILLED	
+crates/usb4-ll/src/checker.rs:1002:invert:invert guard@1002	crates/usb4-ll/src/checker.rs	1002	invert	FecStart23	invert guard@1002	KILLED	
+crates/usb4-ll/src/checker.rs:999:logic:||->&&@999:77	crates/usb4-ll/src/checker.rs	999	logic	TrainOrder	||->&&@999:77	KILLED	
+crates/usb4-ll/src/checker.rs:999:logic:||->&&@999:36	crates/usb4-ll/src/checker.rs	999	logic	TrainOrder	||->&&@999:36	KILLED	
+crates/usb4-ll/src/checker.rs:1005:disable:disable FecStart23	crates/usb4-ll/src/checker.rs	1005	disable	FecStart23	disable FecStart23	KILLED	
+crates/usb4-ll/src/checker.rs:1022:disable:disable TrainTs1Count	crates/usb4-ll/src/checker.rs	1022	disable	TrainTs1Count	disable TrainTs1Count	KILLED	
+crates/usb4-ll/src/checker.rs:1002:logic:&&->||@1002:47	crates/usb4-ll/src/checker.rs	1002	logic	FecStart23	&&->||@1002:47	KILLED	
+crates/usb4-ll/src/checker.rs:1021:invert:invert guard@1021	crates/usb4-ll/src/checker.rs	1021	invert	TrainTs1Count	invert guard@1021	KILLED	
+crates/usb4-ll/src/checker.rs:1021:cmp:<-><=@1021:24	crates/usb4-ll/src/checker.rs	1021	cmp	TrainTs1Count	<-><=@1021:24	KILLED	
+crates/usb4-ll/src/checker.rs:1019:invert:invert guard@1019	crates/usb4-ll/src/checker.rs	1019	invert	TrainTs1Count	invert guard@1019	KILLED	
+crates/usb4-ll/src/checker.rs:1019:lit:3->4@1019:27	crates/usb4-ll/src/checker.rs	1019	lit	TrainTs1Count	3->4@1019:27	KILLED	
+crates/usb4-ll/src/checker.rs:1002:lit:2->1@1002:58	crates/usb4-ll/src/checker.rs	1002	lit	FecStart23	2->1@1002:58	KILLED	
+crates/usb4-ll/src/checker.rs:1019:lit:3->2@1019:27	crates/usb4-ll/src/checker.rs	1019	lit	TrainTs1Count	3->2@1019:27	KILLED	
+crates/usb4-ll/src/checker.rs:1018:invert:invert guard@1018	crates/usb4-ll/src/checker.rs	1018	invert	TrainOrder,TrainTs1Count	invert guard@1018	KILLED	
+crates/usb4-ll/src/checker.rs:1019:cmp:==->!=@1019:24	crates/usb4-ll/src/checker.rs	1019	cmp	TrainTs1Count	==->!=@1019:24	KILLED	
+crates/usb4-ll/src/checker.rs:1018:lit:4->5@1018:23	crates/usb4-ll/src/checker.rs	1018	lit	TrainOrder,TrainTs1Count	4->5@1018:23	KILLED	
+crates/usb4-ll/src/checker.rs:1018:lit:4->3@1018:23	crates/usb4-ll/src/checker.rs	1018	lit	TrainOrder,TrainTs1Count	4->3@1018:23	KILLED	
+crates/usb4-ll/src/checker.rs:1025:disable:disable TrainOrder	crates/usb4-ll/src/checker.rs	1025	disable	TrainOrder	disable TrainOrder	KILLED	
+crates/usb4-ll/src/checker.rs:1002:lit:2->3@1002:58	crates/usb4-ll/src/checker.rs	1002	lit	FecStart23	2->3@1002:58	KILLED	
+crates/usb4-ll/src/checker.rs:1018:cmp:!=->==@1018:20	crates/usb4-ll/src/checker.rs	1018	cmp	TrainOrder,TrainTs1Count	!=->==@1018:20	KILLED	
+crates/usb4-ll/src/checker.rs:1024:invert:invert guard@1024	crates/usb4-ll/src/checker.rs	1024	invert	TrainOrder	invert guard@1024	KILLED	
+crates/usb4-ll/src/checker.rs:1002:cmp:==->!=@1002:55	crates/usb4-ll/src/checker.rs	1002	cmp	FecStart23	==->!=@1002:55	KILLED	
+crates/usb4-ll/src/checker.rs:1024:lit:2->3@1024:34	crates/usb4-ll/src/checker.rs	1024	lit	TrainOrder	2->3@1024:34	KILLED	
+crates/usb4-ll/src/checker.rs:1024:lit:2->1@1024:34	crates/usb4-ll/src/checker.rs	1024	lit	TrainOrder	2->1@1024:34	KILLED	
+crates/usb4-ll/src/checker.rs:1024:cmp:==->!=@1024:31	crates/usb4-ll/src/checker.rs	1024	cmp	TrainOrder	==->!=@1024:31	KILLED	
+crates/usb4-ll/src/checker.rs:1024:lit:0->1@1024:92	crates/usb4-ll/src/checker.rs	1024	lit	TrainOrder	0->1@1024:92	KILLED	
+crates/usb4-ll/src/checker.rs:1024:cmp:==->!=@1024:45	crates/usb4-ll/src/checker.rs	1024	cmp	TrainOrder	==->!=@1024:45	KILLED	
+crates/usb4-ll/src/checker.rs:1024:cmp:==->!=@1024:89	crates/usb4-ll/src/checker.rs	1024	cmp	TrainOrder	==->!=@1024:89	KILLED	
+crates/usb4-ll/src/checker.rs:1024:logic:||->&&@1024:36	crates/usb4-ll/src/checker.rs	1024	logic	TrainOrder	||->&&@1024:36	KILLED	
+crates/usb4-ll/src/checker.rs:1024:logic:&&->||@1024:50	crates/usb4-ll/src/checker.rs	1024	logic	TrainOrder	&&->||@1024:50	KILLED	
+crates/usb4-ll/src/checker.rs:1059:invert:invert guard@1059	crates/usb4-ll/src/checker.rs	1059	invert	LfpsShape	invert guard@1059	KILLED	
+crates/usb4-ll/src/checker.rs:1024:lit:1->0@1024:48	crates/usb4-ll/src/checker.rs	1024	lit	TrainOrder	1->0@1024:48	KILLED	
+crates/usb4-ll/src/checker.rs:1024:lit:1->2@1024:48	crates/usb4-ll/src/checker.rs	1024	lit	TrainOrder	1->2@1024:48	KILLED	
+crates/usb4-ll/src/checker.rs:1024:logic:||->&&@1024:81	crates/usb4-ll/src/checker.rs	1024	logic	TrainOrder	||->&&@1024:81	KILLED	
+crates/usb4-ll/src/checker.rs:1060:disable:disable LfpsShape	crates/usb4-ll/src/checker.rs	1060	disable	LfpsShape	disable LfpsShape	KILLED	
+crates/usb4-ll/src/checker.rs:1059:cmp:<-><=@1059:35	crates/usb4-ll/src/checker.rs	1059	cmp	LfpsShape	<-><=@1059:35	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tPeriodMin 20 ns = 18.28 units)
+crates/usb4-ll/src/checker.rs:1059:cmp:>->>=@1059:52	crates/usb4-ll/src/checker.rs	1059	cmp	LfpsShape	>->>=@1059:52	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tPeriodMax 80 ns = 73.1 units)
+crates/usb4-ll/src/checker.rs:1059:cmp:>->>=@1059:97	crates/usb4-ll/src/checker.rs	1059	cmp	LfpsShape	>->>=@1059:97	KILLED	
+crates/usb4-ll/src/checker.rs:1059:logic:||->&&@1059:90	crates/usb4-ll/src/checker.rs	1059	logic	LfpsShape	||->&&@1059:90	KILLED	
+crates/usb4-ll/src/checker.rs:1059:logic:||->&&@1059:43	crates/usb4-ll/src/checker.rs	1059	logic	LfpsShape	||->&&@1059:43	KILLED	
+crates/usb4-ll/src/checker.rs:1059:cmp:<-><=@1059:79	crates/usb4-ll/src/checker.rs	1059	cmp	LfpsShape	<-><=@1059:79	KILLED	
+crates/usb4-ll/src/checker.rs:1059:logic:||->&&@1059:66	crates/usb4-ll/src/checker.rs	1059	logic	LfpsShape	||->&&@1059:66	KILLED	
+crates/usb4-ll/src/checker.rs:1052:invert:invert guard@1052	crates/usb4-ll/src/checker.rs	1052	invert	LfpsShape	invert guard@1052	KILLED	
+crates/usb4-ll/src/checker.rs:1052:lit:0->1@1052:37	crates/usb4-ll/src/checker.rs	1052	lit	LfpsShape	0->1@1052:37	KILLED	
+crates/usb4-ll/src/checker.rs:1052:cmp:!=->==@1052:34	crates/usb4-ll/src/checker.rs	1052	cmp	LfpsShape	!=->==@1052:34	KILLED	
+crates/usb4-ll/src/checker.rs:1058:lit:100->99@1058:63	crates/usb4-ll/src/checker.rs	1058	lit	LfpsShape	100->99@1058:63	KILLED	
+crates/usb4-ll/src/checker.rs:1058:lit:100->101@1058:63	crates/usb4-ll/src/checker.rs	1058	lit	LfpsShape	100->101@1058:63	KILLED	
+crates/usb4-ll/src/checker.rs:1049:invert:invert guard@1049	crates/usb4-ll/src/checker.rs	1049	invert	LfpsShape	invert guard@1049	KILLED	
+crates/usb4-ll/src/checker.rs:1049:cmp:!=->==@1049:15	crates/usb4-ll/src/checker.rs	1049	cmp	LfpsShape	!=->==@1049:15	KILLED	
+crates/usb4-ll/src/checker.rs:1073:invert:invert guard@1073	crates/usb4-ll/src/checker.rs	1073	invert	InitLfpsHandshake	invert guard@1073	KILLED	
+crates/usb4-ll/src/checker.rs:1057:lit:100->101@1057:63	crates/usb4-ll/src/checker.rs	1057	lit	LfpsShape	100->101@1057:63	KILLED	
+crates/usb4-ll/src/checker.rs:1057:lit:100->99@1057:63	crates/usb4-ll/src/checker.rs	1057	lit	LfpsShape	100->99@1057:63	KILLED	
+crates/usb4-ll/src/checker.rs:1073:cmp:==->!=@1073:33	crates/usb4-ll/src/checker.rs	1073	cmp	InitLfpsHandshake	==->!=@1073:33	KILLED	
+crates/usb4-ll/src/checker.rs:1075:disable:disable InitLfpsHandshake	crates/usb4-ll/src/checker.rs	1075	disable	InitLfpsHandshake	disable InitLfpsHandshake	KILLED	
+crates/usb4-ll/src/checker.rs:1073:logic:&&->||@1073:18	crates/usb4-ll/src/checker.rs	1073	logic	InitLfpsHandshake	&&->||@1073:18	KILLED	
+crates/usb4-ll/src/checker.rs:1050:invert:invert guard@1050	crates/usb4-ll/src/checker.rs	1050	invert	LfpsShape	invert guard@1050	KILLED	
+crates/usb4-ll/src/checker.rs:1073:lit:0->1@1073:16	crates/usb4-ll/src/checker.rs	1073	lit	InitLfpsHandshake	0->1@1073:16	KILLED	
+crates/usb4-ll/src/checker.rs:1073:cmp:!=->==@1073:13	crates/usb4-ll/src/checker.rs	1073	cmp	InitLfpsHandshake	!=->==@1073:13	KILLED	
+crates/usb4-ll/src/checker.rs:1091:disable:disable InitPreData	crates/usb4-ll/src/checker.rs	1091	disable	InitPreData	disable InitPreData	KILLED	
+crates/usb4-ll/src/checker.rs:1090:cmp:<-><=@1090:33	crates/usb4-ll/src/checker.rs	1090	cmp	InitPreData	<-><=@1090:33	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tPreData 80 ns = 73.1 units)
+crates/usb4-ll/src/checker.rs:1090:invert:invert guard@1090	crates/usb4-ll/src/checker.rs	1090	invert	InitPreData	invert guard@1090	KILLED	
+crates/usb4-ll/src/checker.rs:1090:cmp:>->>=@1090:58	crates/usb4-ll/src/checker.rs	1090	cmp	InitPreData	>->>=@1090:58	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tPreData 120 ns = 109.7 units)
+crates/usb4-ll/src/checker.rs:1086:invert:invert guard@1086	crates/usb4-ll/src/checker.rs	1086	invert	InitLfpsHandshake,InitPreData	invert guard@1086	KILLED	
+crates/usb4-ll/src/checker.rs:1086:lit:0->1@1086:24	crates/usb4-ll/src/checker.rs	1086	lit	InitLfpsHandshake,InitPreData	0->1@1086:24	KILLED	
+crates/usb4-ll/src/checker.rs:1090:logic:||->&&@1090:51	crates/usb4-ll/src/checker.rs	1090	logic	InitPreData	||->&&@1090:51	KILLED	
+crates/usb4-ll/src/checker.rs:1086:cmp:!=->==@1086:45	crates/usb4-ll/src/checker.rs	1086	cmp	InitLfpsHandshake,InitPreData	!=->==@1086:45	KILLED	
+crates/usb4-ll/src/checker.rs:1086:cmp:==->!=@1086:21	crates/usb4-ll/src/checker.rs	1086	cmp	InitLfpsHandshake,InitPreData	==->!=@1086:21	KILLED	
+crates/usb4-ll/src/checker.rs:1086:lit:0->1@1086:48	crates/usb4-ll/src/checker.rs	1086	lit	InitLfpsHandshake,InitPreData	0->1@1086:48	KILLED	
+crates/usb4-ll/src/checker.rs:1086:logic:&&->||@1086:26	crates/usb4-ll/src/checker.rs	1086	logic	InitLfpsHandshake,InitPreData	&&->||@1086:26	KILLED	
+crates/usb4-ll/src/checker.rs:1083:invert:invert guard@1083	crates/usb4-ll/src/checker.rs	1083	invert	InitLfpsHandshake,InitPreData	invert guard@1083	KILLED	
+crates/usb4-ll/src/checker.rs:1100:disable:disable InitLfpsHandshake	crates/usb4-ll/src/checker.rs	1100	disable	InitLfpsHandshake	disable InitLfpsHandshake	KILLED	
+crates/usb4-ll/src/checker.rs:1099:invert:invert guard@1099	crates/usb4-ll/src/checker.rs	1099	invert	InitLfpsHandshake	invert guard@1099	KILLED	
+crates/usb4-ll/src/checker.rs:1099:lit:0->1@1099:33	crates/usb4-ll/src/checker.rs	1099	lit	InitLfpsHandshake	0->1@1099:33	KILLED	
+crates/usb4-ll/src/checker.rs:1099:lit:1->0@1099:46	crates/usb4-ll/src/checker.rs	1099	lit	InitLfpsHandshake	1->0@1099:46	KILLED	
+crates/usb4-ll/src/checker.rs:1099:lit:1->2@1099:46	crates/usb4-ll/src/checker.rs	1099	lit	InitLfpsHandshake	1->2@1099:46	KILLED	
+crates/usb4-ll/src/checker.rs:1099:cmp:==->!=@1099:30	crates/usb4-ll/src/checker.rs	1099	cmp	InitLfpsHandshake	==->!=@1099:30	KILLED	
+crates/usb4-ll/src/checker.rs:1099:cmp:<-><=@1099:47	crates/usb4-ll/src/checker.rs	1099	cmp	InitLfpsHandshake	<-><=@1099:47	KILLED	
+crates/usb4-ll/src/checker.rs:1098:cmp:>=->>@1098:49	crates/usb4-ll/src/checker.rs	1098	cmp	InitLfpsHandshake	>=->>@1098:49	KILLED	
+crates/usb4-ll/src/checker.rs:1104:disable:disable InitLfpsHandshake	crates/usb4-ll/src/checker.rs	1104	disable	InitLfpsHandshake	disable InitLfpsHandshake	KILLED	
+crates/usb4-ll/src/checker.rs:1099:logic:||->&&@1099:35	crates/usb4-ll/src/checker.rs	1099	logic	InitLfpsHandshake	||->&&@1099:35	KILLED	
+crates/usb4-ll/src/checker.rs:1103:invert:invert guard@1103	crates/usb4-ll/src/checker.rs	1103	invert	InitLfpsHandshake	invert guard@1103	KILLED	
+crates/usb4-ll/src/checker.rs:1103:lit:0->1@1103:24	crates/usb4-ll/src/checker.rs	1103	lit	InitLfpsHandshake	0->1@1103:24	KILLED	
+crates/usb4-ll/src/checker.rs:1121:invert:invert guard@1121	crates/usb4-ll/src/checker.rs	1121	invert	Ts4Body	invert guard@1121	KILLED	
+crates/usb4-ll/src/checker.rs:1103:cmp:!=->==@1103:21	crates/usb4-ll/src/checker.rs	1103	cmp	InitLfpsHandshake	!=->==@1103:21	KILLED	
+crates/usb4-ll/src/checker.rs:1103:logic:&&->||@1103:26	crates/usb4-ll/src/checker.rs	1103	logic	InitLfpsHandshake	&&->||@1103:26	KILLED	
+crates/usb4-ll/src/checker.rs:1122:disable:disable Ts4Body	crates/usb4-ll/src/checker.rs	1122	disable	Ts4Body	disable Ts4Body	KILLED	
+crates/usb4-ll/src/checker.rs:1150:disable:disable Ts4Pam2	crates/usb4-ll/src/checker.rs	1150	disable	Ts4Pam2	disable Ts4Pam2	KILLED	
+crates/usb4-ll/src/checker.rs:1149:invert:invert guard@1149	crates/usb4-ll/src/checker.rs	1149	invert	Ts4Pam2	invert guard@1149	KILLED	
+crates/usb4-ll/src/checker.rs:1149:lit:1->2@1149:23	crates/usb4-ll/src/checker.rs	1149	lit	Ts4Pam2	1->2@1149:23	KILLED	
+crates/usb4-ll/src/checker.rs:1149:lit:1->0@1149:23	crates/usb4-ll/src/checker.rs	1149	lit	Ts4Pam2	1->0@1149:23	KILLED	
+crates/usb4-ll/src/checker.rs:1157:invert:invert guard@1157	crates/usb4-ll/src/checker.rs	1157	invert	Ts4Cursor	invert guard@1157	KILLED	
+crates/usb4-ll/src/checker.rs:1158:disable:disable Ts4Cursor	crates/usb4-ll/src/checker.rs	1158	disable	Ts4Cursor	disable Ts4Cursor	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:16->17@1157:20	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	16->17@1157:20	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:16->15@1157:20	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	16->15@1157:20	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:0xFFF->4096@1157:26	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	0xFFF->4096@1157:26	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:0xFFF->4094@1157:26	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	0xFFF->4094@1157:26	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:0x7E0->2015@1157:35	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	0x7E0->2015@1157:35	KILLED	
+crates/usb4-ll/src/checker.rs:1157:lit:0x7E0->2017@1157:35	crates/usb4-ll/src/checker.rs	1157	lit	Ts4Cursor	0x7E0->2017@1157:35	KILLED	
+crates/usb4-ll/src/checker.rs:1157:cmp:!=->==@1157:32	crates/usb4-ll/src/checker.rs	1157	cmp	Ts4Cursor	!=->==@1157:32	KILLED	
+crates/usb4-ll/src/checker.rs:1163:disable:disable Ts4Counter	crates/usb4-ll/src/checker.rs	1163	disable	Ts4Counter	disable Ts4Counter	KILLED	
+crates/usb4-ll/src/checker.rs:1162:invert:invert guard@1162	crates/usb4-ll/src/checker.rs	1162	invert	Ts4Counter	invert guard@1162	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:8->9@1162:20	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	8->9@1162:20	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:0xFF->256@1162:25	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	0xFF->256@1162:25	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:8->7@1162:20	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	8->7@1162:20	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:0xFF->254@1162:25	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	0xFF->254@1162:25	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:0xF0->241@1162:33	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	0xF0->241@1162:33	KILLED	
+crates/usb4-ll/src/checker.rs:1162:lit:0xF0->239@1162:33	crates/usb4-ll/src/checker.rs	1162	lit	Ts4Counter	0xF0->239@1162:33	KILLED	
+crates/usb4-ll/src/checker.rs:1162:cmp:==->!=@1162:30	crates/usb4-ll/src/checker.rs	1162	cmp	Ts4Counter	==->!=@1162:30	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:12->11@1161:31	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	12->11@1161:31	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:0xF->14@1161:37	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	0xF->14@1161:37	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:0xF->16@1161:37	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	0xF->16@1161:37	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:12->13@1161:31	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	12->13@1161:31	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:8->7@1161:51	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	8->7@1161:51	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:8->9@1161:51	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	8->9@1161:51	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:0xF->16@1161:56	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	0xF->16@1161:56	KILLED	
+crates/usb4-ll/src/checker.rs:1161:lit:0xF->14@1161:56	crates/usb4-ll/src/checker.rs	1161	lit	Ts4Counter	0xF->14@1161:56	KILLED	
+crates/usb4-ll/src/checker.rs:1165:disable:disable Ts4Counter	crates/usb4-ll/src/checker.rs	1165	disable	Ts4Counter	disable Ts4Counter	KILLED	
+crates/usb4-ll/src/checker.rs:1164:lit:0x0F->16@1164:33	crates/usb4-ll/src/checker.rs	1164	lit	Ts4Counter	0x0F->16@1164:33	KILLED	
+crates/usb4-ll/src/checker.rs:1164:invert:invert guard@1164	crates/usb4-ll/src/checker.rs	1164	invert	Ts4Counter	invert guard@1164	KILLED	
+crates/usb4-ll/src/checker.rs:1164:lit:0xFF->254@1164:25	crates/usb4-ll/src/checker.rs	1164	lit	Ts4Counter	0xFF->254@1164:25	KILLED	
+crates/usb4-ll/src/checker.rs:1164:lit:0xFF->256@1164:25	crates/usb4-ll/src/checker.rs	1164	lit	Ts4Counter	0xFF->256@1164:25	KILLED	
+crates/usb4-ll/src/checker.rs:1164:lit:0x0F->14@1164:33	crates/usb4-ll/src/checker.rs	1164	lit	Ts4Counter	0x0F->14@1164:33	KILLED	
+crates/usb4-ll/src/checker.rs:1164:cmp:!=->==@1164:30	crates/usb4-ll/src/checker.rs	1164	cmp	Ts4Counter	!=->==@1164:30	KILLED	
+crates/usb4-ll/src/checker.rs:1166:invert:invert guard@1166	crates/usb4-ll/src/checker.rs	1166	invert	Ts4Indication	invert guard@1166	KILLED	
+crates/usb4-ll/src/checker.rs:1167:disable:disable Ts4Indication	crates/usb4-ll/src/checker.rs	1167	disable	Ts4Indication	disable Ts4Indication	KILLED	
+crates/usb4-ll/src/checker.rs:1166:lit:0xF->16@1166:29	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	0xF->16@1166:29	EQUIVALENT	the mask only changes which of the two messages of the same rule (the same fields named) is printed for a header that reached this function; a header with a consistent Indication and complement and an Indication of 1 .. 6 is a valid Training Sequence and never reaches it
+crates/usb4-ll/src/checker.rs:1166:lit:1->0@1166:50	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	1->0@1166:50	KILLED	
+crates/usb4-ll/src/checker.rs:1166:lit:1->2@1166:50	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	1->2@1166:50	EQUIVALENT	an Indication of 1 with its complement is a valid TS1 and never reaches the diagnosis of an invalid header
+crates/usb4-ll/src/checker.rs:1166:lit:6->7@1166:54	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	6->7@1166:54	KILLED	
+crates/usb4-ll/src/checker.rs:1166:lit:0xF->14@1166:29	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	0xF->14@1166:29	KILLED	
+crates/usb4-ll/src/checker.rs:1166:lit:6->5@1166:54	crates/usb4-ll/src/checker.rs	1166	lit	Ts4Indication	6->5@1166:54	EQUIVALENT	an Indication of 6 with its complement is a valid TS3 and never reaches the diagnosis of an invalid header
+crates/usb4-ll/src/checker.rs:1166:cmp:!=->==@1166:20	crates/usb4-ll/src/checker.rs	1166	cmp	Ts4Indication	!=->==@1166:20	KILLED	
+crates/usb4-ll/src/checker.rs:1166:logic:||->&&@1166:34	crates/usb4-ll/src/checker.rs	1166	logic	Ts4Indication	||->&&@1166:34	KILLED	
+crates/usb4-ll/src/checker.rs:1169:disable:disable Ts4Indication	crates/usb4-ll/src/checker.rs	1169	disable	Ts4Indication	disable Ts4Indication	EQUIVALENT	the branch for a header that is none of the above is unreachable: a header with a consistent Indication of 1 .. 6 and Counter 0Fh parses as a TS; defensive code
+crates/usb4-ll/src/checker.rs:1186:disable:disable Ts4Order	crates/usb4-ll/src/checker.rs	1186	disable	Ts4Order	disable Ts4Order	KILLED	
+crates/usb4-ll/src/checker.rs:1184:lit:1->2@1184:69	crates/usb4-ll/src/checker.rs	1184	lit	Ts4Order	1->2@1184:69	KILLED	
+crates/usb4-ll/src/checker.rs:1185:invert:invert guard@1185	crates/usb4-ll/src/checker.rs	1185	invert	Ts4Order	invert guard@1185	KILLED	
+crates/usb4-ll/src/checker.rs:1184:lit:1->0@1184:69	crates/usb4-ll/src/checker.rs	1184	lit	Ts4Order	1->0@1184:69	KILLED	
+crates/usb4-ll/src/checker.rs:1184:cmp:==->!=@1184:80	crates/usb4-ll/src/checker.rs	1184	cmp	Ts4Order	==->!=@1184:80	KILLED	
+crates/usb4-ll/src/checker.rs:1184:cmp:<-><=@1184:32	crates/usb4-ll/src/checker.rs	1184	cmp	Ts4Order	<-><=@1184:32	KILLED	
+crates/usb4-ll/src/checker.rs:1184:cmp:>->>=@1184:56	crates/usb4-ll/src/checker.rs	1184	cmp	Ts4Order	>->>=@1184:56	KILLED	
+crates/usb4-ll/src/checker.rs:1184:cmp:<-><=@1184:116	crates/usb4-ll/src/checker.rs	1184	cmp	Ts4Order	<-><=@1184:116	KILLED	
+crates/usb4-ll/src/checker.rs:1184:cmp:!=->==@1184:93	crates/usb4-ll/src/checker.rs	1184	cmp	Ts4Order	!=->==@1184:93	KILLED	
+crates/usb4-ll/src/checker.rs:1184:logic:||->&&@1184:43	crates/usb4-ll/src/checker.rs	1184	logic	Ts4Order	||->&&@1184:43	KILLED	
+crates/usb4-ll/src/checker.rs:1184:logic:||->&&@1184:71	crates/usb4-ll/src/checker.rs	1184	logic	Ts4Order	||->&&@1184:71	KILLED	
+crates/usb4-ll/src/checker.rs:1184:logic:&&->||@1184:108	crates/usb4-ll/src/checker.rs	1184	logic	Ts4Order	&&->||@1184:108	KILLED	
+crates/usb4-ll/src/checker.rs:1184:logic:&&->||@1184:85	crates/usb4-ll/src/checker.rs	1184	logic	Ts4Order	&&->||@1184:85	KILLED	
+crates/usb4-ll/src/checker.rs:1188:invert:invert guard@1188	crates/usb4-ll/src/checker.rs	1188	invert	Ts4Order	invert guard@1188	KILLED	
+crates/usb4-ll/src/checker.rs:1189:disable:disable Ts4Order	crates/usb4-ll/src/checker.rs	1189	disable	Ts4Order	disable Ts4Order	KILLED	
+crates/usb4-ll/src/checker.rs:1188:cmp:!=->==@1188:23	crates/usb4-ll/src/checker.rs	1188	cmp	Ts4Order	!=->==@1188:23	KILLED	
+crates/usb4-ll/src/checker.rs:1188:logic:&&->||@1188:38	crates/usb4-ll/src/checker.rs	1188	logic	Ts4Order	&&->||@1188:38	KILLED	
+crates/usb4-ll/src/checker.rs:1188:lit:0->1@1188:65	crates/usb4-ll/src/checker.rs	1188	lit	Ts4Order	0->1@1188:65	KILLED	
+crates/usb4-ll/src/checker.rs:1202:disable:disable Ts4Count	crates/usb4-ll/src/checker.rs	1202	disable	Ts4Count	disable Ts4Count	KILLED	
+crates/usb4-ll/src/checker.rs:1188:cmp:==->!=@1188:62	crates/usb4-ll/src/checker.rs	1188	cmp	Ts4Order	==->!=@1188:62	KILLED	
+crates/usb4-ll/src/checker.rs:1201:cmp:<-><=@1201:22	crates/usb4-ll/src/checker.rs	1201	cmp	Ts4Count	<-><=@1201:22	KILLED	
+crates/usb4-ll/src/checker.rs:1201:invert:invert guard@1201	crates/usb4-ll/src/checker.rs	1201	invert	Ts4Count	invert guard@1201	KILLED	
+crates/usb4-ll/src/checker.rs:1193:invert:invert guard@1193	crates/usb4-ll/src/checker.rs	1193	invert	Ts4Count	invert guard@1193	KILLED	
+crates/usb4-ll/src/checker.rs:1193:cmp:!=->==@1193:17	crates/usb4-ll/src/checker.rs	1193	cmp	Ts4Count	!=->==@1193:17	KILLED	
+crates/usb4-ll/src/checker.rs:1237:invert:invert guard@1237	crates/usb4-ll/src/checker.rs	1237	invert	Ts4Seq	invert guard@1237	KILLED	
+crates/usb4-ll/src/checker.rs:1237:lit:0->1@1237:22	crates/usb4-ll/src/checker.rs	1237	lit	Ts4Seq	0->1@1237:22	KILLED	
+crates/usb4-ll/src/checker.rs:1238:disable:disable Ts4Seq	crates/usb4-ll/src/checker.rs	1238	disable	Ts4Seq	disable Ts4Seq	KILLED	
+crates/usb4-ll/src/checker.rs:1234:invert:invert guard@1234	crates/usb4-ll/src/checker.rs	1234	invert	Ts4Seq	invert guard@1234	KILLED	
+crates/usb4-ll/src/checker.rs:1237:cmp:!=->==@1237:19	crates/usb4-ll/src/checker.rs	1237	cmp	Ts4Seq	!=->==@1237:19	KILLED	
+crates/usb4-ll/src/checker.rs:1233:lit:0->1@1233:44	crates/usb4-ll/src/checker.rs	1233	lit	Ts4Seq	0->1@1233:44	KILLED	
+crates/usb4-ll/src/checker.rs:1233:cmp:<-><=@1233:41	crates/usb4-ll/src/checker.rs	1233	cmp	Ts4Seq	<-><=@1233:41	KILLED	
+crates/usb4-ll/src/checker.rs:1244:invert:invert guard@1244	crates/usb4-ll/src/checker.rs	1244	invert	Ts4Seq	invert guard@1244	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:0->1@1243:34	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	0->1@1243:34	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:0->1@1243:47	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	0->1@1243:47	EQUIVALENT	the clause (ctr == prev && prev == 0) repeats the first clause (prev == 0 && ctr == 0)
+crates/usb4-ll/src/checker.rs:1245:disable:disable Ts4Seq	crates/usb4-ll/src/checker.rs	1245	disable	Ts4Seq	disable Ts4Seq	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:1->2@1243:59	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->2@1243:59	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:1->0@1243:59	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->0@1243:59	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:1->0@1243:75	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->0@1243:75	EQUIVALENT	prev >= 0 instead of prev >= 1: the case prev == 0, ctr == 1 is allowed by the first clause already
+crates/usb4-ll/src/checker.rs:1243:lit:1->2@1243:75	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->2@1243:75	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:1->2@1243:101	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->2@1243:101	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:1->0@1243:101	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	1->0@1243:101	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:31	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:31	KILLED	
+crates/usb4-ll/src/checker.rs:1243:lit:0->1@1243:138	crates/usb4-ll/src/checker.rs	1243	lit	Ts4Seq	0->1@1243:138	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:44	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:44	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:>=->>@1243:72	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	>=->>@1243:72	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:56	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:56	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:91	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:91	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:119	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:119	KILLED	
+crates/usb4-ll/src/checker.rs:1243:cmp:==->!=@1243:135	crates/usb4-ll/src/checker.rs	1243	cmp	Ts4Seq	==->!=@1243:135	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:||->&&@1243:63	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	||->&&@1243:63	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:&&->||@1243:36	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	&&->||@1243:36	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:||->&&@1243:49	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	||->&&@1243:49	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:&&->||@1243:77	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	&&->||@1243:77	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:&&->||@1243:127	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	&&->||@1243:127	KILLED	
+crates/usb4-ll/src/checker.rs:1243:logic:||->&&@1243:104	crates/usb4-ll/src/checker.rs	1243	logic	Ts4Seq	||->&&@1243:104	KILLED	
+crates/usb4-ll/src/checker.rs:1242:invert:invert guard@1242	crates/usb4-ll/src/checker.rs	1242	invert	SscTiming,Ts4Seq	invert guard@1242	KILLED	
+crates/usb4-ll/src/checker.rs:1250:invert:invert guard@1250	crates/usb4-ll/src/checker.rs	1250	invert	SscTiming	invert guard@1250	KILLED	
+crates/usb4-ll/src/checker.rs:1250:lit:0->1@1250:27	crates/usb4-ll/src/checker.rs	1250	lit	SscTiming	0->1@1250:27	EQUIVALENT	the SSC activation instant is 0 only when SSC never rose; no rise happens at 1 ps
+crates/usb4-ll/src/checker.rs:1251:disable:disable SscTiming	crates/usb4-ll/src/checker.rs	1251	disable	SscTiming	disable SscTiming	KILLED	
+crates/usb4-ll/src/checker.rs:1250:cmp:==->!=@1250:24	crates/usb4-ll/src/checker.rs	1250	cmp	SscTiming	==->!=@1250:24	KILLED	
+crates/usb4-ll/src/checker.rs:1250:logic:||->&&@1250:29	crates/usb4-ll/src/checker.rs	1250	logic	SscTiming	||->&&@1250:29	KILLED	
+crates/usb4-ll/src/checker.rs:1248:lit:0->1@1248:23	crates/usb4-ll/src/checker.rs	1248	lit	SscTiming	0->1@1248:23	KILLED	
+crates/usb4-ll/src/checker.rs:1248:invert:invert guard@1248	crates/usb4-ll/src/checker.rs	1248	invert	SscTiming	invert guard@1248	KILLED	
+crates/usb4-ll/src/checker.rs:1248:lit:1->2@1248:35	crates/usb4-ll/src/checker.rs	1248	lit	SscTiming	1->2@1248:35	KILLED	
+crates/usb4-ll/src/checker.rs:1248:lit:1->0@1248:35	crates/usb4-ll/src/checker.rs	1248	lit	SscTiming	1->0@1248:35	KILLED	
+crates/usb4-ll/src/checker.rs:1248:cmp:==->!=@1248:32	crates/usb4-ll/src/checker.rs	1248	cmp	SscTiming	==->!=@1248:32	KILLED	
+crates/usb4-ll/src/checker.rs:1248:cmp:==->!=@1248:20	crates/usb4-ll/src/checker.rs	1248	cmp	SscTiming	==->!=@1248:20	KILLED	
+crates/usb4-ll/src/checker.rs:1248:logic:&&->||@1248:25	crates/usb4-ll/src/checker.rs	1248	logic	SscTiming	&&->||@1248:25	KILLED	
+crates/usb4-ll/src/checker.rs:1252:cmp:<-><=@1252:42	crates/usb4-ll/src/checker.rs	1252	cmp	SscTiming	<-><=@1252:42	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tSSCActivated 2 us = 1828.2 units)
+crates/usb4-ll/src/checker.rs:1252:invert:invert guard@1252	crates/usb4-ll/src/checker.rs	1252	invert	SscTiming	invert guard@1252	KILLED	
+crates/usb4-ll/src/checker.rs:1255:disable:disable SscTiming	crates/usb4-ll/src/checker.rs	1255	disable	SscTiming	disable SscTiming	KILLED	
+crates/usb4-ll/src/checker.rs:1253:disable:disable SscTiming	crates/usb4-ll/src/checker.rs	1253	disable	SscTiming	disable SscTiming	KILLED	
+crates/usb4-ll/src/checker.rs:1254:invert:invert guard@1254	crates/usb4-ll/src/checker.rs	1254	invert	SscTiming	invert guard@1254	KILLED	
+crates/usb4-ll/src/checker.rs:1254:cmp:>->>=@1254:27	crates/usb4-ll/src/checker.rs	1254	cmp	SscTiming	>->>=@1254:27	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tSSCActivated 5 us = 4570.4 units)
+crates/usb4-ll/src/checker.rs:1262:disable:disable SscTiming	crates/usb4-ll/src/checker.rs	1262	disable	SscTiming	disable SscTiming	KILLED	
+crates/usb4-ll/src/checker.rs:1261:invert:invert guard@1261	crates/usb4-ll/src/checker.rs	1261	invert	SscTiming	invert guard@1261	KILLED	
+crates/usb4-ll/src/checker.rs:1259:invert:invert guard@1259	crates/usb4-ll/src/checker.rs	1259	invert	SscTiming	invert guard@1259	KILLED	
+crates/usb4-ll/src/checker.rs:1261:cmp:>->>=@1261:29	crates/usb4-ll/src/checker.rs	1261	cmp	SscTiming	>->>=@1261:29	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (1 ms = 914076.4 units)
+crates/usb4-ll/src/checker.rs:1261:logic:||->&&@1261:25	crates/usb4-ll/src/checker.rs	1261	logic	SscTiming	||->&&@1261:25	KILLED	
+crates/usb4-ll/src/checker.rs:1259:lit:0->1@1259:18	crates/usb4-ll/src/checker.rs	1259	lit	SscTiming	0->1@1259:18	KILLED	
+crates/usb4-ll/src/checker.rs:1259:cmp:==->!=@1259:15	crates/usb4-ll/src/checker.rs	1259	cmp	SscTiming	==->!=@1259:15	KILLED	
+crates/usb4-ll/src/checker.rs:1259:cmp:>->>=@1259:45	crates/usb4-ll/src/checker.rs	1259	cmp	SscTiming	>->>=@1259:45	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tActivateSSC 10 us = 9140.8 units)
+crates/usb4-ll/src/checker.rs:1259:logic:&&->||@1259:20	crates/usb4-ll/src/checker.rs	1259	logic	SscTiming	&&->||@1259:20	KILLED	
+crates/usb4-ll/src/checker.rs:1259:logic:&&->||@1259:41	crates/usb4-ll/src/checker.rs	1259	logic	SscTiming	&&->||@1259:41	KILLED	
+crates/usb4-ll/src/checker.rs:1277:invert:invert guard@1277	crates/usb4-ll/src/checker.rs	1277	invert	Scrambling4	invert guard@1277	KILLED	
+crates/usb4-ll/src/checker.rs:1271:invert:invert guard@1271	crates/usb4-ll/src/checker.rs	1271	invert	FecBlock4,Scrambling4	invert guard@1271	KILLED	
+crates/usb4-ll/src/checker.rs:1278:disable:disable Scrambling4	crates/usb4-ll/src/checker.rs	1278	disable	Scrambling4	disable Scrambling4	KILLED	
+crates/usb4-ll/src/checker.rs:1284:invert:invert guard@1284	crates/usb4-ll/src/checker.rs	1284	invert	FecBlock4	invert guard@1284	KILLED	
+crates/usb4-ll/src/checker.rs:1271:lit:0->1@1271:12	crates/usb4-ll/src/checker.rs	1271	lit	FecBlock4,Scrambling4	0->1@1271:12	EQUIVALENT	with zero skew between the lanes (the line model has none, README 11) the lane that completes a block last is the highest lane, so lane 0's share is present whenever the others are
+crates/usb4-ll/src/checker.rs:1285:disable:disable FecBlock4	crates/usb4-ll/src/checker.rs	1285	disable	FecBlock4	disable FecBlock4	KILLED	
+crates/usb4-ll/src/checker.rs:1280:disable:disable FecBlock4	crates/usb4-ll/src/checker.rs	1280	disable	FecBlock4	disable FecBlock4	KILLED	
+crates/usb4-ll/src/checker.rs:1284:lit:0->1@1284:35	crates/usb4-ll/src/checker.rs	1284	lit	FecBlock4	0->1@1284:35	KILLED	
+crates/usb4-ll/src/checker.rs:1284:cmp:>->>=@1284:32	crates/usb4-ll/src/checker.rs	1284	cmp	FecBlock4	>->>=@1284:32	KILLED	
+crates/usb4-ll/src/checker.rs:1303:invert:invert guard@1303	crates/usb4-ll/src/checker.rs	1303	invert	ControlSym4	invert guard@1303	KILLED	
+crates/usb4-ll/src/checker.rs:1302:cmp:==->!=@1302:72	crates/usb4-ll/src/checker.rs	1302	cmp	ControlSym4	==->!=@1302:72	KILLED	
+crates/usb4-ll/src/checker.rs:1304:disable:disable ControlSym4	crates/usb4-ll/src/checker.rs	1304	disable	ControlSym4	disable ControlSym4	KILLED	
+crates/usb4-ll/src/checker.rs:1302:logic:&&->||@1302:48	crates/usb4-ll/src/checker.rs	1302	logic	ControlSym4	&&->||@1302:48	KILLED	
+crates/usb4-ll/src/checker.rs:1302:logic:&&->||@1302:83	crates/usb4-ll/src/checker.rs	1302	logic	ControlSym4	&&->||@1302:83	KILLED	
+crates/usb4-ll/src/checker.rs:1301:invert:invert guard@1301	crates/usb4-ll/src/checker.rs	1301	invert	ControlSym4	invert guard@1301	KILLED	
+crates/usb4-ll/src/checker.rs:1311:invert:invert guard@1311	crates/usb4-ll/src/checker.rs	1311	invert	DeskewBlock4	invert guard@1311	KILLED	
+crates/usb4-ll/src/checker.rs:1311:lit:480->481@1311:21	crates/usb4-ll/src/checker.rs	1311	lit	DeskewBlock4	480->481@1311:21	KILLED	
+crates/usb4-ll/src/checker.rs:1311:lit:480->479@1311:21	crates/usb4-ll/src/checker.rs	1311	lit	DeskewBlock4	480->479@1311:21	KILLED	
+crates/usb4-ll/src/checker.rs:1312:disable:disable DeskewBlock4	crates/usb4-ll/src/checker.rs	1312	disable	DeskewBlock4	disable DeskewBlock4	KILLED	
+crates/usb4-ll/src/checker.rs:1311:cmp:!=->==@1311:26	crates/usb4-ll/src/checker.rs	1311	cmp	DeskewBlock4	!=->==@1311:26	KILLED	
+crates/usb4-ll/src/checker.rs:1325:invert:invert guard@1325	crates/usb4-ll/src/checker.rs	1325	invert	InitLtResume	invert guard@1325	KILLED	
+crates/usb4-ll/src/checker.rs:1325:cmp:!=->==@1325:30	crates/usb4-ll/src/checker.rs	1325	cmp	InitLtResume	!=->==@1325:30	KILLED	
+crates/usb4-ll/src/checker.rs:1326:disable:disable InitLtResume	crates/usb4-ll/src/checker.rs	1326	disable	InitLtResume	disable InitLtResume	KILLED	
+crates/usb4-ll/src/checker.rs:1384:invert:invert guard@1384	crates/usb4-ll/src/checker.rs	1384	invert	ClRetry	invert guard@1384	KILLED	
+crates/usb4-ll/src/checker.rs:1309:invert:invert guard@1309	crates/usb4-ll/src/checker.rs	1309	invert	DeskewBlock4	invert guard@1309	KILLED	
+crates/usb4-ll/src/checker.rs:1323:logic:||->&&@1323:55	crates/usb4-ll/src/checker.rs	1323	logic	InitLtResume	||->&&@1323:55	KILLED	
+crates/usb4-ll/src/checker.rs:1321:invert:invert guard@1321	crates/usb4-ll/src/checker.rs	1321	invert	InitLtResume	invert guard@1321	KILLED	
+crates/usb4-ll/src/checker.rs:1385:disable:disable ClRetry	crates/usb4-ll/src/checker.rs	1385	disable	ClRetry	disable ClRetry	KILLED	
+crates/usb4-ll/src/checker.rs:1383:lit:1->2@1383:43	crates/usb4-ll/src/checker.rs	1383	lit	ClRetry	1->2@1383:43	KILLED	
+crates/usb4-ll/src/checker.rs:1384:lit:0->1@1384:35	crates/usb4-ll/src/checker.rs	1384	lit	ClRetry	0->1@1384:35	KILLED	
+crates/usb4-ll/src/checker.rs:1384:cmp:!=->==@1384:32	crates/usb4-ll/src/checker.rs	1384	cmp	ClRetry	!=->==@1384:32	KILLED	
+crates/usb4-ll/src/checker.rs:1384:logic:&&->||@1384:37	crates/usb4-ll/src/checker.rs	1384	logic	ClRetry	&&->||@1384:37	KILLED	
+crates/usb4-ll/src/checker.rs:1393:invert:invert guard@1393	crates/usb4-ll/src/checker.rs	1393	invert	ClRequestTime	invert guard@1393	KILLED	
+crates/usb4-ll/src/checker.rs:1384:cmp:<-><=@1384:41	crates/usb4-ll/src/checker.rs	1384	cmp	ClRetry	<-><=@1384:41	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tCLxRetry 1.5 us = 227.27 units of 6600 ps)
+crates/usb4-ll/src/checker.rs:1383:lit:1->0@1383:43	crates/usb4-ll/src/checker.rs	1383	lit	ClRetry	1->0@1383:43	KILLED	
+crates/usb4-ll/src/checker.rs:1393:logic:&&->||@1393:36	crates/usb4-ll/src/checker.rs	1393	logic	ClRequestTime	&&->||@1393:36	KILLED	
+crates/usb4-ll/src/checker.rs:1394:disable:disable ClRequestTime	crates/usb4-ll/src/checker.rs	1394	disable	ClRequestTime	disable ClRequestTime	KILLED	
+crates/usb4-ll/src/checker.rs:1393:lit:0->1@1393:34	crates/usb4-ll/src/checker.rs	1393	lit	ClRequestTime	0->1@1393:34	EQUIVALENT	req is 0 only before the first request; no request starts at 1 ps
+crates/usb4-ll/src/checker.rs:1393:cmp:>->>=@1393:40	crates/usb4-ll/src/checker.rs	1393	cmp	ClRequestTime	>->>=@1393:40	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (2 us = 303.03, 14 us = 2121.2 units of 6600 ps; the RS-FEC allowance is whole units)
+crates/usb4-ll/src/checker.rs:1393:cmp:!=->==@1393:31	crates/usb4-ll/src/checker.rs	1393	cmp	ClRequestTime	!=->==@1393:31	KILLED	
+crates/usb4-ll/src/checker.rs:1400:invert:invert guard@1400	crates/usb4-ll/src/checker.rs	1400	invert	ClResponseTime	invert guard@1400	KILLED	
+crates/usb4-ll/src/checker.rs:1391:lit:0->1@1391:41	crates/usb4-ll/src/checker.rs	1391	lit	ClRequestTime	0->1@1391:41	KILLED	
+crates/usb4-ll/src/checker.rs:1391:cmp:==->!=@1391:44	crates/usb4-ll/src/checker.rs	1391	cmp	ClRequestTime	==->!=@1391:44	KILLED	
+crates/usb4-ll/src/checker.rs:1391:cmp:==->!=@1391:38	crates/usb4-ll/src/checker.rs	1391	cmp	ClRequestTime	==->!=@1391:38	KILLED	
+crates/usb4-ll/src/checker.rs:1400:logic:&&->||@1400:36	crates/usb4-ll/src/checker.rs	1400	logic	ClResponseTime	&&->||@1400:36	KILLED	
+crates/usb4-ll/src/checker.rs:1399:lit:1->2@1399:42	crates/usb4-ll/src/checker.rs	1399	lit	ClResponseTime	1->2@1399:42	KILLED	
+crates/usb4-ll/src/checker.rs:1401:disable:disable ClResponseTime	crates/usb4-ll/src/checker.rs	1401	disable	ClResponseTime	disable ClResponseTime	KILLED	
+crates/usb4-ll/src/checker.rs:1400:cmp:>->>=@1400:40	crates/usb4-ll/src/checker.rs	1400	cmp	ClResponseTime	>->>=@1400:40	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tCLxResponse 800 ns = 121.2 units of 6600 ps)
+crates/usb4-ll/src/checker.rs:1422:invert:invert guard@1422	crates/usb4-ll/src/checker.rs	1422	invert	ClOffCount	invert guard@1422	KILLED	
+crates/usb4-ll/src/checker.rs:1422:lit:375->376@1422:23	crates/usb4-ll/src/checker.rs	1422	lit	ClOffCount	375->376@1422:23	KILLED	
+crates/usb4-ll/src/checker.rs:1400:cmp:!=->==@1400:31	crates/usb4-ll/src/checker.rs	1400	cmp	ClResponseTime	!=->==@1400:31	KILLED	
+crates/usb4-ll/src/checker.rs:1400:lit:0->1@1400:34	crates/usb4-ll/src/checker.rs	1400	lit	ClResponseTime	0->1@1400:34	EQUIVALENT	ack is 0 only before the first answer; no answer starts at 1 ps
+crates/usb4-ll/src/checker.rs:1399:lit:1->0@1399:42	crates/usb4-ll/src/checker.rs	1399	lit	ClResponseTime	1->0@1399:42	KILLED	
+crates/usb4-ll/src/checker.rs:1422:cmp:<-><=@1422:20	crates/usb4-ll/src/checker.rs	1422	cmp	ClOffCount	<-><=@1422:20	KILLED	
+crates/usb4-ll/src/checker.rs:1423:disable:disable ClOffCount	crates/usb4-ll/src/checker.rs	1423	disable	ClOffCount	disable ClOffCount	KILLED	
+crates/usb4-ll/src/checker.rs:1422:lit:375->374@1422:23	crates/usb4-ll/src/checker.rs	1422	lit	ClOffCount	375->374@1422:23	KILLED	
+crates/usb4-ll/src/checker.rs:1422:lit:375->376@1422:34	crates/usb4-ll/src/checker.rs	1422	lit	ClOffCount	375->376@1422:34	KILLED	
+crates/usb4-ll/src/checker.rs:1427:invert:invert guard@1427	crates/usb4-ll/src/checker.rs	1427	invert	ClAckCount	invert guard@1427	KILLED	
+crates/usb4-ll/src/checker.rs:1422:cmp:>->>=@1422:31	crates/usb4-ll/src/checker.rs	1422	cmp	ClOffCount	>->>=@1422:31	KILLED	
+crates/usb4-ll/src/checker.rs:1427:lit:16->17@1427:24	crates/usb4-ll/src/checker.rs	1427	lit	ClAckCount	16->17@1427:24	KILLED	
+crates/usb4-ll/src/checker.rs:1422:lit:375->374@1422:34	crates/usb4-ll/src/checker.rs	1422	lit	ClOffCount	375->374@1422:34	KILLED	
+crates/usb4-ll/src/checker.rs:1422:logic:||->&&@1422:27	crates/usb4-ll/src/checker.rs	1422	logic	ClOffCount	||->&&@1422:27	KILLED	
+crates/usb4-ll/src/checker.rs:1427:cmp:!=->==@1427:21	crates/usb4-ll/src/checker.rs	1427	cmp	ClAckCount	!=->==@1427:21	KILLED	
+crates/usb4-ll/src/checker.rs:1427:lit:16->15@1427:24	crates/usb4-ll/src/checker.rs	1427	lit	ClAckCount	16->15@1427:24	KILLED	
+crates/usb4-ll/src/checker.rs:1459:invert:invert guard@1459	crates/usb4-ll/src/checker.rs	1459	invert	ClTxOff	invert guard@1459	KILLED	
+crates/usb4-ll/src/checker.rs:1428:disable:disable ClAckCount	crates/usb4-ll/src/checker.rs	1428	disable	ClAckCount	disable ClAckCount	KILLED	
+crates/usb4-ll/src/checker.rs:1457:lit:25->24@1457:31	crates/usb4-ll/src/checker.rs	1457	lit	ClTxOff	25->24@1457:31	KILLED	
+crates/usb4-ll/src/checker.rs:1453:invert:invert guard@1453	crates/usb4-ll/src/checker.rs	1453	invert	ClTxOff	invert guard@1453	KILLED	
+crates/usb4-ll/src/checker.rs:1457:lit:0->1@1457:57	crates/usb4-ll/src/checker.rs	1457	lit	ClTxOff	0->1@1457:57	EQUIVALENT	the allowance without RS-FEC becomes 1 ps instead of 0: no decision of the limit changes because the limit (106600 ps) is no multiple of 6600 ps
+crates/usb4-ll/src/checker.rs:1460:disable:disable ClTxOff	crates/usb4-ll/src/checker.rs	1460	disable	ClTxOff	disable ClTxOff	KILLED	
+crates/usb4-ll/src/checker.rs:1468:invert:invert guard@1468	crates/usb4-ll/src/checker.rs	1468	invert	ClReqBackToBack	invert guard@1468	KILLED	
+crates/usb4-ll/src/checker.rs:1457:lit:25->26@1457:31	crates/usb4-ll/src/checker.rs	1457	lit	ClTxOff	25->26@1457:31	KILLED	
+crates/usb4-ll/src/checker.rs:1459:cmp:>->>=@1459:16	crates/usb4-ll/src/checker.rs	1459	cmp	ClTxOff	>->>=@1459:16	EQUIVALENT	equality of two instants of the line grid (1094 ps, 6600 ps at Gen 2 / 3) with a constant that is no multiple of the grid cannot happen, so '>' and '>=' (or '<' and '<=') give the same verdict (tTxOff 100 ns + 1 unit = 16.15 units of 6600 ps)
+crates/usb4-ll/src/checker.rs:1468:cmp:==->!=@1468:80	crates/usb4-ll/src/checker.rs	1468	cmp	ClReqBackToBack	==->!=@1468:80	KILLED	
+crates/usb4-ll/src/checker.rs:1468:lit:0->1@1468:83	crates/usb4-ll/src/checker.rs	1468	lit	ClReqBackToBack	0->1@1468:83	KILLED	
+crates/usb4-ll/src/checker.rs:1469:disable:disable ClReqBackToBack	crates/usb4-ll/src/checker.rs	1469	disable	ClReqBackToBack	disable ClReqBackToBack	KILLED	
+crates/usb4-ll/src/checker.rs:1468:lit:1->0@1468:63	crates/usb4-ll/src/checker.rs	1468	lit	ClReqBackToBack	1->0@1468:63	KILLED	
+crates/usb4-ll/src/checker.rs:1468:logic:&&->||@1468:52	crates/usb4-ll/src/checker.rs	1468	logic	ClReqBackToBack	&&->||@1468:52	KILLED	
+crates/usb4-ll/src/checker.rs:1490:invert:invert guard@1490	crates/usb4-ll/src/checker.rs	1490	invert	ClLfpsExit	invert guard@1490	KILLED	
+crates/usb4-ll/src/checker.rs:1490:cmp:<-><=@1490:12	crates/usb4-ll/src/checker.rs	1490	cmp	ClLfpsExit	<-><=@1490:12	KILLED	
+crates/usb4-ll/src/checker.rs:1468:lit:1->2@1468:63	crates/usb4-ll/src/checker.rs	1468	lit	ClReqBackToBack	1->2@1468:63	KILLED	
+crates/usb4-ll/src/checker.rs:1493:invert:invert guard@1493	crates/usb4-ll/src/checker.rs	1493	invert	ClLfpsExit	invert guard@1493	KILLED	
+crates/usb4-ll/src/checker.rs:1493:logic:&&->||@1493:38	crates/usb4-ll/src/checker.rs	1493	logic	ClLfpsExit	&&->||@1493:38	KILLED	
+crates/usb4-ll/src/checker.rs:1491:disable:disable ClLfpsExit	crates/usb4-ll/src/checker.rs	1491	disable	ClLfpsExit	disable ClLfpsExit	KILLED	
+crates/usb4-ll/src/checker.rs:1494:disable:disable ClLfpsExit	crates/usb4-ll/src/checker.rs	1494	disable	ClLfpsExit	disable ClLfpsExit	KILLED	
+crates/usb4-ll/src/checker.rs:1493:cmp:>->>=@1493:71	crates/usb4-ll/src/checker.rs	1493	cmp	ClLfpsExit	>->>=@1493:71	KILLED	
+crates/usb4-ll/src/retimer.rs:145:disable:disable RetimerIndex	crates/usb4-ll/src/retimer.rs	145	disable	RetimerIndex	disable RetimerIndex	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->2@143:39	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->2@143:39	KILLED	
+crates/usb4-ll/src/retimer.rs:144:invert:invert guard@144	crates/usb4-ll/src/retimer.rs	144	invert	RetimerIndex	invert guard@144	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->0@143:39	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->0@143:39	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->2@143:137	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->2@143:137	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0xF->16@143:142	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0xF->16@143:142	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->0@143:137	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->0@143:137	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0xF->14@143:142	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0xF->14@143:142	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->0@143:156	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->0@143:156	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0xF->16@143:161	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0xF->16@143:161	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0xF->14@143:161	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0xF->14@143:161	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:1->2@143:156	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	1->2@143:156	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0x1E->29@143:174	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0x1E->29@143:174	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0x1E->31@143:189	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0x1E->31@143:189	KILLED	
+crates/usb4-ll/src/retimer.rs:143:cmp:==->!=@143:36	crates/usb4-ll/src/retimer.rs	143	cmp	RetimerIndex	==->!=@143:36	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0x1E->31@143:174	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0x1E->31@143:174	KILLED	
+crates/usb4-ll/src/retimer.rs:143:lit:0x1E->29@143:189	crates/usb4-ll/src/retimer.rs	143	lit	RetimerIndex	0x1E->29@143:189	KILLED	
+crates/usb4-ll/src/retimer.rs:143:cmp:==->!=@143:55	crates/usb4-ll/src/retimer.rs	143	cmp	RetimerIndex	==->!=@143:55	KILLED	
+crates/usb4-ll/src/retimer.rs:143:cmp:==->!=@143:179	crates/usb4-ll/src/retimer.rs	143	cmp	RetimerIndex	==->!=@143:179	KILLED	
+crates/usb4-ll/src/retimer.rs:143:cmp:==->!=@143:146	crates/usb4-ll/src/retimer.rs	143	cmp	RetimerIndex	==->!=@143:146	KILLED	
+crates/usb4-ll/src/retimer.rs:143:logic:&&->||@143:41	crates/usb4-ll/src/retimer.rs	143	logic	RetimerIndex	&&->||@143:41	KILLED	
+crates/usb4-ll/src/retimer.rs:143:logic:&&->||@143:71	crates/usb4-ll/src/retimer.rs	143	logic	RetimerIndex	&&->||@143:71	KILLED	
+crates/usb4-ll/src/retimer.rs:143:cmp:==->!=@143:200	crates/usb4-ll/src/retimer.rs	143	cmp	RetimerIndex	==->!=@143:200	KILLED	
+crates/usb4-ll/src/retimer.rs:143:logic:&&->||@143:165	crates/usb4-ll/src/retimer.rs	143	logic	RetimerIndex	&&->||@143:165	KILLED	
+crates/usb4-ll/src/retimer.rs:137:lit:0x20->33@137:43	crates/usb4-ll/src/retimer.rs	137	lit	RetimerIndex	0x20->33@137:43	KILLED	
+crates/usb4-ll/src/retimer.rs:137:invert:invert arm@137	crates/usb4-ll/src/retimer.rs	137	invert	RetimerIndex	invert arm@137	KILLED	
+crates/usb4-ll/src/retimer.rs:143:logic:&&->||@143:194	crates/usb4-ll/src/retimer.rs	143	logic	RetimerIndex	&&->||@143:194	KILLED	
+crates/usb4-ll/src/retimer.rs:137:lit:0x20->31@137:43	crates/usb4-ll/src/retimer.rs	137	lit	RetimerIndex	0x20->31@137:43	KILLED	
+crates/usb4-ll/src/retimer.rs:137:cmp:!=->==@137:48	crates/usb4-ll/src/retimer.rs	137	cmp	RetimerIndex	!=->==@137:48	KILLED	
+crates/usb4-ll/src/retimer.rs:137:lit:0->1@137:51	crates/usb4-ll/src/retimer.rs	137	lit	RetimerIndex	0->1@137:51	KILLED	
+crates/usb4-ll/src/retimer.rs:155:invert:invert guard@155	crates/usb4-ll/src/retimer.rs	155	invert	RetimerAddressed	invert guard@155	KILLED	
+crates/usb4-ll/src/retimer.rs:156:disable:disable RetimerAddressed	crates/usb4-ll/src/retimer.rs	156	disable	RetimerAddressed	disable RetimerAddressed	KILLED	
+crates/usb4-ll/src/retimer.rs:155:logic:||->&&@155:38	crates/usb4-ll/src/retimer.rs	155	logic	RetimerAddressed	||->&&@155:38	KILLED	
+crates/usb4-ll/src/retimer.rs:155:logic:&&->||@155:24	crates/usb4-ll/src/retimer.rs	155	logic	RetimerAddressed	&&->||@155:24	KILLED	
+crates/usb4-ll/src/retimer.rs:155:logic:&&->||@155:52	crates/usb4-ll/src/retimer.rs	155	logic	RetimerAddressed	&&->||@155:52	KILLED	
+crates/usb4-ll/src/retimer.rs:154:cmp:==->!=@154:55	crates/usb4-ll/src/retimer.rs	154	cmp	RetimerAddressed	==->!=@154:55	KILLED	
+crates/usb4-ll/src/retimer.rs:154:lit:0->1@154:80	crates/usb4-ll/src/retimer.rs	154	lit	RetimerAddressed	0->1@154:80	KILLED	
+crates/usb4-ll/src/retimer.rs:154:cmp:!=->==@154:77	crates/usb4-ll/src/retimer.rs	154	cmp	RetimerAddressed	!=->==@154:77	KILLED	
+crates/usb4-ll/src/retimer.rs:148:invert:invert arm@148	crates/usb4-ll/src/retimer.rs	148	invert	RetimerAddressed	invert arm@148	KILLED	
+crates/usb4-ll/src/retimer.rs:154:logic:&&->||@154:47	crates/usb4-ll/src/retimer.rs	154	logic	RetimerAddressed	&&->||@154:47	KILLED	
+crates/usb4-ll/src/retimer.rs:154:logic:&&->||@154:70	crates/usb4-ll/src/retimer.rs	154	logic	RetimerAddressed	&&->||@154:70	KILLED	
+crates/usb4-ll/src/retimer.rs:153:cmp:==->!=@153:56	crates/usb4-ll/src/retimer.rs	153	cmp	RetimerAddressed	==->!=@153:56	KILLED	
+crates/usb4-ll/src/retimer.rs:148:lit:1->2@148:41	crates/usb4-ll/src/retimer.rs	148	lit	RetimerAddressed	1->2@148:41	KILLED	
+crates/usb4-ll/src/retimer.rs:148:lit:1->0@148:41	crates/usb4-ll/src/retimer.rs	148	lit	RetimerAddressed	1->0@148:41	KILLED	
+crates/usb4-ll/src/retimer.rs:148:lit:1->2@148:46	crates/usb4-ll/src/retimer.rs	148	lit	RetimerAddressed	1->2@148:46	KILLED	
+crates/usb4-ll/src/retimer.rs:148:cmp:==->!=@148:43	crates/usb4-ll/src/retimer.rs	148	cmp	RetimerAddressed	==->!=@148:43	KILLED	
+crates/usb4-ll/src/retimer.rs:148:lit:1->0@148:46	crates/usb4-ll/src/retimer.rs	148	lit	RetimerAddressed	1->0@148:46	KILLED	
+crates/usb4-ll/src/retimer.rs:158:disable:disable RetimerAddressed	crates/usb4-ll/src/retimer.rs	158	disable	RetimerAddressed	disable RetimerAddressed	KILLED	
+crates/usb4-ll/src/retimer.rs:157:invert:invert guard@157	crates/usb4-ll/src/retimer.rs	157	invert	RetimerAddressed	invert guard@157	KILLED	
+crates/usb4-ll/src/retimer.rs:157:logic:||->&&@157:45	crates/usb4-ll/src/retimer.rs	157	logic	RetimerAddressed	||->&&@157:45	KILLED	
+crates/usb4-ll/src/retimer.rs:157:logic:||->&&@157:59	crates/usb4-ll/src/retimer.rs	157	logic	RetimerAddressed	||->&&@157:59	KILLED	
+crates/usb4-ll/src/retimer.rs:157:cmp:!=->==@157:88	crates/usb4-ll/src/retimer.rs	157	cmp	RetimerAddressed	!=->==@157:88	KILLED	
+crates/usb4-ll/src/retimer.rs:157:logic:&&->||@157:32	crates/usb4-ll/src/retimer.rs	157	logic	RetimerAddressed	&&->||@157:32	KILLED	
+crates/usb4-ll/src/retimer.rs:164:lit:0->1@164:27	crates/usb4-ll/src/retimer.rs	164	lit	RetimerAddressed	0->1@164:27	KILLED	
+crates/usb4-ll/src/retimer.rs:165:disable:disable RetimerAddressed	crates/usb4-ll/src/retimer.rs	165	disable	RetimerAddressed	disable RetimerAddressed	KILLED	
+crates/usb4-ll/src/retimer.rs:164:cmp:==->!=@164:24	crates/usb4-ll/src/retimer.rs	164	cmp	RetimerAddressed	==->!=@164:24	KILLED	
+crates/usb4-ll/src/retimer.rs:164:invert:invert guard@164	crates/usb4-ll/src/retimer.rs	164	invert	RetimerAddressed	invert guard@164	KILLED	
+crates/usb4-ll/src/retimer.rs:164:lit:0->1@164:61	crates/usb4-ll/src/retimer.rs	164	lit	RetimerAddressed	0->1@164:61	KILLED	
+crates/usb4-ll/src/retimer.rs:164:cmp:!=->==@164:58	crates/usb4-ll/src/retimer.rs	164	cmp	RetimerAddressed	!=->==@164:58	KILLED	
+crates/usb4-ll/src/retimer.rs:164:logic:||->&&@164:50	crates/usb4-ll/src/retimer.rs	164	logic	RetimerAddressed	||->&&@164:50	KILLED	
+crates/usb4-ll/src/retimer.rs:164:logic:&&->||@164:29	crates/usb4-ll/src/retimer.rs	164	logic	RetimerAddressed	&&->||@164:29	KILLED	
+crates/usb4-ll/src/retimer.rs:164:logic:&&->||@164:63	crates/usb4-ll/src/retimer.rs	164	logic	RetimerAddressed	&&->||@164:63	KILLED	
+crates/usb4-ll/src/retimer.rs:163:cmp:==->!=@163:82	crates/usb4-ll/src/retimer.rs	163	cmp	RetimerAddressed	==->!=@163:82	KILLED	
+crates/usb4-ll/src/retimer.rs:163:cmp:==->!=@163:57	crates/usb4-ll/src/retimer.rs	163	cmp	RetimerAddressed	==->!=@163:57	KILLED	
+crates/usb4-ll/src/retimer.rs:163:logic:&&->||@163:73	crates/usb4-ll/src/retimer.rs	163	logic	RetimerAddressed	&&->||@163:73	KILLED	
+crates/usb4-ll/src/retimer.rs:162:lit:1->2@162:34	crates/usb4-ll/src/retimer.rs	162	lit	RetimerAddressed	1->2@162:34	KILLED	
+crates/usb4-ll/src/retimer.rs:162:lit:1->0@162:34	crates/usb4-ll/src/retimer.rs	162	lit	RetimerAddressed	1->0@162:34	KILLED	
+crates/usb4-ll/src/retimer.rs:162:lit:0xF->16@162:39	crates/usb4-ll/src/retimer.rs	162	lit	RetimerAddressed	0xF->16@162:39	KILLED	
+crates/usb4-ll/src/retimer.rs:162:lit:0xF->14@162:39	crates/usb4-ll/src/retimer.rs	162	lit	RetimerAddressed	0xF->14@162:39	KILLED	

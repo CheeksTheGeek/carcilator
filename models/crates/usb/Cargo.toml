@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usb"
+description = "Simulator-independent USB 2.0 models: packet codec, line (NRZI / stuffing / chirp) codec, host controller, device, protocol checkers (packet, transaction, line, UTMI+)"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }

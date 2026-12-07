@@ -1,0 +1,2 @@
+tRAS(max)	rule:tRAS(max):+2	killed	chk::chk_every_core_rule 
+tPD(max)	rule:tPD(max):+2	killed	chk::chk_every_core_rule 

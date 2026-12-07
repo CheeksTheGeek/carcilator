@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "tilelink"
+description = "Simulator-independent TileLink 1.8.0 models: TL-UL / TL-UH / TL-C link protocol checker, uncached master and slave, caching client and coherent hub with a golden scoreboard, bridges to AXI4 / AXI4-Lite"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+amba = { path = "../amba" }
+
+
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut", "amba/mutation"]

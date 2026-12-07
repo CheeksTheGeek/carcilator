@@ -1,0 +1,43 @@
+' Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+' Two devices in the chain (the RTL TAP next to TDI, a model TAP next to TDO, both with the reference 4-bit instruction register):
+' count the devices with BYPASS like the language specification's appendix A, then read both IDCODEs with the PADDING statement.
+BOOLEAN i_idcode[4] = BIN 0100;
+BOOLEAN ones[64] = HEX FFFFFFFFFFFFFFFF;
+BOOLEAN mask[32] = HEX FFFFFFFF;
+BOOLEAN id0[32] = HEX 1CA7C14B;          ' next to TDI
+BOOLEAN id1[32] = HEX 2B5F3077;          ' next to TDO
+BOOLEAN rd[9];
+BOOLEAN ok0;
+BOOLEAN ok1;
+INTEGER max_devices = 8;
+INTEGER n;
+INTEGER i;
+INTEGER errors;
+
+STATE RESET;
+CALL count_devices;
+PRINT "devices in the chain: ", n;
+EXPORT "DEVICES", n;
+IF n != 2 THEN LET errors = errors + 1;
+
+' device 1 (next to TDO): the first bits shifted travel furthest, so the post padding of ones lands in device 0 (BYPASS 1111, one bit)
+PADDING 0, 1, 0, 4;
+IRSCAN 4, i_idcode;
+DRSCAN 32, ones[0..31], COMPARE id1, mask, ok1;
+IF !ok1 THEN LET errors = errors + 1;
+' device 0: IDCODE in device 0, BYPASS in device 1 (pre padding)
+PADDING 1, 0, 4, 0;
+IRSCAN 4, i_idcode;
+DRSCAN 32, ones[0..31], COMPARE id0, mask, ok0;
+IF !ok0 THEN LET errors = errors + 1;
+PADDING 0, 0, 0, 0;
+PRINT "errors: ", errors;
+EXIT errors;
+
+count_devices:
+IRSCAN 4 * max_devices, ones[0..4 * max_devices - 1];          ' every device into BYPASS (all ones; extra bits fall off)
+DRSCAN max_devices + 1, ones[0..max_devices], CAPTURE rd[0..max_devices];
+FOR i = 0 TO max_devices;
+    IF rd[i] == 0 THEN LET n = n + 1;
+NEXT i;
+RETURN;

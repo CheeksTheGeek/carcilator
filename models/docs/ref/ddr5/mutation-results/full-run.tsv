@@ -1,0 +1,168 @@
+rule tRCD	rule:tRCD:1	killed	chk::core chk::ppr
+rule tRCD	rule:tRCD:-1	killed	chk::core
+rule tRP	rule:tRP:1	killed	chk::core chk::rfm
+rule tRP	rule:tRP:-1	killed	chk::core
+rule tRAS	rule:tRAS:1	killed	chk::core chk::protocol chk::rfm
+rule tRAS	rule:tRAS:-1	killed	chk::core
+rule tRC	rule:tRC:1	killed	chk::core chk::rfm
+rule tRC	rule:tRC:-1	killed	chk::core
+rule tRRD_S	rule:tRRD_S:1	killed	chk::core
+rule tRRD_S	rule:tRRD_S:-1	killed	chk::core
+rule tRRD_L	rule:tRRD_L:1	killed	chk::core
+rule tRRD_L	rule:tRRD_L:-1	killed	chk::core
+rule tFAW	rule:tFAW:1	killed	chk::core
+rule tFAW	rule:tFAW:-1	killed	chk::core
+rule tCCD_S	rule:tCCD_S:1	killed	chk::core
+rule tCCD_S	rule:tCCD_S:-1	killed	chk::core
+rule tCCD_L	rule:tCCD_L:1	killed	chk::core
+rule tCCD_L	rule:tCCD_L:-1	killed	chk::core
+rule tCCD_L_WR	rule:tCCD_L_WR:1	killed	chk::data
+rule tCCD_L_WR	rule:tCCD_L_WR:-1	killed	chk::data
+rule tCCD_L_WR2	rule:tCCD_L_WR2:1	killed	chk::data
+rule tCCD_L_WR2	rule:tCCD_L_WR2:-1	killed	chk::data
+rule tCCD_BL32	rule:tCCD(BL32):1	killed	chk::data
+rule tCCD_BL32	rule:tCCD(BL32):-1	killed	chk::data
+rule tWTR_S	rule:tWTR_S:1	killed	chk::data
+rule tWTR_S	rule:tWTR_S:-1	killed	chk::data
+rule tWTR_L	rule:tWTR_L:1	killed	chk::data
+rule tWTR_L	rule:tWTR_L:-1	killed	chk::data
+rule tWTRA	rule:tWTRA:1	killed	chk::data
+rule tWTRA	rule:tWTRA:-1	killed	chk::data
+rule tRTW	rule:tRTW:1	killed	chk::data
+rule tRTW	rule:tRTW:-1	killed	chk::data
+rule tRTP	rule:tRTP:1	killed	chk::data
+rule tRTP	rule:tRTP:-1	killed	chk::data
+rule tWR	rule:tWR:1	killed	chk::data
+rule tWR	rule:tWR:-1	killed	chk::data
+rule tPPD	rule:tPPD:1	killed	chk::core
+rule tPPD	rule:tPPD:-1	killed	chk::core
+rule tMRD	rule:tMRD:1	killed	chk::mode chk::power chk::ppr
+rule tMRD	rule:tMRD:-1	killed	chk::mode chk::power
+rule tMRW	rule:tMRW:1	killed	chk::mode
+rule tMRW	rule:tMRW:-1	killed	chk::mode
+rule tMRR	rule:tMRR:1	killed	chk::mode
+rule tMRR	rule:tMRR:-1	killed	chk::mode
+rule tMPC_Delay	rule:tMPC_Delay:1	killed	chk::mode chk::power
+rule tMPC_Delay	rule:tMPC_Delay:-1	killed	chk::mode chk::power
+rule tVrefCA_Delay	rule:tVrefCA_Delay:1	killed	chk::mode
+rule tVrefCA_Delay	rule:tVrefCA_Delay:-1	killed	chk::mode
+rule tVrefCS_Delay	rule:tVrefCS_Delay:1	killed	chk::mode
+rule tVrefCS_Delay	rule:tVrefCS_Delay:-1	killed	chk::mode
+rule tDFE	rule:tDFE:1	killed	chk::dfe
+rule tDFE	rule:tDFE:-1	killed	chk::dfe
+rule tMPSMX	rule:tMPSMX:1	killed	chk::mpsm
+rule tMPSMX	rule:tMPSMX:-1	killed	chk::mpsm
+rule tRFC1	rule:tRFC1:1	killed	chk::refresh chk::rfm
+rule tRFC1	rule:tRFC1:-1	killed	chk::refresh
+rule tRFC2	rule:tRFC2:1	killed	chk::refresh
+rule tRFC2	rule:tRFC2:-1	killed	chk::refresh
+rule tRFCsb	rule:tRFCsb:1	killed	chk::refresh chk::rfm
+rule tRFCsb	rule:tRFCsb:-1	killed	chk::refresh
+rule tREFSBRD	rule:tREFSBRD:1	killed	chk::refresh
+rule tREFSBRD	rule:tREFSBRD:-1	killed	chk::refresh
+rule tRFM	rule:tRFM:1	killed	chk::rfm
+rule tRFM	rule:tRFM:-1	killed	chk::rfm
+rule tXS	rule:tXS:1	killed	chk::power
+rule tXS	rule:tXS:-1	killed	chk::power
+rule tXS_DLL	rule:tXS_DLL:1	killed	chk::power
+rule tXS_DLL	rule:tXS_DLL:-1	killed	chk::power
+rule tPD	rule:tPD:1	killed	chk::power
+rule tPD	rule:tPD:-1	killed	chk::power
+rule tXP	rule:tXP:1	killed	chk::power
+rule tXP	rule:tXP:-1	killed	chk::power
+rule tACTPDEN	rule:tACTPDEN:1	killed	chk::power
+rule tACTPDEN	rule:tACTPDEN:-1	survived	
+rule tPRPDEN	rule:tPRPDEN:1	killed	chk::power
+rule tPRPDEN	rule:tPRPDEN:-1	killed	chk::power
+rule tREFPDEN	rule:tREFPDEN:1	killed	chk::power
+rule tREFPDEN	rule:tREFPDEN:-1	killed	chk::power
+rule tRDPDEN	rule:tRDPDEN:1	killed	chk::power
+rule tRDPDEN	rule:tRDPDEN:-1	killed	chk::power
+rule tWRPDEN	rule:tWRPDEN:1	killed	chk::power
+rule tWRPDEN	rule:tWRPDEN:-1	killed	chk::power
+rule tWRAPDEN	rule:tWRAPDEN:1	killed	chk::power
+rule tWRAPDEN	rule:tWRAPDEN:-1	killed	chk::power
+rule tMRRPDEN	rule:tMRRPDEN:1	killed	chk::power
+rule tMRRPDEN	rule:tMRRPDEN:-1	killed	chk::power
+rule tMRWPDEN	rule:tMRWPDEN:1	killed	chk::power
+rule tMRWPDEN	rule:tMRWPDEN:-1	killed	chk::power
+rule tMPCPDEN	rule:tMPCPDEN:1	killed	chk::power
+rule tMPCPDEN	rule:tMPCPDEN:-1	killed	chk::power
+rule tZQCAL	rule:tZQCAL:1	killed	chk::power
+rule tZQCAL	rule:tZQCAL:-1	killed	chk::power
+rule tZQLAT	rule:tZQLAT:1	killed	chk::power
+rule tZQLAT	rule:tZQLAT:-1	killed	chk::power
+rule tDLLK	rule:tDLLK:1	killed	chk::power
+rule tDLLK	rule:tDLLK:-1	killed	chk::power
+rule tINIT5	rule:tINIT5:1	killed	chk::init
+rule tINIT5	rule:tINIT5:-1	killed	chk::init
+rule tXPR	rule:tXPR:1	killed	chk::init
+rule tXPR	rule:tXPR:-1	killed	chk::init
+rule tCK_avg	rule:tCK(avg):1	killed	chk::core chk::data chk::dfe chk::ecc chk::feat chk::init chk::mode chk::mpsm chk::odt chk::power chk::ppr chk::protocol chk::refresh chk::rfm
+rule tCK_avg	rule:tCK(avg):-1	killed	chk::protocol
+rule tCATM_Exit_Delay	rule:tCATM_Exit_Delay:1	killed	chk::feat
+rule tCATM_Exit_Delay	rule:tCATM_Exit_Delay:-1	killed	chk::feat
+rule tCSTM_Exit_Delay	rule:tCSTM_Exit_Delay:1	killed	chk::feat
+rule tCSTM_Exit_Delay	rule:tCSTM_Exit_Delay:-1	killed	chk::feat
+rule tPGMa	rule:tPGMa:1	killed	exact::picosecond_exact_boundaries
+rule tPGMa	rule:tPGMa:-1	killed	exact::picosecond_exact_boundaries
+rule tPGMb	rule:tPGMb:1	killed	exact::picosecond_exact_boundaries
+rule tPGMb	rule:tPGMb:-1	killed	exact::picosecond_exact_boundaries
+rule tPGM_sPPR	rule:tPGM_sPPR:1	killed	chk::ppr
+rule tPGM_sPPR	rule:tPGM_sPPR:-1	killed	chk::ppr
+rule tPGM_Exit	rule:tPGM_Exit:1	killed	chk::ppr
+rule tPGM_Exit	rule:tPGM_Exit:-1	killed	chk::ppr
+rule tPGMPST	rule:tPGMPST:1	killed	exact::picosecond_exact_boundaries
+rule tPGMPST	rule:tPGMPST:-1	killed	exact::picosecond_exact_boundaries
+rule tPGMPST_sPPR	rule:tPGMPST_sPPR:1	killed	chk::ppr
+rule tPGMPST_sPPR	rule:tPGMPST_sPPR:-1	killed	chk::ppr
+lit tCATM_CS_Exit_max	lit:tCATM_CS_Exit_max:1	killed	chk::feat
+lit tCATM_CS_Exit_max	lit:tCATM_CS_Exit_max:-1	killed	chk::feat
+lit tCATM_Entry_nck	lit:tCATM_Entry_nck:1	survived	
+lit tCATM_Entry_nck	lit:tCATM_Entry_nck:-1	survived	
+lit tCATM_Entry_ps	lit:tCATM_Entry_ps:1	survived	
+lit tCATM_Entry_ps	lit:tCATM_Entry_ps:-1	survived	
+lit tCSL_nck	lit:tCSL_nck:1	killed	chk::power
+lit tCSL_nck	lit:tCSL_nck:-1	killed	chk::power
+lit tCSL_SRexit_nck	lit:tCSL_SRexit_nck:1	killed	chk::power
+lit tCSL_SRexit_nck	lit:tCSL_SRexit_nck:-1	killed	chk::power
+lit tCSTM_Entry_nck	lit:tCSTM_Entry_nck:1	killed	chk::feat
+lit tCSTM_Entry_nck	lit:tCSTM_Entry_nck:-1	killed	chk::feat
+lit tDQSS_half_ps	lit:tDQSS_half_ps:1	killed	chk::protocol
+lit tDQSS_half_ps	lit:tDQSS_half_ps:-1	killed	chk::protocol
+lit tECSc_nck	lit:tECSc_nck:1	killed	chk::ecc chk::feat
+lit tECSc_nck	lit:tECSc_nck:-1	killed	chk::feat
+lit tINIT1_ps	lit:tINIT1_ps:1	killed	chk::init
+lit tINIT1_ps	lit:tINIT1_ps:-1	killed	chk::init
+lit tINIT2_ps	lit:tINIT2_ps:1	killed	chk::init
+lit tINIT2_ps	lit:tINIT2_ps:-1	killed	chk::init
+lit tINIT3_ps	lit:tINIT3_ps:1	killed	chk::init
+lit tINIT3_ps	lit:tINIT3_ps:-1	killed	chk::init
+lit tINIT4_ps	lit:tINIT4_ps:1	killed	chk::init
+lit tINIT4_ps	lit:tINIT4_ps:-1	killed	chk::init
+lit tMC_MPC_Hold	lit:tMC_MPC_Hold:1	killed	chk::feat
+lit tMC_MPC_Hold	lit:tMC_MPC_Hold:-1	killed	chk::feat
+lit tMC_MPC_Setup	lit:tMC_MPC_Setup:1	killed	chk::core chk::data chk::dfe chk::ecc chk::feat chk::init chk::mode chk::mpsm chk::odt chk::power chk::ppr chk::protocol chk::refresh chk::rfm
+lit tMC_MPC_Setup	lit:tMC_MPC_Setup:-1	killed	chk::feat
+lit tMPC_CS_max	lit:tMPC_CS_max:1	killed	chk::feat
+lit tMPC_CS_max	lit:tMPC_CS_max:-1	killed	chk::feat
+lit tMPC_CS_min	lit:tMPC_CS_min:1	killed	chk::core chk::data chk::dfe chk::ecc chk::feat chk::init chk::mode chk::mpsm chk::odt chk::power chk::ppr chk::protocol chk::refresh chk::rfm
+lit tMPC_CS_min	lit:tMPC_CS_min:-1	killed	chk::feat
+lit tRAS_max_ps	lit:tRAS_max_ps:1	survived	
+lit tRAS_max_ps	lit:tRAS_max_ps:-1	killed	chk::protocol
+lit tREFI_burst_n	lit:tREFI_burst_n:1	killed	chk::refresh
+lit tREFI_burst_n	lit:tREFI_burst_n:-1	killed	chk::refresh
+lit tREFI_mult	lit:tREFI_mult:1	killed	chk::refresh
+lit tREFI_mult	lit:tREFI_mult:-1	killed	chk::refresh
+lit RAAMMT_n	lit:RAAMMT_n:1	killed	chk::rfm
+lit RAAMMT_n	lit:RAAMMT_n:-1	killed	chk::rfm
+lit ECS_EC0_min	lit:ECS_EC0_min:1	killed	ecc::automatic_ecs_runs_one_operation_per_interval_at_refab ecc::ecs_below_the_threshold_leaves_the_registers_zero_and_row_mode_counts_rows ecc::ecs_thresholds_are_exact_in_code_word_mode ecc::manual_ecs_scrubs_counts_code_words_and_loads_mr16_to_mr20_at_the_pass_end
+lit ECS_EC0_min	lit:ECS_EC0_min:-1	killed	ecc::ecs_thresholds_are_exact_in_code_word_mode
+lit ECS_RETC	lit:ECS_RETC:1	killed	ecc::automatic_ecs_runs_one_operation_per_interval_at_refab ecc::ecs_thresholds_are_exact_in_code_word_mode ecc::manual_ecs_scrubs_counts_code_words_and_loads_mr16_to_mr20_at_the_pass_end
+lit ECS_RETC	lit:ECS_RETC:-1	killed	ecc::ecs_thresholds_are_exact_in_code_word_mode
+lit tPGM_ps	lit:tPGM_ps:1	killed	exact::picosecond_exact_boundaries
+lit tPGM_ps	lit:tPGM_ps:-1	killed	exact::picosecond_exact_boundaries
+lit tPGMPST_ps	lit:tPGMPST_ps:1	killed	exact::picosecond_exact_boundaries
+lit tPGMPST_ps	lit:tPGMPST_ps:-1	killed	exact::picosecond_exact_boundaries
+rule tCK(avg)	rule:tCK(avg):1	killed	chk::core chk::data chk::dfe chk::ecc chk::feat chk::init chk::mode chk::mpsm chk::odt chk::power chk::ppr chk::protocol chk::refresh chk::rfm
+rule tCK(avg)	rule:tCK(avg):-1	killed	chk::protocol

@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usb3"
+description = "Simulator-independent USB 3.x (Enhanced SuperSpeed) models: 8b/10b + scrambler + CRC codecs, Gen 2 block codec, link layer + LTSSM (Gen 1x1), protocol layer host and device, link / protocol checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }

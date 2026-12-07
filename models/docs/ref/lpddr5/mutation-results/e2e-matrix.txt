@@ -1,0 +1,9 @@
+l5_x16_6400_bg_dbi: LPDDR5: PASS (147 reads checked (2352 beats), 170 writes (0 masked, 0 BL32), 30 refreshes, 0 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0
+l5_x16_6400_bg_ecc: LPDDR5: PASS (143 reads checked (4480 beats), 180 writes (33 masked, 141 BL32), 30 refreshes, 0 RFM, 9 tests, 9080 checks); LPDDR5 VIOLATIONS: 0
+l5_x16_5500_bg_mwr: LPDDR5: PASS (147 reads checked (2352 beats), 170 writes (26 masked, 0 BL32), 30 refreshes, 3 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0
+l5_x8_6400_bg: LPDDR5: PASS (153 reads checked (4800 beats), 166 writes (0 masked, 160 BL32), 30 refreshes, 0 RFM, 9 tests, 4888 checks); LPDDR5 VIOLATIONS: 0
+l5_x16_6400_b8: LPDDR5: PASS (160 reads checked (5024 beats), 134 writes (0 masked, 128 BL32), 30 refreshes, 0 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0
+l5x_x16_8533_bg_ecc: LPDDR5: PASS (143 reads checked (4480 beats), 180 writes (33 masked, 141 BL32), 29 refreshes, 0 RFM, 9 tests, 9080 checks); LPDDR5 VIOLATIONS: 0
+l5x_x16_7500_bg_dbi: LPDDR5: PASS (147 reads checked (2352 beats), 170 writes (26 masked, 0 BL32), 29 refreshes, 4 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0
+l5_x16_3200_b16: LPDDR5: PASS (147 reads checked (2352 beats), 170 writes (26 masked, 0 BL32), 30 refreshes, 0 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0   [re-run after the WCK post-amble parameter fix; the first row had write link ECC in 16B mode, which has no printed core table]
+l5x_x16_2133_b16_to_8533: LPDDR5: PASS (147 reads checked (2352 beats), 170 writes (0 masked, 0 BL32), 30 refreshes, 0 RFM, 9 tests, 312 checks); LPDDR5 VIOLATIONS: 0

@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD326-4A LPDDR4X-NVM device model (crates/lpddr4x-nvm) as a Carcilator foreign module (docs/design/lpddr4x-nvm.md, LD1).
+# Cargo.toml is GENERATED from this template by tools/lpddr4x-nvm/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "lpddr4x-nvm-carc"
+description = "LPDDR4X-NVM (JESD326-4A) device model as a Carcilator foreign module, with run-time check/init plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+lpddr4x-nvm = { path = "../lpddr4x-nvm" }
+
+[features]
+mutation = ["lpddr4x-nvm/mutation"]
+
+[profile.release]
+debug = 1

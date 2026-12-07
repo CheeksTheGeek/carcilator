@@ -1,0 +1,114 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209-2F for internal use; the specification itself is not reproduced.
+# Command truth table, JESD209-2F 5.18.1 Table 60 (printed p.149) and 5.17 (NOP). The 10-bit CA bus is double data rate: a command is
+# CS_n low at a CK rising edge, its CA0..CA9 bits are sampled at that rising edge ("r") and again at the following falling edge ("f").
+# CS_n and CKE are sampled at the rising edge only. Encoding bits are printed as CA0 CA1 CA2 CA3 of the rising edge; X = a defined level.
+# Per-command CA assignment: rise = CA4r..CA9r, fall = CA0f..CA9f. "a<n>" are the NVM address bits that share the CA pin.
+[meta]
+bus = "CA0-CA9, double data rate"
+decode_key = "CS_n=L, CKE(n-1)=CKE(n)=H, CA0r CA1r CA2r CA3r"
+
+[[command]]
+name = "MRW"
+kinds = ["S2", "S4", "NVM"]
+rise = "L L L L  CA4r..CA9r = MA0..MA5"
+fall = "CA0f..CA1f = MA6,MA7; CA2f..CA9f = OP0..OP7"
+src = "Table 60; 5.13"
+
+[[command]]
+name = "MRR"
+kinds = ["S2", "S4", "NVM"]
+rise = "L L L H  CA4r..CA9r = MA0..MA5"
+fall = "CA0f..CA1f = MA6,MA7; rest X"
+src = "Table 60; 5.12"
+
+[[command]]
+name = "REFpb"
+kinds = ["S2", "S4"]
+rise = "L L H L  rest X"
+fall = "X"
+note = "per bank refresh, 8-bank devices only (Table 60 note 11); the bank is the device's round-robin counter"
+src = "Table 60; 5.10"
+
+[[command]]
+name = "REFab"
+kinds = ["S2", "S4"]
+rise = "L L H H  rest X"
+fall = "X"
+src = "Table 60; 5.10"
+
+[[command]]
+name = "SRE"
+kinds = ["S2", "S4"]
+rise = "CKE H->L, CS_n=L, CA0..CA2 = L L H, CA3 X"
+note = "Self Refresh entry; a NOP must follow; exit is asynchronous (CKE high)"
+src = "Table 60; 5.11 (CA0 LOW, CA1 LOW, CA2 HIGH)"
+
+[[command]]
+name = "ACT"
+kinds = ["S2", "S4", "NVM"]
+rise = "L H (CA2r..CA6r = R8..R12 / a15..a19), CA7r..CA9r = BA0..BA2"
+fall = "CA0f..CA7f = R0..R7 / a5..a12, CA8f..CA9f = R13,R14 / a13,a14"
+src = "Table 60; 5.1"
+
+[[command]]
+name = "WR"
+kinds = ["S2", "S4", "NVM"]
+rise = "H L L  CA3r,CA4r RFU, CA5r,CA6r = C1,C2, CA7r..CA9r = BA0..BA2"
+fall = "CA0f = AP (SDRAM only; ignored by NVM), CA1f..CA9f = C3..C11"
+src = "Table 60; 5.3; 5.8.3 (AP ignored by NVM)"
+
+[[command]]
+name = "RD"
+kinds = ["S2", "S4", "NVM"]
+rise = "H L H  CA3r,CA4r RFU, CA5r,CA6r = C1,C2, CA7r..CA9r = BA0..BA2"
+fall = "CA0f = AP, CA1f..CA9f = C3..C11"
+src = "Table 60; 5.3, 5.4"
+
+[[command]]
+name = "PRE"
+kinds = ["S2", "S4"]
+rise = "H H L H  CA4r = AB, CA7r..CA9r = BA0..BA2"
+fall = "X"
+note = "AB high: all banks, bank address X"
+src = "Table 60; 5.9 Table 50"
+
+[[command]]
+name = "PREACT"
+kinds = ["NVM"]
+rise = "H H L H  CA4r..CA6r = a30..a32, CA7r..CA9r = BA0..BA2 (selects the RAB)"
+fall = "CA1f..CA9f = a20..a29 (the upper row address)"
+src = "Table 60; 5.8 Tables 47/49"
+
+[[command]]
+name = "BST"
+kinds = ["S2", "S4", "NVM"]
+rise = "H H L L  rest X"
+fall = "X"
+src = "Table 60; 5.6"
+
+[[command]]
+name = "DPD"
+kinds = ["S2", "S4"]
+rise = "CKE H->L, CS_n=L, CA0..CA2 = H H L, CA3 X"
+note = "Deep Power Down entry; a NOP must follow; all banks idle, no data bus activity"
+src = "Table 60; 5.15 (CA0 HIGH, CA1 HIGH, CA2 LOW)"
+
+[[command]]
+name = "PD"
+kinds = ["S2", "S4", "NVM"]
+rise = "CKE H->L, CS_n=H (SDRAM; do-not-care for NVM, Fig 92 note 2); a NOP must follow"
+src = "Table 60; 5.14"
+
+[[command]]
+name = "NOP"
+kinds = ["S2", "S4", "NVM"]
+rise = "CS_n=H, or CS_n=L with CA0..CA2 = H H H"
+note = "CKE must be the same in cycles n-1 and n"
+src = "5.17; Table 60"
+
+[[command]]
+name = "PDX/SRX/DPDX"
+kinds = ["S2", "S4", "NVM"]
+rise = "CKE L->H (CS_n=H on power-down exit)"
+note = "exit of Power Down / Self Refresh / Deep Power Down; tXP / tXSR / re-initialization follow"
+src = "Table 60 notes 6; 5.14 - 5.15"

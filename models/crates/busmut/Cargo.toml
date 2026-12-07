@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "busmut"
+description = "Test-only mutation hook shared by the bus-family protocol checkers (tools/mutate/run.sh); linked only through the optional `mutation` feature of each checker crate"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]

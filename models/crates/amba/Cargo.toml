@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "amba"
+description = "Simulator-independent AMBA AXI3/AXI4/AXI4-Lite/AXI5 and AXI4-Stream models: protocol checker, manager, subordinate, stream source/sink"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut"]

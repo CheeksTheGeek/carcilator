@@ -1,0 +1,2 @@
+crates/usbclass/src/bridge.rs:819:lit:3->2@819:74	crates/usbclass/src/bridge.rs	819	lit	BrgCommand	cmd::GET_PDOS if d[0] & 0x7F == 0 || d[2] & 3 != 0 || d[2] >> 3 & 3 == 3 || d[3]	3->2@819:74	KILLED	command_and_notification_boundaries
+crates/usbclass/src/bridge.rs:1030:logic:&&->||@1030:51	crates/usbclass/src/bridge.rs	1030	logic	BrgPd	if s.b_request == req::GET_PD_DATA && s.bm_request_type == 0xA1 && s.w_index as 	&&->||@1030:51	KILLED	pd_and_billboard_notifications

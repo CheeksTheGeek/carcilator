@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD270-4A HBM4 channel model (crates/hbm4) as a Carcilator foreign module (docs/design/hbm4.md, HD1-HD3).
+# Cargo.toml is GENERATED from this template by tools/hbm4/build.sh: /mnt/bulk/carc-scratch-models/carc-e97c/crates/carcilator-rt becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the same
+# package). Not a member of the carc-models workspace.
+[package]
+name = "hbm4-carc"
+description = "HBM4 channel model (one per channel) as a Carcilator foreign module, with run-time check/init plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "/mnt/bulk/carc-scratch-models/carc-e97c/crates/carcilator-rt" }
+hbm4 = { path = "../hbm4" }
+
+[profile.release]
+debug = 1

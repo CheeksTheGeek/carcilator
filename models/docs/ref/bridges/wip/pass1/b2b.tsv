@@ -1,0 +1,396 @@
+crates/amba/src/ace_pin.rs:42:lit:0->1@17	crates/amba/src/ace_pin.rs	42	lit	let mut l = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:34:lit:0->1@17	crates/amba/src/ace_pin.rs	34	lit	let mut b = [0u8; LINE_BYTES];	SURVIVED	
+crates/amba/src/ace_pin.rs:51:lit:0->1@17	crates/amba/src/ace_pin.rs	51	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:222:lit:50->51@31	crates/amba/src/ace_pin.rs	222	lit	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/ace_pin.rs:219:invert:if !(busmut::off(file!(), &format_args!("erro)	crates/amba/src/ace_pin.rs	219	invert	if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) 	SURVIVED	
+crates/amba/src/ace_pin.rs:222:lit:50->49@31	crates/amba/src/ace_pin.rs	222	lit	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/ace_pin.rs:248:delete:delete	crates/amba/src/ace_pin.rs	248	delete	dirty += usize::from(s.dirty());	SURVIVED	
+crates/amba/src/ace_pin.rs:222:cmp:<-><=@28	crates/amba/src/ace_pin.rs	222	cmp	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/ace_pin.rs:254:lit:1->2@23	crates/amba/src/ace_pin.rs	254	lit	if dirty > 1 {	SURVIVED	
+crates/amba/src/ace_pin.rs:255:lit:0->1@34	crates/amba/src/ace_pin.rs	255	lit	let v: Vec<St> = (0..self.n_ports).map(|m| self.st[m][line]).collect();	SURVIVED	
+crates/amba/src/ace_pin.rs:375:lit:0->1@148	crates/amba/src/ace_pin.rs	375	lit	AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: 	SURVIVED	
+crates/amba/src/ace_pin.rs:464:delete:delete	crates/amba/src/ace_pin.rs	464	delete	m.arbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:250:lit:1->2@22	crates/amba/src/ace_pin.rs	250	lit	if uniq > 1 || (uniq == 1 && valid > 1) {	SURVIVED	
+crates/amba/src/ace_pin.rs:385:lit:0->1@25	crates/amba/src/ace_pin.rs	385	lit	self.start(kind, 0, None);	SURVIVED	
+crates/amba/src/ace_pin.rs:471:delete:delete	crates/amba/src/ace_pin.rs	471	delete	m.arid = op.id;	SURVIVED	
+crates/amba/src/ace_pin.rs:527:logic:&&->||@67	crates/amba/src/ace_pin.rs	527	logic	if (!write && prev.arvalid && s.arready) || (write && prev.awvalid && s.awready)	SURVIVED	
+crates/amba/src/ace_pin.rs:484:delete:delete	crates/amba/src/ace_pin.rs	484	delete	m.awbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:529:delete:delete	crates/amba/src/ace_pin.rs	529	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:542:lit:1->2@55	crates/amba/src/ace_pin.rs	542	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	SURVIVED	
+crates/amba/src/ace_pin.rs:533:logic:&&->||@31	crates/amba/src/ace_pin.rs	533	logic	if prev.wvalid && s.wready {	SURVIVED	
+crates/amba/src/ace_pin.rs:542:lit:1->0@55	crates/amba/src/ace_pin.rs	542	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	SURVIVED	
+crates/amba/src/ace_pin.rs:572:logic:&&->||@27	crates/amba/src/ace_pin.rs	572	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:548:cmp:>=->>@42	crates/amba/src/ace_pin.rs	548	cmp	if s.rlast || op.beat >= n {	SURVIVED	
+crates/amba/src/ace_pin.rs:543:cmp:<-><=@30	crates/amba/src/ace_pin.rs	543	cmp	if op.beat < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:548:logic:||->&&@31	crates/amba/src/ace_pin.rs	548	logic	if s.rlast || op.beat >= n {	SURVIVED	
+crates/amba/src/ace_pin.rs:582:delete:delete	crates/amba/src/ace_pin.rs	582	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:572:logic:&&->||@51	crates/amba/src/ace_pin.rs	572	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:599:delete:delete	crates/amba/src/ace_pin.rs	599	delete	w.golden_x[line][i] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:598:delete:delete	crates/amba/src/ace_pin.rs	598	delete	w.xd[m][line][i] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:607:lit:1->2@25	crates/amba/src/ace_pin.rs	607	lit	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:607:lit:1->0@25	crates/amba/src/ace_pin.rs	607	lit	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:648:lit:0->1@71	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:607:delete:delete	crates/amba/src/ace_pin.rs	607	delete	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:648:lit:0->1@80	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:lit:0->1@104	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:611:lit:0->1@21	crates/amba/src/ace_pin.rs	611	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@124	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@135	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:677:delete:delete	crates/amba/src/ace_pin.rs	677	delete	self.lmon = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@198	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:678:lit:1->2@40	crates/amba/src/ace_pin.rs	678	lit	lock(&w).excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:678:delete:delete	crates/amba/src/ace_pin.rs	678	delete	lock(&w).excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:679:bool:false->true@27	crates/amba/src/ace_pin.rs	679	bool	return false;	SURVIVED	
+crates/amba/src/ace_pin.rs:701:lit:0->1@31	crates/amba/src/ace_pin.rs	701	lit	if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.excl_step() 	SURVIVED	
+crates/amba/src/ace_pin.rs:678:lit:1->0@40	crates/amba/src/ace_pin.rs	678	lit	lock(&w).excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:698:lit:0->1@30	crates/amba/src/ace_pin.rs	698	lit	if self.cfg.dvm_pct > 0 && self.rng.pct(self.cfg.dvm_pct) {	SURVIVED	
+crates/amba/src/ace_pin.rs:761:lit:92->91@13	crates/amba/src/ace_pin.rs	761	lit	(92..=96, St::I | St::UC | St::SC) => self.start(Kind::CleanShared, line, None),	SURVIVED	
+crates/amba/src/ace_pin.rs:778:lit:1->2@29	crates/amba/src/ace_pin.rs	778	lit	self.stats[0] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:778:lit:1->0@29	crates/amba/src/ace_pin.rs	778	lit	self.stats[0] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:778:delete:delete	crates/amba/src/ace_pin.rs	778	delete	self.stats[0] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:859:lit:1->0@33	crates/amba/src/ace_pin.rs	859	lit	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:859:delete:delete	crates/amba/src/ace_pin.rs	859	delete	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:859:lit:1->2@33	crates/amba/src/ace_pin.rs	859	lit	self.stats[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:874:lit:1->0@37	crates/amba/src/ace_pin.rs	874	lit	g.excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:874:lit:1->2@37	crates/amba/src/ace_pin.rs	874	lit	g.excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:874:delete:delete	crates/amba/src/ace_pin.rs	874	delete	g.excl[1] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:886:lit:1->2@37	crates/amba/src/ace_pin.rs	886	lit	self.stats[2] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:886:lit:1->0@37	crates/amba/src/ace_pin.rs	886	lit	self.stats[2] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:886:delete:delete	crates/amba/src/ace_pin.rs	886	delete	self.stats[2] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:925:lit:1->2@25	crates/amba/src/ace_pin.rs	925	lit	self.stats[3] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:925:lit:1->0@25	crates/amba/src/ace_pin.rs	925	lit	self.stats[3] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:925:delete:delete	crates/amba/src/ace_pin.rs	925	delete	self.stats[3] += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:941:lit:7->6@53	crates/amba/src/ace_pin.rs	941	lit	if !second && (s.acaddr >> 12) & 7 == 4 {	SURVIVED	
+crates/amba/src/ace_pin.rs:945:lit:0->1@36	crates/amba/src/ace_pin.rs	945	lit	let line = if dvm { 0 } else { addr_line(s.acaddr) };	SURVIVED	
+crates/amba/src/ace_pin.rs:946:lit:0->1@107	crates/amba/src/ace_pin.rs	946	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:946:lit:0->1@124	crates/amba/src/ace_pin.rs	946	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:974:lit:0->1@33	crates/amba/src/ace_pin.rs	974	lit	self.stats[2] += 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:979:logic:&&->||@39	crates/amba/src/ace_pin.rs	979	logic	} else if prev.crvalid && s.crready {	SURVIVED	
+crates/amba/src/ace_pin.rs:997:delete:delete	crates/amba/src/ace_pin.rs	997	delete	sp.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:974:delete:delete	crates/amba/src/ace_pin.rs	974	delete	self.stats[2] += 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1004:logic:&&->||@32	crates/amba/src/ace_pin.rs	1004	logic	if prev.cdvalid && s.cdready {	SURVIVED	
+crates/amba/src/ace_pin.rs:1043:delete:delete	crates/amba/src/ace_pin.rs	1043	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1048:delete:delete	crates/amba/src/ace_pin.rs	1048	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1125:lit:0->1@88	crates/amba/src/ace_pin.rs	1125	lit	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	SURVIVED	
+crates/amba/src/ace_pin.rs:1125:bool:false->true@154	crates/amba/src/ace_pin.rs	1125	bool	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->2@66	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->0@66	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1133:arith:-->+@40	crates/amba/src/ace_pin.rs	1133	arith	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->2@132	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1133:lit:1->0@86	crates/amba/src/ace_pin.rs	1133	lit	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->0@132	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1167:delete:delete	crates/amba/src/ace_pin.rs	1167	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1171:logic:&&->||@35	crates/amba/src/ace_pin.rs	1171	logic	if prev.wvalid && s.wready {	SURVIVED	
+crates/amba/src/ace_pin.rs:1183:logic:||->&&@35	crates/amba/src/ace_pin.rs	1183	logic	if s.rlast || op.beat == BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:1205:lit:0->1@56	crates/amba/src/ace_pin.rs	1205	lit	if self.bar.is_none() && self.cfg.barrier_pct > 0 && self.ops_done < self.cfg.n_	SURVIVED	
+crates/amba/src/ace_pin.rs:1216:lit:2->3@33	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	SURVIVED	
+crates/amba/src/ace_pin.rs:1216:lit:2->1@33	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	SURVIVED	
+crates/amba/src/ace_pin.rs:1185:delete:delete	crates/amba/src/ace_pin.rs	1185	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1216:lit:20->19@78	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	SURVIVED	
+crates/amba/src/ace_pin.rs:1216:lit:20->21@78	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	SURVIVED	
+crates/amba/src/ace_pin.rs:1193:delete:delete	crates/amba/src/ace_pin.rs	1193	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1216:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1216	cmp	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	SURVIVED	
+crates/amba/src/ace_pin.rs:1218:bool:true->false@34	crates/amba/src/ace_pin.rs	1218	bool	self.bar_fault_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1219:delete:delete	crates/amba/src/ace_pin.rs	1219	delete	id = self.op.as_ref().unwrap().id;	SURVIVED	
+crates/amba/src/ace_pin.rs:1218:delete:delete	crates/amba/src/ace_pin.rs	1218	delete	self.bar_fault_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1221:lit:1->2@33	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	SURVIVED	
+crates/amba/src/ace_pin.rs:1221:lit:20->19@78	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	SURVIVED	
+crates/amba/src/ace_pin.rs:1221:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1221	cmp	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	SURVIVED	
+crates/amba/src/ace_pin.rs:1222:bool:true->false@34	crates/amba/src/ace_pin.rs	1222	bool	self.bar_fault_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1221:lit:20->21@78	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	SURVIVED	
+crates/amba/src/ace_pin.rs:1223:delete:delete	crates/amba/src/ace_pin.rs	1223	delete	dom_aw = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1223:lit:1->0@21	crates/amba/src/ace_pin.rs	1223	lit	dom_aw = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1243:delete:delete	crates/amba/src/ace_pin.rs	1243	delete	m.arsnoop = sn;	SURVIVED	
+crates/amba/src/ace_pin.rs:1223:lit:1->2@21	crates/amba/src/ace_pin.rs	1223	lit	dom_aw = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1222:delete:delete	crates/amba/src/ace_pin.rs	1222	delete	self.bar_fault_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1273:delete:delete	crates/amba/src/ace_pin.rs	1273	delete	m.arlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1278:delete:delete	crates/amba/src/ace_pin.rs	1278	delete	m.arsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1284:delete:delete	crates/amba/src/ace_pin.rs	1284	delete	m.awaddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1285:delete:delete	crates/amba/src/ace_pin.rs	1285	delete	m.awlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1272:delete:delete	crates/amba/src/ace_pin.rs	1272	delete	m.araddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1290:delete:delete	crates/amba/src/ace_pin.rs	1290	delete	m.awsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1301:lit:0->1@60	crates/amba/src/ace_pin.rs	1301	lit	self.next_id = (id + 1) & if self.cfg.barrier_pct > 0 { 0x7F } else { 0xFF };	SURVIVED	
+crates/amba/src/ace_pin.rs:1302:lit:0->1@32	crates/amba/src/ace_pin.rs	1302	lit	let mine: Vec<usize> = (0..self.cfg.n_lines).filter(|&l| self.owns(l)).collect()	SURVIVED	
+crates/amba/src/ace_pin.rs:1315:lit:0->1@70	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:1315:lit:0->1@141	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:1329:lit:0->1@44	crates/amba/src/ace_pin.rs	1329	lit	if op.strb.iter().all(|s| *s == 0) {	SURVIVED	
+crates/amba/src/ace_pin.rs:1326:delete:delete	crates/amba/src/ace_pin.rs	1326	delete	ex[i] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:lit:1->2@29	crates/amba/src/ace_pin.rs	1330	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1315:lit:0->1@165	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:lit:0x5a->91@29	crates/amba/src/ace_pin.rs	1331	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:lit:1->0@29	crates/amba/src/ace_pin.rs	1330	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:delete:delete	crates/amba/src/ace_pin.rs	1331	delete	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:delete:delete	crates/amba/src/ace_pin.rs	1330	delete	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:lit:0x5a->89@29	crates/amba/src/ace_pin.rs	1331	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:lit:0x5a->89@23	crates/amba/src/ace_pin.rs	1332	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:delete:delete	crates/amba/src/ace_pin.rs	1332	delete	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:lit:0x5a->91@23	crates/amba/src/ace_pin.rs	1332	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1333:lit:0->1@24	crates/amba/src/ace_pin.rs	1333	lit	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1351:lit:1->0@28	crates/amba/src/ace_pin.rs	1351	lit	self.checked += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1333:delete:delete	crates/amba/src/ace_pin.rs	1333	delete	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1351:lit:1->2@28	crates/amba/src/ace_pin.rs	1351	lit	self.checked += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1493:lit:0->1@20	crates/amba/src/ace_pin.rs	1493	lit	snoops: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1488:lit:0->1@22	crates/amba/src/ace_pin.rs	1488	lit	next_job: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1351:delete:delete	crates/amba/src/ace_pin.rs	1351	delete	self.checked += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1356:delete:delete	crates/amba/src/ace_pin.rs	1356	delete	self.errors.push(msg.clone());	SURVIVED	
+crates/amba/src/ace_pin.rs:1536:cmp:<-><=@20	crates/amba/src/ace_pin.rs	1536	cmp	if b < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:1561:delete:delete	crates/amba/src/ace_pin.rs	1561	delete	j.port = origin;	SURVIVED	
+crates/amba/src/ace_pin.rs:1567:lit:0->1@34	crates/amba/src/ace_pin.rs	1567	lit	if let Some(w) = (0..n).find(|&t| t != origin && self.cfg.classes[t] == Class::A	SURVIVED	
+crates/amba/src/ace_pin.rs:1570:delete:delete	crates/amba/src/ace_pin.rs	1570	delete	j.port = w;	SURVIVED	
+crates/amba/src/ace_pin.rs:1555:lit:1->2@29	crates/amba/src/ace_pin.rs	1555	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:delete:delete	crates/amba/src/ace_pin.rs	1576	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1577:bool:false->true@23	crates/amba/src/ace_pin.rs	1577	bool	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:lit:1->0@32	crates/amba/src/ace_pin.rs	1576	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:arith:+->-@29	crates/amba/src/ace_pin.rs	1576	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1594:lit:1->2@25	crates/amba/src/ace_pin.rs	1594	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1577:delete:delete	crates/amba/src/ace_pin.rs	1577	delete	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1592:lit:0->1@60	crates/amba/src/ace_pin.rs	1592	lit	let line = if barrier || kind == Kind::DvmMessage { 0 } else { addr_line(addr) }	SURVIVED	
+crates/amba/src/ace_pin.rs:1675:delete:delete	crates/amba/src/ace_pin.rs	1675	delete	job.stage = Stage::Respond;	SURVIVED	
+crates/amba/src/ace_pin.rs:1654:cmp:!=->==@57	crates/amba/src/ace_pin.rs	1654	cmp	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	SURVIVED	
+crates/amba/src/ace_pin.rs:1617:lit:0->1@21	crates/amba/src/ace_pin.rs	1617	lit	n_beats: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1654:delete:delete	crates/amba/src/ace_pin.rs	1654	delete	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	SURVIVED	
+crates/amba/src/ace_pin.rs:1722:logic:&&->||@35	crates/amba/src/ace_pin.rs	1722	logic	if prev[t].acvalid && m[t].acready {	SURVIVED	
+crates/amba/src/ace_pin.rs:1738:lit:1->0@105	crates/amba/src/ace_pin.rs	1738	lit	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1738:cmp:>->>=@102	crates/amba/src/ace_pin.rs	1738	cmp	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1743:lit:1->2@35	crates/amba/src/ace_pin.rs	1743	lit	self.snoops += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1741:lit:1->0@62	crates/amba/src/ace_pin.rs	1741	lit	j.ti = j.targets.len().saturating_sub(1);	SURVIVED	
+crates/amba/src/ace_pin.rs:1751:delete:delete	crates/amba/src/ace_pin.rs	1751	delete	j.retained |= is;	SURVIVED	
+crates/amba/src/ace_pin.rs:1750:delete:delete	crates/amba/src/ace_pin.rs	1750	delete	j.snap_x = gold_x;	SURVIVED	
+crates/amba/src/ace_pin.rs:1743:delete:delete	crates/amba/src/ace_pin.rs	1743	delete	self.snoops += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1743:lit:1->0@35	crates/amba/src/ace_pin.rs	1743	lit	self.snoops += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1753:delete:delete	crates/amba/src/ace_pin.rs	1753	delete	j.cr_dt = dt;	SURVIVED	
+crates/amba/src/ace_pin.rs:1780:delete:delete	crates/amba/src/ace_pin.rs	1780	delete	j.pd_xd = dx;	SURVIVED	
+crates/amba/src/ace_pin.rs:1770:logic:&&->||@35	crates/amba/src/ace_pin.rs	1770	logic	if prev[t].cdready && m[t].cdvalid {	SURVIVED	
+crates/amba/src/ace_pin.rs:1842:delete:delete	crates/amba/src/ace_pin.rs	1842	delete	self.mem_x[line] = bytes_to_line(&self.jobs[&id].wxbuf);	SURVIVED	
+crates/amba/src/ace_pin.rs:1877:delete:delete	crates/amba/src/ace_pin.rs	1877	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1911:bool:true->false@19	crates/amba/src/ace_pin.rs	1911	bool	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1877:lit:1->0@32	crates/amba/src/ace_pin.rs	1877	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1877:arith:+->-@29	crates/amba/src/ace_pin.rs	1877	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1911:delete:delete	crates/amba/src/ace_pin.rs	1911	delete	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:delete:delete	crates/amba/src/ace_pin.rs	1916	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:lit:1->0@28	crates/amba/src/ace_pin.rs	1916	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:arith:+->-@25	crates/amba/src/ace_pin.rs	1916	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2037:cmp:==->!=@32	crates/amba/src/ace_pin.rs	2037	cmp	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2014:delete:delete	crates/amba/src/ace_pin.rs	2014	delete	self.mem_x[line] = self.jobs[&id].pd_xd;	SURVIVED	
+crates/amba/src/ace_pin.rs:2037:invert:arm !(kind == WriteUnique)	crates/amba/src/ace_pin.rs	2037	invert	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2030:lit:0->1@95	crates/amba/src/ace_pin.rs	2030	lit	if matches!(kind, ReadOnce | ReadShared | ReadClean | ReadNotSharedDirty) && out	SURVIVED	
+crates/amba/src/ace_pin.rs:2185:delete:delete	crates/amba/src/ace_pin.rs	2185	delete	c.snoop_filter = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:2060:delete:delete	crates/amba/src/ace_pin.rs	2060	delete	out = self.mem[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2061:delete:delete	crates/amba/src/ace_pin.rs	2061	delete	out_x = self.mem_x[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2070:lit:0->1@70	crates/amba/src/ace_pin.rs	2070	lit	let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS }	SURVIVED	
+crates/amba/src/ace_pin.rs:2262:lit:1->2@26	crates/amba/src/ace_pin.rs	2262	lit	self.n_unknown += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2099:lit:7->6@103	crates/amba/src/ace_pin.rs	2099	lit	if kind == Kind::DvmMessage && !self.jobs[&id].dvm_second && (self.jobs[&id].dvm	SURVIVED	
+crates/amba/src/ace_pin.rs:2296:lit:2000->2001@186	crates/amba/src/ace_pin.rs	2296	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	SURVIVED	
+crates/amba/src/ace_pin.rs:2262:lit:1->0@26	crates/amba/src/ace_pin.rs	2262	lit	self.n_unknown += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2262:delete:delete	crates/amba/src/ace_pin.rs	2262	delete	self.n_unknown += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2271:arith:+->-@32	crates/amba/src/ace_pin.rs	2271	arith	self.ck.violations.len() + lock(&self.w).errors.len()	SURVIVED	
+crates/amba/src/ace_pin.rs:2232:logic:&&->||@25	crates/amba/src/ace_pin.rs	2232	logic	if m.cdvalid && s.cdready {	SURVIVED	
+crates/amba/src/ace_pin.rs:2299:lit:0->1@215	crates/amba/src/ace_pin.rs	2299	lit	.map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lin	SURVIVED	
+crates/amba/src/ace_pin.rs:2301:lit:2000->2001@147	crates/amba/src/ace_pin.rs	2301	lit	let ic = AceIc::new(IcCfg { classes: classes.clone(), n_lines, seed: seed * 13 +	SURVIVED	
+crates/amba/src/ace_pin.rs:2296:lit:2000->1999@186	crates/amba/src/ace_pin.rs	2296	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	SURVIVED	
+crates/amba/src/ace_pin.rs:2347:delete:delete	crates/amba/src/ace_pin.rs	2347	delete	l.cfg.bar_fault = fault;	SURVIVED	
+crates/amba/src/ace_pin.rs:2377:lit:200->201@20	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	SURVIVED	
+crates/amba/src/ace_pin.rs:2374:cmp:<-><=@24	crates/amba/src/ace_pin.rs	2374	cmp	while self.cycle < max && !self.all_done() {	SURVIVED	
+crates/amba/src/chi_sys.rs:21:lit:8->9@24	crates/amba/src/chi_sys.rs	21	lit	const TRACKERS: usize = 8;	SURVIVED	
+crates/amba/src/chi_sys.rs:249:lit:1->2@4	crates/amba/src/chi_sys.rs	249	lit	1 << i	SURVIVED	
+crates/amba/src/chi_sys.rs:21:lit:8->7@24	crates/amba/src/chi_sys.rs	21	lit	const TRACKERS: usize = 8;	SURVIVED	
+crates/amba/src/ace_pin.rs:2377:lit:200->199@20	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	SURVIVED	
+crates/amba/src/chi_sys.rs:255:lit:2->3@40	crates/amba/src/chi_sys.rs	255	lit	let total_lines = cfg.n_lines + 2;	SURVIVED	
+crates/amba/src/ace_pin.rs:2377:lit:0->1@17	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	SURVIVED	
+crates/amba/src/chi_sys.rs:278:lit:1->2@28	crates/amba/src/chi_sys.rs	278	lit	cks.truncate(n_rn + 1);	SURVIVED	
+crates/amba/src/chi_sys.rs:330:invert:if !(busmut::off(file!(), &format_args!("erro)	crates/amba/src/chi_sys.rs	330	invert	if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) 	SURVIVED	
+crates/amba/src/chi_sys.rs:257:lit:0->1@28	crates/amba/src/chi_sys.rs	257	lit	let mut mem = vec![[0u64; WORDS]; total_lines];	SURVIVED	
+crates/amba/src/chi_sys.rs:333:lit:50->49@31	crates/amba/src/chi_sys.rs	333	lit	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/chi_sys.rs:347:lit:2000->2001@68	crates/amba/src/chi_sys.rs	347	lit	self.cfg.fault.is_some() && !self.fault_armed && self.now > 2000	SURVIVED	
+crates/amba/src/chi_sys.rs:333:lit:50->51@31	crates/amba/src/chi_sys.rs	333	lit	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/chi_sys.rs:333:cmp:<-><=@28	crates/amba/src/chi_sys.rs	333	cmp	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/chi_sys.rs:347:lit:2000->1999@68	crates/amba/src/chi_sys.rs	347	lit	self.cfg.fault.is_some() && !self.fault_armed && self.now > 2000	SURVIVED	
+crates/amba/src/chi_sys.rs:347:logic:&&->||@54	crates/amba/src/chi_sys.rs	347	logic	self.cfg.fault.is_some() && !self.fault_armed && self.now > 2000	SURVIVED	
+crates/amba/src/chi_sys.rs:347:cmp:>->>=@65	crates/amba/src/chi_sys.rs	347	cmp	self.cfg.fault.is_some() && !self.fault_armed && self.now > 2000	SURVIVED	
+crates/amba/src/chi_sys.rs:357:lit:64->63@25	crates/amba/src/chi_sys.rs	357	lit	((addr - BASE) / 64) as usize	SURVIVED	
+crates/amba/src/chi_sys.rs:347:logic:&&->||@33	crates/amba/src/chi_sys.rs	347	logic	self.cfg.fault.is_some() && !self.fault_armed && self.now > 2000	SURVIVED	
+crates/amba/src/chi_sys.rs:425:lit:1->2@117	crates/amba/src/chi_sys.rs	425	lit	if Some((l, dd, cc)) == self.leak_chan && self.fault_armed && self.links[l].ch[d	SURVIVED	
+crates/amba/src/chi_sys.rs:371:lit:0xFF->254@30	crates/amba/src/chi_sys.rs	371	lit	if m != 0 && m != 0xFF {	SURVIVED	
+crates/amba/src/chi_sys.rs:425:cmp:>->>=@114	crates/amba/src/chi_sys.rs	425	cmp	if Some((l, dd, cc)) == self.leak_chan && self.fault_armed && self.links[l].ch[d	SURVIVED	
+crates/amba/src/chi_sys.rs:425:lit:1->0@117	crates/amba/src/chi_sys.rs	425	lit	if Some((l, dd, cc)) == self.leak_chan && self.fault_armed && self.links[l].ch[d	SURVIVED	
+crates/amba/src/chi_sys.rs:451:lit:0->1@28	crates/amba/src/chi_sys.rs	451	lit	if a.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:360:lit:0->1@21	crates/amba/src/chi_sys.rs	360	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/chi_sys.rs:451:cmp:>->>=@25	crates/amba/src/chi_sys.rs	451	cmp	if a.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:452:lit:1->2@30	crates/amba/src/chi_sys.rs	452	lit	a.to_issue -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:452:delete:delete	crates/amba/src/chi_sys.rs	452	delete	a.to_issue -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:453:lit:1->0@41	crates/amba/src/chi_sys.rs	453	lit	self.ext_lcrd_out[cc] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:451:invert:if !(a.to_issue > 0)	crates/amba/src/chi_sys.rs	451	invert	if a.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:452:lit:1->0@30	crates/amba/src/chi_sys.rs	452	lit	a.to_issue -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:453:lit:1->2@41	crates/amba/src/chi_sys.rs	453	lit	self.ext_lcrd_out[cc] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:457:delete:delete	crates/amba/src/chi_sys.rs	457	delete	b.credits += b.newc;	SURVIVED	
+crates/amba/src/chi_sys.rs:453:delete:delete	crates/amba/src/chi_sys.rs	453	delete	self.ext_lcrd_out[cc] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:458:delete:delete	crates/amba/src/chi_sys.rs	458	delete	b.newc = self.ext_lcrd_in[cc];	SURVIVED	
+crates/amba/src/chi_sys.rs:459:lit:0->1@35	crates/amba/src/chi_sys.rs	459	lit	self.ext_lcrd_in[cc] = 0;	SURVIVED	
+crates/amba/src/chi_sys.rs:459:delete:delete	crates/amba/src/chi_sys.rs	459	delete	self.ext_lcrd_in[cc] = 0;	SURVIVED	
+crates/amba/src/chi_sys.rs:460:lit:0->1@27	crates/amba/src/chi_sys.rs	460	lit	if b.credits > 0	SURVIVED	
+crates/amba/src/chi_sys.rs:460:cmp:>->>=@24	crates/amba/src/chi_sys.rs	460	cmp	if b.credits > 0	SURVIVED	
+crates/amba/src/chi_sys.rs:463:lit:1->2@29	crates/amba/src/chi_sys.rs	463	lit	b.credits -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:463:lit:1->0@29	crates/amba/src/chi_sys.rs	463	lit	b.credits -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:463:delete:delete	crates/amba/src/chi_sys.rs	463	delete	b.credits -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:464:lit:1->2@36	crates/amba/src/chi_sys.rs	464	lit	self.stats.flits += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:464:lit:1->0@36	crates/amba/src/chi_sys.rs	464	lit	self.stats.flits += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:464:delete:delete	crates/amba/src/chi_sys.rs	464	delete	self.stats.flits += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:465:delete:delete	crates/amba/src/chi_sys.rs	465	delete	self.ext_out[cc].push_back(f);	SURVIVED	
+crates/amba/src/chi_sys.rs:472:lit:0->1@23	crates/amba/src/chi_sys.rs	472	lit	if f.opcode != 0	SURVIVED	
+crates/amba/src/chi_sys.rs:472:cmp:!=->==@20	crates/amba/src/chi_sys.rs	472	cmp	if f.opcode != 0	SURVIVED	
+crates/amba/src/chi_sys.rs:483:delete:delete	crates/amba/src/chi_sys.rs	483	delete	o[c] = self.ext_out[c].pop_front();	SURVIVED	
+crates/amba/src/chi_sys.rs:490:lit:1->2@36	crates/amba/src/chi_sys.rs	490	lit	self.ext_lcrd_in[ci(ch)] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:482:lit:4->3@20	crates/amba/src/chi_sys.rs	482	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:490:lit:1->0@36	crates/amba/src/chi_sys.rs	490	lit	self.ext_lcrd_in[ci(ch)] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:482:lit:0->1@17	crates/amba/src/chi_sys.rs	482	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:482:lit:4->5@20	crates/amba/src/chi_sys.rs	482	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:495:bool:false->true@21	crates/amba/src/chi_sys.rs	495	bool	let mut o = [false; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:490:delete:delete	crates/amba/src/chi_sys.rs	490	delete	self.ext_lcrd_in[ci(ch)] += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:496:lit:0->1@17	crates/amba/src/chi_sys.rs	496	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:496:lit:4->5@20	crates/amba/src/chi_sys.rs	496	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:496:lit:4->3@20	crates/amba/src/chi_sys.rs	496	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:497:cmp:>->>=@35	crates/amba/src/chi_sys.rs	497	cmp	if self.ext_lcrd_out[c] > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:498:lit:1->2@40	crates/amba/src/chi_sys.rs	498	lit	self.ext_lcrd_out[c] -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:497:invert:if !(self.ext_lcrd_out[c] > 0)	crates/amba/src/chi_sys.rs	497	invert	if self.ext_lcrd_out[c] > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:498:lit:1->0@40	crates/amba/src/chi_sys.rs	498	lit	self.ext_lcrd_out[c] -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:497:lit:0->1@38	crates/amba/src/chi_sys.rs	497	lit	if self.ext_lcrd_out[c] > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:498:delete:delete	crates/amba/src/chi_sys.rs	498	delete	self.ext_lcrd_out[c] -= 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:499:bool:true->false@23	crates/amba/src/chi_sys.rs	499	bool	o[c] = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:509:delete:delete	crates/amba/src/chi_sys.rs	509	delete	self.links[l].ch[0][ci(c)].to_issue = CAP;	SURVIVED	
+crates/amba/src/chi_sys.rs:519:cmp:!=->==@21	crates/amba/src/chi_sys.rs	519	cmp	if *data != snap {	SURVIVED	
+crates/amba/src/chi_sys.rs:519:invert:if !(*data != snap)	crates/amba/src/chi_sys.rs	519	invert	if *data != snap {	SURVIVED	
+crates/amba/src/chi_sys.rs:499:delete:delete	crates/amba/src/chi_sys.rs	499	delete	o[c] = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:511:bool:true->false@32	crates/amba/src/chi_sys.rs	511	bool	self.links[l].run = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:511:delete:delete	crates/amba/src/chi_sys.rs	511	delete	self.links[l].run = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:529:logic:&&->||@20	crates/amba/src/chi_sys.rs	529	logic	self.idle() && self.ext_out.iter().all(VecDeque::is_empty)	SURVIVED	
+crates/amba/src/chi_sys.rs:536:bool:false->true@23	crates/amba/src/chi_sys.rs	536	bool	let mut left = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:535:bool:true->false@45	crates/amba/src/chi_sys.rs	535	bool	let Some(l) = self.ext else { return true };	SURVIVED	
+crates/amba/src/chi_sys.rs:540:cmp:>->>=@24	crates/amba/src/chi_sys.rs	540	cmp	if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:540:logic:&&->||@47	crates/amba/src/chi_sys.rs	540	logic	if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:540:lit:0->1@27	crates/amba/src/chi_sys.rs	540	lit	if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:540:invert:if !(b.credits > 0 && b.q.is_empty() && self.)	crates/amba/src/chi_sys.rs	540	invert	if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:540:logic:&&->||@29	crates/amba/src/chi_sys.rs	540	logic	if b.credits > 0 && b.q.is_empty() && self.ext_out[cc].is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:544:lit:0->1@32	crates/amba/src/chi_sys.rs	544	lit	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:541:lit:0->1@52	crates/amba/src/chi_sys.rs	541	lit	b.q.push_back(Flit { ch: c, opcode: 0, ..Default::default() });	SURVIVED	
+crates/amba/src/chi_sys.rs:541:delete:delete	crates/amba/src/chi_sys.rs	541	delete	b.q.push_back(Flit { ch: c, opcode: 0, ..Default::default() });	SURVIVED	
+crates/amba/src/chi_sys.rs:544:lit:0->1@65	crates/amba/src/chi_sys.rs	544	lit	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:lit:0->1@125	crates/amba/src/chi_sys.rs	544	lit	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:cmp:>->>=@62	crates/amba/src/chi_sys.rs	544	cmp	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:cmp:>->>=@122	crates/amba/src/chi_sys.rs	544	cmp	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:logic:||->&&@34	crates/amba/src/chi_sys.rs	544	logic	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:cmp:>->>=@29	crates/amba/src/chi_sys.rs	544	cmp	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:logic:||->&&@53	crates/amba/src/chi_sys.rs	544	logic	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:logic:||->&&@67	crates/amba/src/chi_sys.rs	544	logic	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:552:bool:false->true@32	crates/amba/src/chi_sys.rs	552	bool	self.links[l].run = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:544:delete:delete	crates/amba/src/chi_sys.rs	544	delete	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:544:logic:||->&&@99	crates/amba/src/chi_sys.rs	544	logic	left |= b.credits > 0 || !b.q.is_empty() || b.newc > 0 || !self.ext_out[cc].is_e	SURVIVED	
+crates/amba/src/chi_sys.rs:562:invert:if !(self.cfg.fault.is_some())	crates/amba/src/chi_sys.rs	562	invert	if self.cfg.fault.is_some() {	SURVIVED	
+crates/amba/src/chi_sys.rs:558:delete:delete	crates/amba/src/chi_sys.rs	558	delete	self.quiesce = q;	SURVIVED	
+crates/amba/src/chi_sys.rs:563:bool:true->false@31	crates/amba/src/chi_sys.rs	563	bool	self.fault_armed = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:563:delete:delete	crates/amba/src/chi_sys.rs	563	delete	self.fault_armed = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:552:delete:delete	crates/amba/src/chi_sys.rs	552	delete	self.links[l].run = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:569:bool:false->true@28	crates/amba/src/chi_sys.rs	569	bool	self.activate_links(false);	SURVIVED	
+crates/amba/src/chi_sys.rs:616:cmp:>->>=@56	crates/amba/src/chi_sys.rs	616	cmp	if ch.q.is_empty() && ch.credits > 0 && ch.flight.is_empty() {	SURVIVED	
+crates/amba/src/chi_sys.rs:578:bool:true->false@28	crates/amba/src/chi_sys.rs	578	bool	self.activate_links(true);	SURVIVED	
+crates/amba/src/chi_sys.rs:626:cmp:==->!=@27	crates/amba/src/chi_sys.rs	626	cmp	if Some(l) == self.ext {	SURVIVED	
+crates/amba/src/chi_sys.rs:625:lit:0->1@21	crates/amba/src/chi_sys.rs	625	lit	for l in 0..self.links.len() {	SURVIVED	
+crates/amba/src/chi_sys.rs:630:lit:0->1@29	crates/amba/src/chi_sys.rs	630	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:626:invert:if !(Some(l) == self.ext)	crates/amba/src/chi_sys.rs	626	invert	if Some(l) == self.ext {	SURVIVED	
+crates/amba/src/chi_sys.rs:634:lit:1->2@47	crates/amba/src/chi_sys.rs	634	lit	ch.to_issue += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:630:lit:4->3@32	crates/amba/src/chi_sys.rs	630	lit	for c in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:634:lit:1->0@47	crates/amba/src/chi_sys.rs	634	lit	ch.to_issue += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:634:delete:delete	crates/amba/src/chi_sys.rs	634	delete	ch.to_issue += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:657:bool:false->true@32	crates/amba/src/chi_sys.rs	657	bool	self.links[l].run = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:667:lit:2000->2001@55	crates/amba/src/chi_sys.rs	667	lit	if self.cfg.fault.is_some() && self.now == 2000 {	SURVIVED	
+crates/amba/src/chi_sys.rs:667:lit:2000->1999@55	crates/amba/src/chi_sys.rs	667	lit	if self.cfg.fault.is_some() && self.now == 2000 {	SURVIVED	
+crates/amba/src/chi_sys.rs:692:delete:delete	crates/amba/src/chi_sys.rs	692	delete	s += &format!("rn{i}: {} line {} stage {:?} dbid {:?} comp {} snpq {}\n", req_na	SURVIVED	
+crates/amba/src/chi_sys.rs:657:delete:delete	crates/amba/src/chi_sys.rs	657	delete	self.links[l].run = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:697:delete:delete	crates/amba/src/chi_sys.rs	697	delete	s += &format!("hn{k}: {} line {} phase {:?} link {} snp_out {}\n", req_name(t.op	SURVIVED	
+crates/amba/src/chi_sys.rs:704:lit:0->1@78	crates/amba/src/chi_sys.rs	704	lit	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:704:lit:0->1@97	crates/amba/src/chi_sys.rs	704	lit	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:700:delete:delete	crates/amba/src/chi_sys.rs	700	delete	s += &format!("locks {:?} wb {:?} waiters {:?} reserved {} dir {:?}\n", self.loc	SURVIVED	
+crates/amba/src/chi_sys.rs:704:cmp:==->!=@75	crates/amba/src/chi_sys.rs	704	cmp	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:704:logic:||->&&@61	crates/amba/src/chi_sys.rs	704	logic	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:704:logic:||->&&@40	crates/amba/src/chi_sys.rs	704	logic	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:704:logic:||->&&@80	crates/amba/src/chi_sys.rs	704	logic	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:704:cmp:>->>=@94	crates/amba/src/chi_sys.rs	704	cmp	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:705:delete:delete	crates/amba/src/chi_sys.rs	705	delete	s += &format!("link{l} dir{d} ch{c}: q {} rx {} credits {} new {} to_issue {}\n"	SURVIVED	
+crates/amba/src/chi_sys.rs:704:invert:if !(!ch.q.is_empty() || !ch.rx.is_empty() ||)	crates/amba/src/chi_sys.rs	704	invert	if !ch.q.is_empty() || !ch.rx.is_empty() || ch.credits == 0 || ch.to_issue > 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:714:logic:&&->||@47	crates/amba/src/chi_sys.rs	714	logic	self.rns.iter().all(|r| r.tx.is_none() && r.follow.is_none() && r.snp_q.is_empty	SURVIVED	
+crates/amba/src/chi_sys.rs:714:logic:&&->||@69	crates/amba/src/chi_sys.rs	714	logic	self.rns.iter().all(|r| r.tx.is_none() && r.follow.is_none() && r.snp_q.is_empty	SURVIVED	
+crates/amba/src/chi_sys.rs:777:lit:0->1@19	crates/amba/src/chi_sys.rs	777	lit	beats: 0,	SURVIVED	
+crates/amba/src/chi_sys.rs:806:delete:delete	crates/amba/src/chi_sys.rs	806	delete	self.touched.push(line);	SURVIVED	
+crates/amba/src/chi_sys.rs:814:lit:74->75@62	crates/amba/src/chi_sys.rs	814	lit	if r < 38 || (line >= self.cfg.rnf_store_lines && r < 74) {	SURVIVED	
+crates/amba/src/chi_sys.rs:814:cmp:<-><=@59	crates/amba/src/chi_sys.rs	814	cmp	if r < 38 || (line >= self.cfg.rnf_store_lines && r < 74) {	SURVIVED	
+crates/amba/src/chi_sys.rs:779:lit:0->1@18	crates/amba/src/chi_sys.rs	779	lit	resp: 0,	SURVIVED	
+crates/amba/src/chi_sys.rs:862:lit:92->91@13	crates/amba/src/chi_sys.rs	862	lit	(92..=96, St::I | St::UC | St::SC) => self.rn_start(i, CLEAN_SHARED, line, None)	SURVIVED	
+crates/amba/src/chi_sys.rs:934:delete:delete	crates/amba/src/chi_sys.rs	934	delete	t.stage = RS::Wait;	SURVIVED	
+crates/amba/src/chi_sys.rs:975:delete:delete	crates/amba/src/chi_sys.rs	975	delete	self.rns[i].tx.as_mut().unwrap().resp = f.resp;	SURVIVED	
+crates/amba/src/chi_sys.rs:1057:lit:0->1@45	crates/amba/src/chi_sys.rs	1057	lit	self.rn_send_ack(i, t.dbid.unwrap_or(0));	SURVIVED	
+crates/amba/src/chi_sys.rs:1030:lit:0->1@53	crates/amba/src/chi_sys.rs	1030	lit	self.rn_send_ack(i, t.dbid.unwrap_or(0));	SURVIVED	
+crates/amba/src/chi_sys.rs:1070:lit:0->1@46	crates/amba/src/chi_sys.rs	1070	lit	self.rns[i].data[line] = [0; WORDS];	SURVIVED	
+crates/amba/src/chi_sys.rs:1082:lit:0->1@46	crates/amba/src/chi_sys.rs	1082	lit	self.rns[i].data[line] = [0; WORDS];	SURVIVED	
+crates/amba/src/chi_sys.rs:1065:lit:7->6@28	crates/amba/src/chi_sys.rs	1065	lit	let resp = f.resp & 7;	SURVIVED	
+crates/amba/src/chi_sys.rs:1166:arith:&->|@24	crates/amba/src/chi_sys.rs	1166	arith	if mask >> w & 1 != 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:1155:logic:&&->||@28	crates/amba/src/chi_sys.rs	1155	logic	if t.wdata_sent && t.comp {	SURVIVED	
+crates/amba/src/chi_sys.rs:1115:lit:0->1@28	crates/amba/src/chi_sys.rs	1115	lit	let mut data = [0u64; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:1175:lit:4->5@24	crates/amba/src/chi_sys.rs	1175	lit	for w in 0..4 {	SURVIVED	
+crates/amba/src/chi_sys.rs:1242:lit:0->1@30	crates/amba/src/chi_sys.rs	1242	lit	let mut dd = [0u64; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:1269:lit:1->0@29	crates/amba/src/chi_sys.rs	1269	lit	self.reserved += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:1269:delete:delete	crates/amba/src/chi_sys.rs	1269	delete	self.reserved += 1;	SURVIVED	
+crates/amba/src/chi_sys.rs:1315:delete:delete	crates/amba/src/chi_sys.rs	1315	delete	self.reserved = self.reserved.saturating_sub(1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1267:cmp:<-><=@83	crates/amba/src/chi_sys.rs	1267	cmp	while !self.waiters.is_empty() && self.hn_used() + (self.reserved as usize) < TR	SURVIVED	
+crates/amba/src/chi_sys.rs:1315:lit:1->0@57	crates/amba/src/chi_sys.rs	1315	lit	self.reserved = self.reserved.saturating_sub(1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1315:lit:1->2@57	crates/amba/src/chi_sys.rs	1315	lit	self.reserved = self.reserved.saturating_sub(1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1319:cmp:>=->>@61	crates/amba/src/chi_sys.rs	1319	cmp	let full = self.hn_used() + (self.reserved as usize) >= TRACKERS;	SURVIVED	
+crates/amba/src/chi_sys.rs:1328:lit:1->2@57	crates/amba/src/chi_sys.rs	1328	lit	self.reserved = self.reserved.saturating_sub(1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1344:lit:0->1@21	crates/amba/src/chi_sys.rs	1344	lit	snp_out: 0,	SURVIVED	
+crates/amba/src/chi_sys.rs:1406:arith:+->-@47	crates/amba/src/chi_sys.rs	1406	arith	let j = self.rng.below(k as u64 + 1) as usize;	SURVIVED	
+crates/amba/src/chi_sys.rs:1365:delete:delete	crates/amba/src/chi_sys.rs	1365	delete	t.phase = Ph::CbData;	SURVIVED	
+crates/amba/src/chi_sys.rs:1406:lit:1->0@50	crates/amba/src/chi_sys.rs	1406	lit	let j = self.rng.below(k as u64 + 1) as usize;	SURVIVED	
+crates/amba/src/chi_sys.rs:1413:lit:0->1@43	crates/amba/src/chi_sys.rs	1413	lit	let (so, dngsd) = snoop.unwrap_or((0, false));	SURVIVED	
+crates/amba/src/chi_sys.rs:1350:lit:0->1@23	crates/amba/src/chi_sys.rs	1350	lit	mem_beats: 0,	SURVIVED	
+crates/amba/src/chi_sys.rs:1413:bool:false->true@46	crates/amba/src/chi_sys.rs	1413	bool	let (so, dngsd) = snoop.unwrap_or((0, false));	SURVIVED	
+crates/amba/src/chi_sys.rs:1427:delete:delete	crates/amba/src/chi_sys.rs	1427	delete	t.targets = targets;	SURVIVED	
+crates/amba/src/chi_sys.rs:1541:bool:true->false@41	crates/amba/src/chi_sys.rs	1541	bool	t.pending_pd_write = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:1428:delete:delete	crates/amba/src/chi_sys.rs	1428	delete	t.phase = Ph::Snoop;	SURVIVED	
+crates/amba/src/chi_sys.rs:1475:delete:delete	crates/amba/src/chi_sys.rs	1475	delete	t.any = None;	SURVIVED	
+crates/amba/src/chi_sys.rs:1542:delete:delete	crates/amba/src/chi_sys.rs	1542	delete	t.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_sys.rs:1548:bool:false->true@60	crates/amba/src/chi_sys.rs	1548	bool	MAKE_UNIQUE | MAKE_INVALID => self.hn_reply(id, false),	SURVIVED	
+crates/amba/src/chi_sys.rs:1546:bool:false->true@34	crates/amba/src/chi_sys.rs	1546	bool	self.hn_reply(id, false);	SURVIVED	
+crates/amba/src/chi_sys.rs:1541:delete:delete	crates/amba/src/chi_sys.rs	1541	delete	t.pending_pd_write = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:1552:delete:delete	crates/amba/src/chi_sys.rs	1552	delete	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:1552:bool:true->false@34	crates/amba/src/chi_sys.rs	1552	bool	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_sys.rs:1556:delete:delete	crates/amba/src/chi_sys.rs	1556	delete	t.phase = Ph::WaitData;	SURVIVED	
+crates/amba/src/chi_sys.rs:1612:cmp:<-><=@124	crates/amba/src/chi_sys.rs	1612	cmp	if matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE |	SURVIVED	
+crates/amba/src/chi_sys.rs:1620:lit:0->1@30	crates/amba/src/chi_sys.rs	1620	lit	let mut dd = [0u64; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:1646:logic:&&->||@33	crates/amba/src/chi_sys.rs	1646	logic	if id < TRACKERS && self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitAck	SURVIVED	
+crates/amba/src/chi_sys.rs:1646:logic:&&->||@97	crates/amba/src/chi_sys.rs	1646	logic	if id < TRACKERS && self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitAck	SURVIVED	
+crates/amba/src/chi_sys.rs:1660:lit:0->1@60	crates/amba/src/chi_sys.rs	1660	lit	let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS]));	SURVIVED	
+crates/amba/src/chi_sys.rs:1660:lit:0->1@64	crates/amba/src/chi_sys.rs	1660	lit	let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS]));	SURVIVED	
+crates/amba/src/chi_sys.rs:1646:cmp:<-><=@21	crates/amba/src/chi_sys.rs	1646	cmp	if id < TRACKERS && self.htx[id].as_ref().is_some_and(|t| t.phase == Ph::WaitAck	SURVIVED	
+crates/amba/src/chi_sys.rs:1683:cmp:>=->>@22	crates/amba/src/chi_sys.rs	1683	cmp	if id >= TRACKERS || self.htx[id].is_none() {	SURVIVED	
+crates/amba/src/chi_sys.rs:1683:logic:||->&&@34	crates/amba/src/chi_sys.rs	1683	logic	if id >= TRACKERS || self.htx[id].is_none() {	SURVIVED	
+crates/amba/src/chi_sys.rs:1689:lit:1->2@28	crates/amba/src/chi_sys.rs	1689	lit	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1689:lit:1->0@47	crates/amba/src/chi_sys.rs	1689	lit	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1689:arith:>>-><<@43	crates/amba/src/chi_sys.rs	1689	arith	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_sys.rs:1690:lit:0xFF->254@72	crates/amba/src/chi_sys.rs	1690	lit	t.wmask |= (0..4).fold(0u8, |m, w| if f.be >> (w * 8) & 0xFF != 0 { m | 1 << (w 	SURVIVED	
+crates/amba/src/chi_sys.rs:1690:arith:+->-@95	crates/amba/src/chi_sys.rs	1690	arith	t.wmask |= (0..4).fold(0u8, |m, w| if f.be >> (w * 8) & 0xFF != 0 { m | 1 << (w 	SURVIVED	
+crates/amba/src/chi_sys.rs:1711:lit:0->1@19	crates/amba/src/chi_sys.rs	1711	lit	if resp == 0 {	SURVIVED	
+crates/amba/src/chi_sys.rs:1690:lit:4->5@31	crates/amba/src/chi_sys.rs	1690	lit	t.wmask |= (0..4).fold(0u8, |m, w| if f.be >> (w * 8) & 0xFF != 0 { m | 1 << (w 	SURVIVED	
+crates/amba/src/chi_sys.rs:1740:lit:0->1@18	crates/amba/src/chi_sys.rs	1740	lit	_ => [0; WORDS],	SURVIVED	
+crates/amba/src/chi_sys.rs:1754:delete:delete	crates/amba/src/chi_sys.rs	1754	delete	tm.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_sys.rs:1755:delete:delete	crates/amba/src/chi_sys.rs	1755	delete	tm.pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:1781:bool:false->true@62	crates/amba/src/chi_sys.rs	1781	bool	self.htx[id].as_mut().unwrap().pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:1781:delete:delete	crates/amba/src/chi_sys.rs	1781	delete	self.htx[id].as_mut().unwrap().pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_sys.rs:1796:lit:0->1@26	crates/amba/src/chi_sys.rs	1796	lit	let mut dd = [0u64; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:1808:lit:0->1@39	crates/amba/src/chi_sys.rs	1808	lit	let mem = t.mem.get_or_insert([0; WORDS]);	SURVIVED	
+crates/amba/src/chi_sys.rs:1782:delete:delete	crates/amba/src/chi_sys.rs	1782	delete	self.htx[id].as_mut().unwrap().pd = None;	SURVIVED	
+crates/amba/src/chi_sys.rs:1813:lit:0->1@26	crates/amba/src/chi_sys.rs	1813	lit	t.mem_beats = 0;	SURVIVED	
+crates/amba/src/chi_sys.rs:1813:delete:delete	crates/amba/src/chi_sys.rs	1813	delete	t.mem_beats = 0;	SURVIVED	
+crates/amba/src/chi_sys.rs:1835:lit:0->1@78	crates/amba/src/chi_sys.rs	1835	lit	self.sn_tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; W	SURVIVED	
+crates/amba/src/chi_sys.rs:1835:lit:0->1@88	crates/amba/src/chi_sys.rs	1835	lit	self.sn_tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; W	SURVIVED	
+crates/amba/src/chi_sys.rs:1858:lit:0->1@34	crates/amba/src/chi_sys.rs	1858	lit	let mut dd = [0u64; 4];	SURVIVED	
+crates/amba/src/chi_sys.rs:1890:delete:delete	crates/amba/src/chi_sys.rs	1890	delete	dirty += usize::from(s.dirty());	SURVIVED	
+crates/amba/src/chi_sys.rs:1896:lit:1->2@23	crates/amba/src/chi_sys.rs	1896	lit	if dirty > 1 {	SURVIVED	
+crates/amba/src/chi_sys.rs:1892:lit:1->2@22	crates/amba/src/chi_sys.rs	1892	lit	if uniq > 1 || (uniq == 1 && valid > 1) {	SURVIVED	

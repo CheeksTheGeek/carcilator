@@ -1,0 +1,182 @@
+port/train.rs:10#cmp0	port/train.rs	10	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_no_timeout_error	cmp ==	if self.cfg.comp.is_some() || self.gn != Gen::G4 || self.train_timeouts_off() {
+port/train.rs:10#inv	port/train.rs	10	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_no_timeout_error	invert if	if !(self.cfg.comp.is_some() || self.gn == Gen::G4 || self.train_timeouts_off()) {
+port/train.rs:15#cmp0	port/train.rs	15	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	if (0..n).all(|l| self.lane[l].st != AdapterState::Cl0) {
+port/train.rs:15#inv	port/train.rs	15	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !((0..n).all(|l| self.lane[l].st == AdapterState::Cl0)) {
+port/train.rs:20#cmp0	port/train.rs	20	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	cmp !=	if self.lane[0].st == AdapterState::Training || self.train_t_enter == 0 || self.clx.x0s != 0 {
+port/train.rs:20#cmp1	port/train.rs	20	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	if self.lane[0].st != AdapterState::Training || self.train_t_enter != 0 || self.clx.x0s != 0 {
+port/train.rs:20#cmp2	port/train.rs	20	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	cmp !=	if self.lane[0].st != AdapterState::Training || self.train_t_enter == 0 || self.clx.x0s == 0 {
+port/train.rs:20#inv	port/train.rs	20	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(self.lane[0].st != AdapterState::Training || self.train_t_enter == 0 || self.clx.x0s != 0) {
+port/train.rs:25#cmp0	port/train.rs	25	KILLED	stage1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train d4_no_timeout_error	cmp ==	let abort = if self.cfg.fault != fault::ABORT_EARLY { abort / 4 } else { abort };
+port/train.rs:10#logic0	port/train.rs	10	SURVIVED		logic ||	if self.cfg.comp.is_some() && self.gn == Gen::G4 || self.train_timeouts_off() {
+port/train.rs:10#logic1	port/train.rs	10	KILLED	stage2 k1_in_rx_compliance_mode_training_does_not_time_out	logic ||	if self.cfg.comp.is_some() || self.gn == Gen::G4 && self.train_timeouts_off() {
+port/train.rs:26#logic0	port/train.rs	26	KILLED	stage1 d1_a_transmitter_whose_lanes_are_27_ns_apart d1_no_skew_on_a_clean_link d2_a_line_error_is_a_cause_for_a_restart	logic &&	if now - self.train_t_enter >= self.cfg.scaled(abort) || self.cfg.fault != fault::NO_ABORT {
+port/train.rs:26#inv	port/train.rs	26	KILLED	stage1 d1_no_skew_on_a_clean_link d1_a_transmitter_whose_lanes_are_27_ns_apart d2_a_line_error_is_a_cause_for_a_restart	invert if	if !(now - self.train_t_enter >= self.cfg.scaled(abort) && self.cfg.fault != fault::NO_ABORT) {
+port/train.rs:26#cmp1	port/train.rs	26	KILLED	stage1 d3_a_disconnect_before_tTrainingAbort1 d3_both_ports_disconnect_after_tTrainingAbort1_when_the_link_does_not_train	cmp !=	if now - self.train_t_enter >= self.cfg.scaled(abort) && self.cfg.fault == fault::NO_ABORT {
+port/train.rs:32#cmp0	port/train.rs	32	KILLED	stage1 d4_timeout_error_restarts_training_and_the_link_recovers	cmp !=	if !self.train_from_cld && self.train_t_slos1 == 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#cmp2	port/train.rs	32	KILLED	stage1 d4_timeout_error_restarts_training_and_the_link_recovers	cmp !=	if !self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#cmp3	port/train.rs	32	KILLED	stage1 d4_no_timeout_error d4_timeout_error_restarts_training_and_the_link_recovers	cmp !=	if !self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#logic0	port/train.rs	32	KILLED	stage1 d4_no_timeout_error d4_timeout_error_restarts_training_and_the_link_recovers	logic &&	if !self.train_from_cld || self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#logic1	port/train.rs	32	KILLED	stage1 d4_no_timeout_error d4_timeout_error_restarts_training_and_the_link_recovers	logic &&	if !self.train_from_cld && self.train_t_slos1 != 0 || now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#logic2	port/train.rs	32	KILLED	stage1 d1_no_skew_on_a_clean_link d2_a_line_error_is_a_cause_for_a_restart d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	if !self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#logic3	port/train.rs	32	KILLED	stage1 d1_no_skew_on_a_clean_link d2_a_line_error_is_a_cause_for_a_restart d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	if !self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_trainin
+port/train.rs:32#inv	port/train.rs	32	KILLED	stage1 d1_no_skew_on_a_clean_link d2_a_line_error_is_a_cause_for_a_restart d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(!self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 >= self.cfg.t_train
+port/train.rs:48#inv	port/train.rs	48	KILLED	stage1 d1_a_transmitter_whose_lanes_are_27_ns_apart d1_no_skew_on_a_clean_link d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !((0..n).any(|k| self.dsk_t[k] == 0)) {
+port/train.rs:20#logic0	port/train.rs	20	SURVIVED		logic ||	if self.lane[0].st != AdapterState::Training && self.train_t_enter == 0 || self.clx.x0s != 0 {
+port/train.rs:48#cmp0	port/train.rs	48	KILLED	stage1 d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	if (0..n).any(|k| self.dsk_t[k] != 0) {
+port/train.rs:32#cmp1	port/train.rs	32	SURVIVED		cmp >=	if !self.train_from_cld && self.train_t_slos1 != 0 && now - self.train_t_slos1 > self.cfg.t_training
+port/train.rs:55#cmp0	port/train.rs	55	KILLED	stage1 d1_a_transmitter_whose_lanes_are_27_ns_apart d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	let buf = if self.cfg.fault != fault::DESKEW_SMALL { 20 * NS } else { self.cfg.deskew_buf_ps };
+port/train.rs:56#inv	port/train.rs	56	KILLED	stage1 d1_a_transmitter_whose_lanes_are_27_ns_apart d1_no_skew_on_a_clean_link d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(mx - mn > buf) {
+port/train.rs:20#logic1	port/train.rs	20	SURVIVED		logic ||	if self.lane[0].st != AdapterState::Training || self.train_t_enter == 0 && self.clx.x0s != 0 {
+port/train.rs:61#cmp0	port/train.rs	61	KILLED	stage1 d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	if self.gn != Gen::G4 {
+port/train.rs:61#inv	port/train.rs	61	KILLED	stage1 d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(self.gn == Gen::G4) {
+port/train.rs:26#cmp0	port/train.rs	26	SURVIVED		cmp >=	if now - self.train_t_enter > self.cfg.scaled(abort) && self.cfg.fault != fault::NO_ABORT {
+port/train.rs:76#cmp0	port/train.rs	76	KILLED	stage1 d1_a_transmitter_whose_lanes_are_27_ns_apart	cmp >	out.lane[l] = if self.skew_q[l].len() >= d { self.skew_q[l].pop_front().unwrap_or(Word::EI) } else {
+port/train.rs:56#cmp0	port/train.rs	56	SURVIVED		cmp >	if mx - mn >= buf {
+port/asym.rs:49#cmp0	port/asym.rs	49	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.nrx != 0 { self.n_lanes() } else { self.nrx }
+port/asym.rs:45#cmp0	port/asym.rs	45	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.ntx != 0 { self.n_lanes() } else { self.ntx }
+port/train.rs:73#lit0p	port/train.rs	73	SURVIVED		lit 33+1	let d = (34 * NS).div_ceil(self.tick_ps()) as usize;
+port/asym.rs:53#cmp0	port/asym.rs	53	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.rec.is_none() && self.c4 == C4St::None
+port/train.rs:55#lit0p	port/train.rs	55	SURVIVED		lit 20+1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 21 * NS } else { self.cfg.deskew_buf_ps };
+port/asym.rs:53#cmp2	port/asym.rs	53	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	self.gn == Gen::G4 && self.phase == Phase::Lanes && self.rec.is_none() && self.c4 != C4St::None
+port/asym.rs:53#cmp1	port/asym.rs	53	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	self.gn == Gen::G4 && self.phase != Phase::Lanes && self.rec.is_none() && self.c4 == C4St::None
+port/asym.rs:57#cmp0	port/asym.rs	57	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	(0..self.ntx_v().max(self.nrx_v())).all(|l| self.lane[l].st != AdapterState::Cl0)
+port/train.rs:73#lit0m	port/train.rs	73	SURVIVED		lit 33-1	let d = (32 * NS).div_ceil(self.tick_ps()) as usize;
+port/asym.rs:53#logic0	port/asym.rs	53	SURVIVED		logic &&	self.gn == Gen::G4 || self.phase == Phase::Lanes && self.rec.is_none() && self.c4 == C4St::None
+port/asym.rs:65#inv	port/asym.rs	65	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(!self.cfg.ll.start_asym_flow || !self.asym_possible() || !self.all_up()) {
+port/asym.rs:53#logic2	port/asym.rs	53	SURVIVED		logic &&	self.gn == Gen::G4 && self.phase == Phase::Lanes && self.rec.is_none() || self.c4 == C4St::None
+port/asym.rs:84#inv	port/asym.rs	84	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.lane[k].tx4.q.is_empty()) {
+port/asym.rs:96#cmp0	port/asym.rs	96	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if rx.lane[j].kind != Kind::Lfps {
+port/asym.rs:53#logic1	port/asym.rs	53	SURVIVED		logic &&	self.gn == Gen::G4 && self.phase == Phase::Lanes || self.rec.is_none() && self.c4 == C4St::None
+port/asym.rs:96#inv	port/asym.rs	96	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(rx.lane[j].kind == Kind::Lfps) {
+port/train.rs:55#lit0m	port/train.rs	55	TIMEOUT	2	lit 20-1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 19 * NS } else { self.cfg.deskew_buf_ps };
+port/asym.rs:65#logic1	port/asym.rs	65	SURVIVED		logic ||	if !self.cfg.ll.start_asym_flow || !self.asym_possible() && !self.all_up() {
+port/asym.rs:65#logic0	port/asym.rs	65	SURVIVED		logic ||	if !self.cfg.ll.start_asym_flow && !self.asym_possible() || !self.all_up() {
+port/asym.rs:134#cmp0	port/asym.rs	134	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a4_the_new_transmitter_starts_before_tactivatenewtx	cmp ==	if self.cfg.fault != fault::ASYM_FAST_ACK { min * 3 / 10 } else { min * 2 }
+port/asym.rs:128#cmp0	port/asym.rs	128	KILLED	stage1 a1_an_unbond_block_with_fewer_unbond_sets a2_a_short_cl_off_run_on_the_switching_lane a3_lt_switch_ack_before_tswitchack	cmp ==	if self.cfg.fault != fault::ASYM_FAST_ACTIVATE { min / 2 } else { min * 3 / 2 }
+port/asym.rs:88#cmp0	port/asym.rs	88	SURVIVED		cmp ==	self.regs.set_map14(if self.asym_to != 2 { Map14::ThreeRx } else { Map14::Symmetric });
+port/asym.rs:139#inv	port/asym.rs	139	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st != AsymSt::RWaitSwitch) {
+port/asym.rs:139#cmp0	port/asym.rs	139	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp !=	if self.asym_st == AsymSt::RWaitSwitch {
+port/asym.rs:149#cmp0	port/asym.rs	149	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::IWaitAck {
+port/asym.rs:113#cmp0	port/asym.rs	113	SURVIVED		cmp >=	AsymSt::RNew { until } if now > until => {
+port/asym.rs:103#cmp0	port/asym.rs	103	SURVIVED		cmp >=	AsymSt::RAck { until } if now > until => {
+port/asym.rs:149#inv	port/asym.rs	149	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::IWaitAck) {
+port/asym.rs:158#cmp0	port/asym.rs	158	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::None && self.asym_possible() && self.all_up() {
+port/asym.rs:158#inv	port/asym.rs	158	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::None && self.asym_possible() && self.all_up()) {
+port/asym.rs:171#cmp0	port/asym.rs	171	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::RUnbond {
+port/asym.rs:178#cmp0	port/asym.rs	178	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::RUnbond && l == self.asym_j {
+port/asym.rs:171#inv	port/asym.rs	171	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::RUnbond) {
+port/asym.rs:178#cmp1	port/asym.rs	178	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st == AsymSt::RUnbond && l != self.asym_j {
+port/asym.rs:178#logic0	port/asym.rs	178	KILLED	stage2 cl0s_then_cl1_when_the_other_port_follows cl0s_tx_and_rx_alone_then_exit cl1_cl2_exit_timers_are_met	logic &&	if self.asym_st == AsymSt::RUnbond || l == self.asym_j {
+port/asym.rs:178#inv	port/asym.rs	178	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::RUnbond && l == self.asym_j) {
+port/asym.rs:158#logic0	port/asym.rs	158	SURVIVED		logic &&	if self.asym_st == AsymSt::None || self.asym_possible() && self.all_up() {
+port/asym.rs:158#logic1	port/asym.rs	158	SURVIVED		logic &&	if self.asym_st == AsymSt::None && self.asym_possible() || self.all_up() {
+port/asym.rs:195#cmp1	port/asym.rs	195	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp !=	if self.asym_st == AsymSt::ITrain && self.x0s.ts_seen[0] == 0 {
+port/asym.rs:195#cmp0	port/asym.rs	195	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::ITrain && self.x0s.ts_seen[0] != 0 {
+port/asym.rs:195#inv	port/asym.rs	195	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::ITrain && self.x0s.ts_seen[0] != 0) {
+port/asym.rs:203#cmp1	port/asym.rs	203	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp !=	if self.asym_st == AsymSt::ITrain && self.x0s.ts_seen[0] == 0 {
+port/asym.rs:203#cmp0	port/asym.rs	203	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.asym_st != AsymSt::ITrain && self.x0s.ts_seen[0] != 0 {
+port/asym.rs:203#inv	port/asym.rs	203	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.asym_st == AsymSt::ITrain && self.x0s.ts_seen[0] != 0) {
+port/asym.rs:195#logic0	port/asym.rs	195	SURVIVED		logic &&	if self.asym_st == AsymSt::ITrain || self.x0s.ts_seen[0] != 0 {
+port/asym.rs:188#cmp0	port/asym.rs	188	SURVIVED		cmp ==	if self.asym_st != AsymSt::RUnbond {
+port/asym.rs:224#inv	port/asym.rs	224	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a3_lt_switch_ack_before_tswitchack	invert if	if !(self.asym == 1) {
+port/asym.rs:224#cmp0	port/asym.rs	224	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a4_the_new_transmitter_starts_before_tactivatenewtx	cmp ==	if self.asym != 1 {
+port/asym.rs:227#cmp0	port/asym.rs	227	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a3_lt_switch_ack_before_tswitchack	cmp ==	if self.asym != 2 {
+port/asym.rs:227#inv	port/asym.rs	227	KILLED	stage1 a1_an_unbond_block_with_fewer_unbond_sets a2_a_short_cl_off_run_on_the_switching_lane a3_lt_switch_ack_before_tswitchack	invert if	if !(self.asym == 2) {
+port/asym.rs:188#inv	port/asym.rs	188	SURVIVED		invert if	if !(self.asym_st == AsymSt::RUnbond) {
+port/asym.rs:230#cmp0	port/asym.rs	230	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a3_lt_switch_ack_before_tswitchack	cmp !=	if self.cfg.fault == fault::ASYM_REG12_STALE {
+port/asym.rs:230#inv	port/asym.rs	230	KILLED	stage1 a2_a_short_cl_off_run_on_the_switching_lane a1_an_unbond_block_with_fewer_unbond_sets a3_lt_switch_ack_before_tswitchack	invert if	if !(self.cfg.fault != fault::ASYM_REG12_STALE) {
+port/asym.rs:203#logic0	port/asym.rs	203	SURVIVED		logic &&	if self.asym_st == AsymSt::ITrain || self.x0s.ts_seen[0] != 0 {
+port/asym.rs:239#inv	port/asym.rs	239	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(matches!(self.c4, C4St::X0sResp | C4St::X0sInit)) {
+port/asym.rs:263#inv	port/asym.rs	263	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.lane[l].tx4.q.is_empty()) {
+port/asym.rs:264#cmp0	port/asym.rs	264	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.x0s.st != 6 {
+port/asym.rs:264#inv	port/asym.rs	264	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.x0s.st == 6) {
+port/asym.rs:265#cmp0	port/asym.rs	265	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp >	if ctr >= 15 {
+port/asym.rs:265#inv	port/asym.rs	265	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(ctr > 15) {
+port/asym.rs:282#cmp0	port/asym.rs	282	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	self.asym_st != AsymSt::RTrain && self.x0s.st == 7
+port/asym.rs:273#cmp0	port/asym.rs	273	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	if self.x0s.st != 7 {
+port/asym.rs:273#inv	port/asym.rs	273	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	invert if	if !(self.x0s.st == 7) {
+port/asym.rs:233#inv	port/asym.rs	233	SURVIVED		invert if	if !(initiator) {
+port/rxc.rs:23#cmp0	port/rxc.rs	23	KILLED	stage1 a_retimer_reports_ready_for_pam3_then_ready_for_clock_switch_and_forwards_on_clock_switch	cmp !=	RxcMeta { port: (dw & 0x3F) as u8, adapter: ((dw >> 6) & 7) as u8, tx_state: ((dw >> 9) & 7) as u8, 
+port/asym.rs:142#cmp0	port/asym.rs	142	TIMEOUT	2	cmp ==	self.regs.set_map14(if self.asym_to != 1 { Map14::ThreeTx } else { Map14::Symmetric });
+port/asym.rs:282#cmp1	port/asym.rs	282	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	cmp ==	self.asym_st == AsymSt::RTrain && self.x0s.st != 7
+port/rxc.rs:40#cmp0	port/rxc.rs	40	KILLED	stage1 reserved_values_of_the_metadata_are_refused	cmp >=	if m.adapter as usize > rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state == 
+port/asym.rs:282#logic0	port/asym.rs	282	KILLED	stage1 symmetric_to_3_receivers_to_symmetric_and_the_other_way	logic &&	self.asym_st == AsymSt::RTrain || self.x0s.st == 7
+port/asym.rs:253#inv	port/asym.rs	253	SURVIVED		invert if	if !(self.cfg.dfp) {
+port/rxc.rs:39#cmp0	port/rxc.rs	39	SURVIVED		cmp ==	let known = self.phase != Phase::Lanes;
+port/rxc.rs:40#logic0	port/rxc.rs	40	KILLED	stage1 reserved_values_of_the_metadata_are_refused	logic ||	if m.adapter as usize >= rx_lanes && m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#logic1	port/rxc.rs	40	KILLED	stage1 reserved_values_of_the_metadata_are_refused	logic ||	if m.adapter as usize >= rx_lanes || m.tx_state > 3 && (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#logic2	port/rxc.rs	40	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k1_in_rx_compliance_mode_training_does_not_time_out rx_compliance_mode_ends_when_sbrx_is_low_for_tdisconnectrx	logic &&	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known || self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#cmp2	port/rxc.rs	40	SURVIVED		cmp ==	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn != Gen::G4 && m.tx_state ==
+port/rxc.rs:40#cmp4	port/rxc.rs	40	SURVIVED		cmp !=	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#logic5	port/rxc.rs	40	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k1_in_rx_compliance_mode_training_does_not_time_out rx_compliance_mode_ends_when_sbrx_is_low_for_tdisconnectrx	logic &&	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#logic6	port/rxc.rs	40	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k1_in_rx_compliance_mode_training_does_not_time_out rx_compliance_mode_ends_when_sbrx_is_low_for_tdisconnectrx	logic &&	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#cmp3	port/rxc.rs	40	SURVIVED		cmp ==	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state !=
+port/rxc.rs:40#inv	port/rxc.rs	40	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k1_in_rx_compliance_mode_training_does_not_time_out k2_reserved_bits_of_the_completion_data	invert if	if !(m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state 
+port/rxc.rs:40#cmp5	port/rxc.rs	40	SURVIVED		cmp >	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:40#logic3	port/rxc.rs	40	SURVIVED		logic &&	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 || m.tx_state ==
+port/rxc.rs:40#logic4	port/rxc.rs	40	SURVIVED		logic ||	if m.adapter as usize >= rx_lanes || m.tx_state > 3 || (known && self.gn == Gen::G4 && m.tx_state ==
+port/rxc.rs:47#inv	port/rxc.rs	47	KILLED	stage1 k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(known && self.gn == Gen::G4 && self.cfg.fault != fault::RXC_LFPS) {
+port/rxc.rs:47#logic0	port/rxc.rs	47	SURVIVED		logic &&	if known || self.gn == Gen::G4 && self.cfg.fault != fault::RXC_LFPS {
+port/rxc.rs:47#cmp1	port/rxc.rs	47	SURVIVED		cmp !=	if known && self.gn == Gen::G4 && self.cfg.fault == fault::RXC_LFPS {
+port/rxc.rs:47#logic1	port/rxc.rs	47	SURVIVED		logic &&	if known && self.gn == Gen::G4 || self.cfg.fault != fault::RXC_LFPS {
+port/rxc.rs:60#cmp0	port/rxc.rs	60	KILLED	stage1 k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp !=	if self.gn == Gen::G4 {
+port/rxc.rs:60#inv	port/rxc.rs	60	KILLED	stage1 k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(self.gn != Gen::G4) {
+port/rxc.rs:47#cmp0	port/rxc.rs	47	SURVIVED		cmp ==	if known && self.gn != Gen::G4 && self.cfg.fault != fault::RXC_LFPS {
+port/rxc.rs:40#cmp1	port/rxc.rs	40	SURVIVED		cmp >	if m.adapter as usize >= rx_lanes || m.tx_state >= 3 || (known && self.gn == Gen::G4 && m.tx_state =
+port/rxc.rs:49#cmp0	port/rxc.rs	49	SURVIVED		cmp <	if self.g4_lfps <= 2 {
+port/rxc.rs:49#inv	port/rxc.rs	49	SURVIVED		invert if	if !(self.g4_lfps < 2) {
+port/rxc.rs:64#cmp1	port/rxc.rs	64	SURVIVED		cmp !=	let pam2_done = self.lane.iter().take(n).all(|l| l.sub >= 1 || l.st == AdapterState::Training) && se
+port/rxc.rs:64#cmp0	port/rxc.rs	64	SURVIVED		cmp >=	let pam2_done = self.lane.iter().take(n).all(|l| l.sub > 1 || l.st != AdapterState::Training) && sel
+port/rxc.rs:66#cmp0	port/rxc.rs	66	KILLED	stage1 k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b k4_a_gen_4_port_in_rx_compliance_mode_sends_no_lfps	cmp ==	if self.cfg.fault != fault::RXC_EARLY2 {
+port/rxc.rs:64#logic1	port/rxc.rs	64	SURVIVED		logic &&	let pam2_done = self.lane.iter().take(n).all(|l| l.sub >= 1 || l.st != AdapterState::Training) || se
+port/rxc.rs:64#cmp2	port/rxc.rs	64	SURVIVED		cmp >=	let pam2_done = self.lane.iter().take(n).all(|l| l.sub >= 1 || l.st != AdapterState::Training) && se
+port/rxc.rs:66#inv	port/rxc.rs	66	KILLED	stage1 k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b k4_a_gen_4_port_in_rx_compliance_mode_sends_no_lfps	invert if	if !(self.cfg.fault == fault::RXC_EARLY2) {
+port/rxc.rs:74#cmp0	port/rxc.rs	74	KILLED	stage1 k2_reserved_bits_of_the_completion_data k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp !=	if self.gn == Gen::G4 {
+port/rxc.rs:74#inv	port/rxc.rs	74	KILLED	stage1 k2_reserved_bits_of_the_completion_data k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(self.gn != Gen::G4) {
+port/rxc.rs:78#cmp0	port/rxc.rs	78	KILLED	stage1 k2_reserved_bits_of_the_completion_data k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b k4_a_gen_4_port_in_rx_compliance_mode_sends_no_lfps	cmp ==	if self.cfg.fault != fault::RXC_RESERVED {
+port/rxc.rs:78#inv	port/rxc.rs	78	KILLED	stage1 k2_reserved_bits_of_the_completion_data k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b k4_a_gen_4_port_in_rx_compliance_mode_sends_no_lfps	invert if	if !(self.cfg.fault == fault::RXC_RESERVED) {
+port/rxc.rs:87#cmp0	port/rxc.rs	87	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b k4_a_gen_4_port_in_rx_compliance_mode_sends_no_lfps	cmp ==	if self.rx_comp && self.gn != Gen::G4 { Some(self.rx_comp_completion()) } else { None }
+port/rxc.rs:87#logic0	port/rxc.rs	87	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects k1_in_rx_compliance_mode_training_does_not_time_out	logic &&	if self.rx_comp || self.gn == Gen::G4 { Some(self.rx_comp_completion()) } else { None }
+port/rxc.rs:64#logic2	port/rxc.rs	64	SURVIVED		logic &&	let pam2_done = self.lane.iter().take(n).all(|l| l.sub >= 1 || l.st != AdapterState::Training) && se
+port/rxc.rs:101#cmp0	port/rxc.rs	101	KILLED	stage1 k1_in_rx_compliance_mode_training_does_not_time_out	cmp !=	self.rx_comp && self.cfg.fault == fault::RXC_TIMEOUT
+port/rxc.rs:101#logic0	port/rxc.rs	101	KILLED	stage1 k1_a_port_that_keeps_the_timeouts_enabled_disconnects without_the_operation_the_port_leaves_training_on_the_timeout	logic &&	self.rx_comp || self.cfg.fault != fault::RXC_TIMEOUT
+port/rxc.rs:65#logic0	port/rxc.rs	65	SURVIVED		logic ||	let st = if !pam2_done { 0 } else if self.rx_comp_seen[2] && self.rx_comp_seen[3] { 2 } else { 1 };
+port/rec.rs:26#cmp0	port/rec.rs	26	KILLED	stage1 r1_the_response_comes_late r1_the_transmitter_goes_off_late both_ports_initiate_at_once	cmp !=	if self.gn == Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() || self.lane[0].st != Adap
+port/rec.rs:26#cmp1	port/rec.rs	26	KILLED	stage1 r1_the_response_comes_late r1_the_transmitter_goes_off_late both_ports_initiate_at_once	cmp !=	if self.gn != Gen::G4 || self.phase == Phase::Lanes || self.rec.is_some() || self.lane[0].st != Adap
+port/rec.rs:26#cmp2	port/rec.rs	26	KILLED	stage1 r1_the_response_comes_late r1_the_transmitter_goes_off_late both_ports_initiate_at_once	cmp !=	if self.gn != Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() || self.lane[0].st == Adap
+port/rxc.rs:64#logic0	port/rxc.rs	64	TIMEOUT	2	logic ||	let pam2_done = self.lane.iter().take(n).all(|l| l.sub >= 1 && l.st != AdapterState::Training) && se
+port/rec.rs:29#inv	port/rec.rs	29	KILLED	stage1 both_ports_initiate_at_once r1_the_response_comes_late r1_the_transmitter_goes_off_late	invert if	if !(!self.cfg.ll.enable_gen4_recovery) {
+port/rec.rs:26#inv	port/rec.rs	26	KILLED	stage1 r1_the_response_comes_late r1_the_transmitter_goes_off_late r2_no_disconnect_when_the_link_does_not_come_back	invert if	if !(self.gn != Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() || self.lane[0].st != Ad
+port/rxc.rs:92#inv	port/rxc.rs	92	SURVIVED		invert if	if !(self.rx_comp) {
+port/rec.rs:26#logic0	port/rec.rs	26	SURVIVED		logic ||	if self.gn != Gen::G4 && self.phase != Phase::Lanes || self.rec.is_some() || self.lane[0].st != Adap
+port/rec.rs:42#logic1	port/rec.rs	42	KILLED	stage1 r4_the_port_ignores_the_uncorrectable_block	logic ||	if self.gn != Gen::G4 || self.rec.is_some() && self.cfg.fault == fault::REC_ERR_IGNORED {
+port/rec.rs:42#cmp1	port/rec.rs	42	KILLED	stage1 an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r4_the_port_ignores_the_uncorrectable_block r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	cmp ==	if self.gn != Gen::G4 || self.rec.is_some() || self.cfg.fault != fault::REC_ERR_IGNORED {
+port/rec.rs:42#cmp0	port/rec.rs	42	KILLED	stage1 an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	cmp !=	if self.gn == Gen::G4 || self.rec.is_some() || self.cfg.fault == fault::REC_ERR_IGNORED {
+port/rec.rs:26#logic1	port/rec.rs	26	SURVIVED		logic ||	if self.gn != Gen::G4 || self.phase != Phase::Lanes && self.rec.is_some() || self.lane[0].st != Adap
+port/rec.rs:45#cmp0	port/rec.rs	45	KILLED	stage1 r4_the_link_recovery_starts_200_us_after_the_error an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	cmp ==	if self.cfg.fault != fault::REC_ERR_SLOW {
+port/rec.rs:45#inv	port/rec.rs	45	KILLED	stage1 an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r4_the_link_recovery_starts_200_us_after_the_error r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	invert if	if !(self.cfg.fault == fault::REC_ERR_SLOW) {
+port/rec.rs:42#inv	port/rec.rs	42	KILLED	stage1 an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r4_the_port_ignores_the_uncorrectable_block r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	invert if	if !(self.gn != Gen::G4 || self.rec.is_some() || self.cfg.fault == fault::REC_ERR_IGNORED) {
+port/rec.rs:55#cmp0	port/rec.rs	55	KILLED	stage1 an_uncorrectable_block_starts_a_link_recovery_and_the_link_comes_back r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	cmp ==	self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault != fault::REC_TL_KEEPS { 30 * US } else { 0
+port/rec.rs:26#logic2	port/rec.rs	26	SURVIVED		logic ||	if self.gn != Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() && self.lane[0].st != Adap
+port/rec.rs:55#lit0m	port/rec.rs	55	KILLED	stage1 r5_transport_layer_packets_go_on_30_us_after_the_recovery_started	lit 30-1	self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault == fault::REC_TL_KEEPS { 29 * US } else { 0
+port/rec.rs:42#logic0	port/rec.rs	42	SURVIVED		logic ||	if self.gn != Gen::G4 && self.rec.is_some() || self.cfg.fault == fault::REC_ERR_IGNORED {
+port/rec.rs:46#lit0p	port/rec.rs	46	SURVIVED		lit 200+1	self.rec_err_at = Some(self.t_now + 201 * US);
+port/rec.rs:55#lit0p	port/rec.rs	55	SURVIVED		lit 30+1	self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault == fault::REC_TL_KEEPS { 31 * US } else { 0
+port/rec.rs:46#lit0m	port/rec.rs	46	SURVIVED		lit 200-1	self.rec_err_at = Some(self.t_now + 199 * US);
+port/rec.rs:66#cmp0	port/rec.rs	66	KILLED	stage2 h10_a_cl1_exit_recovery_after_300_us h10_link_recovery_after_300_us h10_a_cl1_exit_with_a_stalled_partner_ends_in_link_recovery_and_comes_back	cmp !=	if self.gn == Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() {
+port/rec.rs:80#cmp0	port/rec.rs	80	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	cmp !=	if self.gn == Gen::G4 || self.phase != Phase::Lanes {
+port/rec.rs:80#cmp1	port/rec.rs	80	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	cmp !=	if self.gn != Gen::G4 || self.phase == Phase::Lanes {
+port/rec.rs:66#logic0	port/rec.rs	66	SURVIVED		logic ||	if self.gn != Gen::G4 && self.phase != Phase::Lanes || self.rec.is_some() {
+port/rec.rs:84#inv	port/rec.rs	84	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	invert if	if !(self.rec.is_none()) {
+port/rec.rs:66#cmp1	port/rec.rs	66	KILLED	stage2 h10_a_cl1_exit_recovery_after_300_us h10_a_cl1_exit_with_a_stalled_partner_ends_in_link_recovery_and_comes_back h10_link_recovery_after_300_us	cmp !=	if self.gn != Gen::G4 || self.phase == Phase::Lanes || self.rec.is_some() {
+port/rec.rs:89#cmp0	port/rec.rs	89	KILLED	stage1 r1_the_response_comes_late r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	cmp ==	let d = if self.cfg.fault != fault::REC_SLOW_RESP { 2 * T_RECOVERY_RESPONSE_MAX } else { 10 * US };
+port/rec.rs:80#inv	port/rec.rs	80	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	invert if	if !(self.gn != Gen::G4 || self.phase != Phase::Lanes) {
+port/rec.rs:94#cmp0	port/rec.rs	94	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	cmp ==	let off = if self.cfg.fault != fault::REC_TXOFF_LATE { 2 * T_RECOVERY_TX_OFF_MAX } else { 20 * US };
+port/rec.rs:66#inv	port/rec.rs	66	KILLED	stage2 h10_a_cl1_exit_recovery_after_300_us h10_link_recovery_after_300_us h10_a_cl1_exit_with_a_stalled_partner_ends_in_link_recovery_and_comes_back	invert if	if !(self.gn != Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some()) {
+port/rec.rs:66#logic1	port/rec.rs	66	SURVIVED		logic ||	if self.gn != Gen::G4 || self.phase != Phase::Lanes && self.rec.is_some() {
+port/rec.rs:96#inv	port/rec.rs	96	KILLED	stage1 both_ports_initiate_at_once r2_no_disconnect_when_the_link_does_not_come_back r2_the_abort_disconnects_when_it_is_taken	invert if	if !(r.got.is_none()) {
+port/rec.rs:89#lit0m	port/rec.rs	89	SURVIVED		lit 10-1	let d = if self.cfg.fault == fault::REC_SLOW_RESP { 2 * T_RECOVERY_RESPONSE_MAX } else { 9 * US };
+port/rec.rs:80#logic0	port/rec.rs	80	SURVIVED		logic ||	if self.gn != Gen::G4 && self.phase != Phase::Lanes {
+port/rec.rs:106#inv	port/rec.rs	106	KILLED	stage1 r4_the_link_recovery_starts_200_us_after_the_error	invert if	if !(self.t_now >= at) {
+port/rec.rs:111#inv	port/rec.rs	111	KILLED	stage1 r1_the_response_comes_late recovery_disabled_gives_a_disconnect	invert if	if !(self.cfg.ll.initiate_gen4_recovery) {
+port/rec.rs:94#lit0m	port/rec.rs	94	SURVIVED		lit 20-1	let off = if self.cfg.fault == fault::REC_TXOFF_LATE { 2 * T_RECOVERY_TX_OFF_MAX } else { 19 * US };

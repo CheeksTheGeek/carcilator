@@ -1,0 +1,261 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC 3.11.5.8 R16.01 for internal use; the specification itself is not reproduced.
+#
+# GDDR4 command truth table (3.11.5.8 R16.01 s5.2 Table 5, p.14) and CKE truth table (s6.14 Table 7, p.30).
+# CKE#: L = active (clock enabled). H = deactivated. Levels: H, L, X (don't care). `cke_prev`/`cke` are CKE# at the previous / current
+# rising edge. `cs_ras_cas_we` is CS# RAS# CAS# WE# at the current rising edge (the first cycle of the command).
+# Every command except NOP takes two consecutive rising edges (s5.1 p.13): the second edge carries the second half of the address
+# (Table 3); only NOP may be registered at the second edge.
+
+[meta]
+src = "3.11.5.8 R16.01 s5.2 Table 5 (p.14), s5.1 Table 3 (p.13), s6.14 Tables 7-10 (pp.30-32)"
+address_cycle1 = ["BA2", "BA1", "BA0", "A12", "A11", "A10", "A9", "A8"]
+address_cycle2 = ["A6", "A5", "A1", "A2", "A3", "A0", "A7", "A4"]
+address_pins = ["A6_BA2", "A5_BA1", "A1_BA0", "A2_A12", "A3_A11", "A0_A10", "A7_A9", "A4_A8"]
+address_note = "Table 3 lists the eight address pins by the signal each carries in the first and second cycle; Table 26 / Table 25 name the same pins A6/BA2 ... A4/A8"
+
+[[command]]
+name = "DESELECT"
+abbr = "DES"
+cke_prev = "L"
+cke = "X"
+cs_ras_cas_we = "HXXX"
+notes = [1, 7, 9]
+
+[[command]]
+name = "NO OPERATION"
+abbr = "NOP"
+cke_prev = "L"
+cke = "X"
+cs_ras_cas_we = "LHHH"
+notes = [1, 7]
+
+[[command]]
+name = "ACTIVE"
+abbr = "ACT"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LLHH"
+addr = "Bank/Row"
+notes = [1, 3, 10]
+
+[[command]]
+name = "READ"
+abbr = "RD"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LHLH"
+addr = "Bank/Col (A8 = auto precharge)"
+notes = [1, 4, 10]
+
+[[command]]
+name = "WRITE"
+abbr = "WR"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LHLL"
+addr = "Bank/Col (A8 = auto precharge)"
+notes = [1, 4, 10]
+
+[[command]]
+name = "PRECHARGE"
+abbr = "PRE"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LLHL"
+addr = "Code (A8 = all banks, else BA2:BA0)"
+notes = [1, 4, 5, 10]
+
+[[command]]
+name = "AUTO REFRESH"
+abbr = "AREF"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LLLH"
+notes = [1, 6]
+
+[[command]]
+name = "SELF REFRESH ENTRY"
+abbr = "SRE"
+cke_prev = "L"
+cke = "H"
+cs_ras_cas_we = "LLLH"
+notes = [1, 6]
+
+[[command]]
+name = "SELF REFRESH EXIT"
+abbr = "SRX"
+cke_prev = "H"
+cke = "L"
+cs_ras_cas_we = "HXXX or LHHH"
+notes = [1, 6]
+
+[[command]]
+name = "POWER DOWN ENTRY"
+abbr = "PDE"
+cke_prev = "L"
+cke = "H"
+cs_ras_cas_we = "HXXX or LHHH"
+notes = [1]
+
+[[command]]
+name = "POWER DOWN EXIT"
+abbr = "PDX"
+cke_prev = "H"
+cke = "L"
+cs_ras_cas_we = "HXXX or LHHH"
+notes = [1]
+
+[[command]]
+name = "MODE REGISTER SET"
+abbr = "MRS"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "LLLL"
+addr = "Op-code (BA2:BA0 select MR / EMR / EMR2 / EMR3)"
+notes = [1, 2, 10]
+
+[[command]]
+name = "DATA TERMINATOR DISABLE"
+abbr = "DTD"
+cke_prev = "L"
+cke = "L"
+cs_ras_cas_we = "HHLH"
+notes = [1, 8]
+
+[[note]]
+id = 1
+text = "H = high, L = low, X = don't care."
+[[note]]
+id = 2
+text = "BA2:BA0 select the register: 000 MR, 001 EMR, 010 EMR2, 011 EMR3 (the table's own wording for EMR2 / EMR3 conflicts with Figures 5-6); other combinations reserved. A0-A12 are the op-code."
+[[note]]
+id = 3
+text = "BA0-BA2 bank, A0-A11 (A12 on 1 Gb 2 KB) row address."
+[[note]]
+id = 4
+text = "BA0-BA2 bank; A0-A7, A9-A12 column address; A8 high enables auto precharge (non persistent). PRECHARGE: A8 low = bank BA2:BA0, A8 high = all banks (BA is don't care)."
+[[note]]
+id = 5
+text = "see note 4."
+[[note]]
+id = 6
+text = "The internal refresh counter controls row addressing; all inputs and I/Os are don't care except CKE#."
+[[note]]
+id = 7
+text = "DESELECT and NOP are functionally interchangeable."
+[[note]]
+id = 8
+text = "Used for bus snooping when the DQ termination is set to ZQ/2 in the EMRS; cannot be used during power-down or self refresh."
+[[note]]
+id = 9
+text = "The decode of DESELECT excludes DATA TERMINATOR DISABLE (CS# high with RAS# high, CAS# low, WE# high)."
+[[note]]
+id = 10
+text = "The address is received on two consecutive rising edges of CK."
+
+# Table 7 (CKE# truth table, p.30): CKE#(n-1) CKE#(n) state command -> action
+[[cke_row]]
+prev = "H"
+cur = "H"
+state = "Power-Down"
+action = "Maintain Power-Down"
+[[cke_row]]
+prev = "H"
+cur = "H"
+state = "Self Refresh"
+action = "Maintain Self Refresh"
+[[cke_row]]
+prev = "H"
+cur = "L"
+state = "Power-Down"
+command = "DESELECT or NOP"
+action = "Exit Power-Down"
+[[cke_row]]
+prev = "H"
+cur = "L"
+state = "Self Refresh"
+command = "DESELECT or NOP"
+action = "Exit Self Refresh"
+note = 5
+[[cke_row]]
+prev = "L"
+cur = "H"
+state = "All Banks Idle"
+command = "DESELECT or NOP"
+action = "Precharge Power-Down Entry"
+[[cke_row]]
+prev = "L"
+cur = "H"
+state = "Bank(s) Active"
+command = "DESELECT or NOP"
+action = "Active Power-Down Entry"
+[[cke_row]]
+prev = "L"
+cur = "H"
+state = "All Banks Idle"
+command = "AUTO REFRESH"
+action = "Self Refresh Entry"
+[[cke_row]]
+prev = "L"
+cur = "L"
+state = "see Table 8"
+action = "per Tables 8 and 9"
+
+# Table 8 / Table 9: legal commands per bank state (p.31-32). state -> allowed command abbreviations
+[[state_row]]
+state = "Idle"
+allowed = ["ACT", "AREF", "MRS", "NOP", "DES", "PRE", "DTD"]
+note = "PRE of an idle bank is a NOP (6.10). AREF and MRS only with all banks idle (notes 4)."
+[[state_row]]
+state = "Activating"
+allowed = ["NOP", "DES", "DTD"]
+note = "no command to the same bank until tRCD; other banks per Table 9 (ACT, RD, WR, PRE)"
+[[state_row]]
+state = "Row Active"
+allowed = ["RD", "WR", "PRE", "NOP", "DES", "DTD"]
+[[state_row]]
+state = "Read"
+allowed = ["RD", "WR", "PRE", "NOP", "DES", "DTD"]
+note = "PRE only after the READ burst is complete (>= tRTP); WR subject to bus turnaround (tRTW)"
+[[state_row]]
+state = "Write"
+allowed = ["RD", "WR", "PRE", "NOP", "DES", "DTD"]
+note = "RD after tWTR; PRE after the burst plus tWR; the data of a burst is never truncated"
+[[state_row]]
+state = "Precharging"
+allowed = ["NOP", "DES", "DTD"]
+note = "same bank: nothing until tRP"
+[[state_row]]
+state = "Refreshing"
+allowed = ["NOP", "DES", "DTD"]
+note = "until tRFC (Table 8 note 5 says tRC; tRFC is the Table 21 parameter)"
+[[state_row]]
+state = "Accessing Mode Register"
+allowed = ["NOP", "DES", "DTD"]
+note = "until tMRD"
+
+# Table 10: minimum delay between commands to different banks with auto precharge (p.32)
+[[table10]]
+from = "READ or READ AP"
+to = "READ or READ AP"
+delay = "BL/2 tCK"
+[[table10]]
+from = "READ or READ AP"
+to = "WRITE or WRITE AP"
+delay = "CL + BL/2 + 1 - WL tCK"
+[[table10]]
+from = "READ or READ AP"
+to = "PRECHARGE / ACTIVE (other bank)"
+delay = "1 tCK"
+[[table10]]
+from = "WRITE or WRITE AP"
+to = "READ or READ AP"
+delay = "WL + BL/2 tCK + tWTR"
+[[table10]]
+from = "WRITE or WRITE AP"
+to = "WRITE or WRITE AP"
+delay = "BL/2 tCK"
+[[table10]]
+from = "WRITE or WRITE AP"
+to = "PRECHARGE / ACTIVE (other bank)"
+delay = "1 tCK"

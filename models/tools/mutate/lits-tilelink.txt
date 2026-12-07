@@ -1,0 +1,10 @@
+# label|kind|spec ; limits of crates/tilelink/src/check.rs offset by +-1 (`crate::lim`)
+reset length (100 cycles)|lit|lit:rst_min
+timeout|lit|lit:timeout
+A/B param maximum|lit|lit:pmax_ab
+C param maximum|lit|lit:pmax_c
+D param maximum|lit|lit:pmax_d
+A size maximum|lit|lit:a_max_size
+B size maximum|lit|lit:b_max_size
+TL-UL single beat (size vs log2 bus width)|lit|lit:ul_single_beat
+reset first sample (>= 1)|lit|lit:reset_first_sample

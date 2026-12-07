@@ -1,0 +1,85 @@
+kind	label	mutation	verdict	killing tests
+rule	check.rs ResetNotNegated	off:wishbone/check.rs:ResetNotNegated	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before wb_rules::reset_not_negated_at_the_first_edge_after_reset 
+rule	check.rs RequestChange	off:wishbone/check.rs:RequestChange	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::pipelined_stall_holds_the_request 
+rule	check.rs CycDropOutstanding	off:wishbone/check.rs:CycDropOutstanding	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs IncBurstBreak	off:wishbone/check.rs:IncBurstBreak	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs DataWidth	off:wishbone/check.rs:DataWidth	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XTerm	off:wishbone/check.rs:XTerm	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs OutstandingAtEnd	off:wishbone/check.rs:OutstandingAtEnd	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RouteMismatch	off:wishbone/check.rs:RouteMismatch	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::slave_sees_cyc_only_from_a_granted_master 
+site	check.rs BurstNotEnded@315	off:wishbone/check.rs:BurstNotEnded@check.rs:315	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs GrantNotExclusive@211	off:wishbone/check.rs:GrantNotExclusive@check.rs:211	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CTI-1 reserved low (011) +1	lit:cti_res_lo:+1	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::reserved_cti_encodings_are_exactly_011_to_110 
+limit	ARB-4 masters granted per slave (> 1) +1	lit:arb_one_master:+1	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	TM-1 terminations per cycle (> 1) +1	lit:one_term:+1	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs StbWithoutCyc	off:wishbone/check.rs:StbWithoutCyc	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs MultipleTerm	off:wishbone/check.rs:MultipleTerm	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AckWithoutRequest	off:wishbone/check.rs:AckWithoutRequest	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BurstNotEnded	off:wishbone/check.rs:BurstNotEnded	killed	wb_rules::burst_type_must_continue_with_its_own_type_or_end wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BteNeedsCti	off:wishbone/check.rs:BteNeedsCti	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XRdat	off:wishbone/check.rs:XRdat	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LockWithoutCyc	off:wishbone/check.rs:LockWithoutCyc	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs GrantNotExclusive	off:wishbone/check.rs:GrantNotExclusive	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::shared_bus_grants_every_slave_to_the_same_master 
+site	check.rs BurstNotEnded@359	off:wishbone/check.rs:BurstNotEnded@check.rs:359	killed	wb_rules::burst_type_must_continue_with_its_own_type_or_end 
+site	check.rs GrantNotExclusive@215	off:wishbone/check.rs:GrantNotExclusive@check.rs:215	killed	wb_rules::shared_bus_grants_every_slave_to_the_same_master 
+limit	CTI-1 reserved low (011) -1	lit:cti_res_lo:-1	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::reserved_cti_encodings_are_exactly_011_to_110 
+limit	ARB-4 masters granted per slave (> 1) -1	lit:arb_one_master:-1	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::shared_bus_grants_every_slave_to_the_same_master wb_rules::slave_sees_cyc_only_from_a_granted_master 
+limit	TM-1 terminations per cycle (> 1) -1	lit:one_term:-1	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::pipelined_stall_holds_the_request 
+rule	check.rs CycDroppedEarly	off:wishbone/check.rs:CycDroppedEarly	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs TermWithoutStb	off:wishbone/check.rs:TermWithoutStb	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ReservedCti	off:wishbone/check.rs:ReservedCti	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::reserved_cti_encodings_are_exactly_011_to_110 
+rule	check.rs BteChange	off:wishbone/check.rs:BteChange	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XCycStb	off:wishbone/check.rs:XCycStb	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XStall	off:wishbone/check.rs:XStall	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LockInterrupted	off:wishbone/check.rs:LockInterrupted	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs ResetNotNegated@263	off:wishbone/check.rs:ResetNotNegated@check.rs:263	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before 
+site	check.rs RouteMismatch@222	off:wishbone/check.rs:RouteMismatch@check.rs:222	killed	wb_rules::slave_sees_cyc_only_from_a_granted_master 
+limit	SYS-1 timeout +1	lit:timeout:+1	killed	wb_rules::timeout_fires_on_the_cycle_after_the_limit_and_not_before 
+limit	CTI-1 reserved high (110) +1	lit:cti_res_hi:+1	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::reserved_cti_encodings_are_exactly_011_to_110 
+limit	RST-1 first reset sample (>= 1) +1	lit:reset_first_sample:+1	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before 
+rule	check.rs StbDroppedEarly	off:wishbone/check.rs:StbDroppedEarly	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::pipelined_stb_dropped_while_stalled 
+rule	check.rs UnsupportedTerm	off:wishbone/check.rs:UnsupportedTerm	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ConstBurstBreak	off:wishbone/check.rs:ConstBurstBreak	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CycleTagChange	off:wishbone/check.rs:CycleTagChange	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs XCtl	off:wishbone/check.rs:XCtl	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Timeout	off:wishbone/check.rs:Timeout	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation wb_rules::timeout_fires_on_the_cycle_after_the_limit_and_not_before 
+rule	check.rs TermToNonOwner	off:wishbone/check.rs:TermToNonOwner	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs ResetNotNegated@272	off:wishbone/check.rs:ResetNotNegated@check.rs:272	killed	wb_rules::reset_not_negated_at_the_first_edge_after_reset 
+site	check.rs RouteMismatch@226	off:wishbone/check.rs:RouteMismatch@check.rs:226	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	SYS-1 timeout -1	lit:timeout:-1	killed	wb_rules::timeout_fires_on_the_cycle_after_the_limit_and_not_before 
+limit	CTI-1 reserved high (110) -1	lit:cti_res_hi:-1	killed	wb_rules::reserved_cti_encodings_are_exactly_011_to_110 
+limit	RST-1 first reset sample (>= 1) -1	lit:reset_first_sample:-1	killed	wb_rules::only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before 
+invert	check.rs:188	negate: self.held || !self.outq.is_empty()	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:215	negate: s.shared && s.grant.iter().any(|&g| g != s.grant[0])	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave every_rule_has_a_clean_trace_and_a_triggering_mutation shared_bus_grants_every_slave_to_the_same_master slave_sees_cyc_only_from_a_granted_master 
+invert	check.rs:245	negate: s.to_masters[i].term() && s.masters[i].cyc && !granted	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation shared_bus_grants_every_slave_to_the_same_master slave_sees_cyc_only_from_a_granted_master 
+invert	check.rs:263	negate: u64::from(self.reset_samples) >= crate::lim("reset_first_sample", 1) && (m.cyc || m.stb)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:277	negate: m.lock && !m.cyc	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:287	negate: req && x.ctl || (req && m.we && x.wdat)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:293	negate: pipelined && req && x.stall	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:299	negate: u32::from(s.ack) + u32::from(s.err) + u32::from(s.rty) > crate::lim("one_term", 1) as u32	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only at_most_one_termination_per_cycle_and_at_most_one_master_per_slave every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:305	negate: m.bte != 0 && !self.cfg.cti && req	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:315	negate: self.last.is_some()	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request 
+invert	check.rs:325	negate: !cyc	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request pipelined_stb_dropped_while_stalled 
+invert	check.rs:346	negate: !ch.is_empty()	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request 
+invert	check.rs:359	negate: !ok_type	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only burst_type_must_continue_with_its_own_type_or_end every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:367	negate: m.we != l.we || m.sel != l.sel || m.adr != next_adr(l.adr, l.bte)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:379	negate: term && n == 0	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request 
+invert	check.rs:445	negate: x.rdat	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:211	negate: u64::from(g.count_ones()) > crate::lim("arb_one_master", 1)	killed	wb_rules::at_most_one_termination_per_cycle_and_at_most_one_master_per_slave every_rule_has_a_clean_trace_and_a_triggering_mutation shared_bus_grants_every_slave_to_the_same_master slave_sees_cyc_only_from_a_granted_master 
+invert	check.rs:226	negate: sl.stb && (!m.cyc || !m.stb || sl.we != m.we || sl.adr != m.adr || sl.sel != m.sel || (sl.we && sl.dat != m.dat))	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation shared_bus_grants_every_slave_to_the_same_master slave_sees_cyc_only_from_a_granted_master 
+invert	check.rs:257	negate: !matches!(self.cfg.data_bytes, 1 | 2 | 4 | 8)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:272	negate: self.in_reset && self.seen_reset && (m.cyc || m.stb)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:284	negate: x.cyc || x.stb	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:290	negate: cyc && x.term	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:296	negate: stb && !cyc	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:302	negate: (s.err && !self.cfg.err) || (s.rty && !self.cfg.rty)	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:312	negate: pipelined && !self.outq.is_empty()	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request 
+invert	check.rs:321	negate: pm.cyc && cyc && pm.tgc != m.tgc	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request 
+invert	check.rs:327	negate: !stb	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request pipelined_stb_dropped_while_stalled 
+invert	check.rs:354	negate: (crate::lim("cti_res_lo", 3)..=crate::lim("cti_res_hi", 6)).contains(&u64::from(m.cti))	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reserved_cti_encodings_are_exactly_011_to_110 reset_not_negated_at_the_first_edge_after_reset 
+invert	check.rs:363	negate: m.we != l.we || m.sel != l.sel || m.adr != l.adr	killed	wb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:370	negate: m.cti == CTI_INC && m.bte != l.bte	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:427	negate: self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("timeout", u64::from(self.cfg.timeout)) + 1	killed	wb_rules::anticipated_ack_is_legal_inside_a_burst_only every_rule_has_a_clean_trace_and_a_triggering_mutation pipelined_stall_holds_the_request reset_not_negated_at_the_first_edge_after_reset timeout_fires_on_the_cycle_after_the_limit_and_not_before 
+invert	check.rs:222	guard not invertible	skipped	block header is `match`
+invert	check.rs:237	guard not invertible	skipped	if-let / let-chain
+invert	check.rs:398	guard not invertible	skipped	block header is `else`

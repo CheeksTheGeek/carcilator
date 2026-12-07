@@ -1,0 +1,15 @@
+# Defects of the SV reference device (rtl/sata_ref/sata_dev_ref.sv, plusarg +SATA_RF_<name>) and the rule each must fire alone. Columns: name, rule, extra plusargs.
+NcqAckInterrupt	SATA-C6
+NcqAckBusy	SATA-C6
+NcqSetupWrongBuffer	SATA-C8
+NcqSetupInterrupt	SATA-C8
+NcqStatusStrayTag	SATA-C9
+AutoActivateUnasked	SATA-T9	+SATA_NOAUTO
+PioOutFirstIrq	SATA-C3
+PioOutLastNoIrq	SATA-C3
+PioOutSetupBusy	SATA-C3
+PioOutSetupNoDrq	SATA-C3
+PioOutEStatusIdle	SATA-C3
+PioOutCountWrong	SATA-T12
+NcqReadAutoActivate	SATA-C14
+NcqSetupZeroCount	SATA-C15

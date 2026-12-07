@@ -1,0 +1,20 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# PIPE USB-mode rule catalogue
+
+Generated from `usb3_pipe::PipeRule` by `crates/usb3-pipe/tests/phy.rs` (`USB3_WRITE_CATALOGUE=1`). `PIPE n` = PIPE Revision 7.1 section / table. Every row has a negative test in the same file.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| U3-PIPE-1 | PowerMove | PIPE 8.3.2 (legal transitions) | PowerDown moves only P0->P1, P0->P2, P0->P3, P1->P0, P1->P2, P2->P0, P2->P3, P3->P0, P3->P2 (and only to the states P0..P3) |
+| U3-PIPE-2 | PowerWait | PIPE 8.3.2, 8.7 | after a PowerDown change or a receiver detect request the MAC changes PowerDown again, requests another detect or drops TxDetectRx only after the PHY's PhyStatus |
+| U3-PIPE-3 | IdleOnMove | PIPE 8.3.2, 8.9; defined here (P1 entry) | TxElecIdle is asserted when PowerDown leaves P0 or P1, and before P1 -> P0 (the MAC asserts TxElecIdle before transitioning to P0); P2 is entered only when the receiver is idle too |
+| U3-PIPE-4 | NoDataLowPower | PIPE Table 8-6 | in P2 and P3 TxElecIdle is asserted at all times (transmitting is not allowed) |
+| U3-PIPE-5 | DetectHandshake | PIPE 8.7 | receiver detection (TxDetectRx with TxElecIdle) is requested only in P2 or P3 (P0 uses TxDetectRx with TxElecIdle for LFPS), is held until PhyStatus, and TxDetectRx is dropped before the next detect, power change or LFPS |
+| U3-PIPE-6 | ResetState | PIPE 8.2 (reset values); defined here (checked pins) | while Reset# is asserted the MAC drives PowerDown = P2, TxElecIdle = 1, TxDetectRx = 0 and RxTermination as it intends; operation starts after the PHY's PhyStatus |
+| U3-PIPE-7 | LfpsLatency | PIPE 8.3.2 (Figure 8-11), 8.9, 8.12 | the PHY reflects LFPS on RxElecIdle within 120 ns (P0..P2; 10 us in P3), starts LFPS on the line within 100 ns of the MAC's request, and finishes a whole LFPS period |
+| U3-PIPE-9 | BlockStart | PIPE Tables 6-19 (TxStartBlock), 6-21 (TxSyncHeader); USB3 6.3.2 | at 10 GT/s the MAC asserts TxStartBlock with byte 0 of every block (16 bytes, 24 for a SKP ordered set) and only there, with TxSyncHeader 0011b (data block) or 1100b (control block) |
+| U3-PIPE-10 | RateChange | PIPE 8.4.1 (written for PCIe mode, applied to USB: defined here), Table 6-5 (Rate) | Rate changes only in P0 or P1 with TxElecIdle asserted, and TxElecIdle stays asserted (no data at the new rate) until the PHY's PhyStatus pulse |
+| U3-PIPE-11 | RxBlock | PIPE Tables 6-20 (RxStartBlock, RxDataValid), 6-22 (RxSyncHeader) | at 10 GT/s the PHY asserts RxStartBlock with byte 0 of every received block and only there, RxSyncHeader is 0011b or 1100b at it, and every delivered byte has RxDataValid |
+| U3-PIPE-12 | Polarity | PIPE 8.17 (RxPolarity); USB3 6.4.2, 6.13.7, 7.5.4.7.1; defined here (64 symbols) | RxPolarity corrects a receive pair that is swapped within 64 delivered symbols of the start of the stream (Gen 1: the D10.2 / D21.5 test of the TSEQ ordered set, Gen 2: the SYNC identifier FFh instead of 00h) and is not asserted on a lane that is not swapped: the PHY delivers no inverted symbol past that |
+| U3-PIPE-13 | HeaderError | USB3 6.3.2.4, 7.3.12, 7.3.13, PIPE 8.15; defined here (1024 bytes) | the PHY passes the raw block header, the MAC handles the error: a header one bit away from 0011b / 1100b is corrected and does not start Recovery (no TS1 ordered set within 1024 transmitted bytes), a header two bits away from both is an error that sends the port to Recovery (a TS1 ordered set within 1024 transmitted bytes, and before the link leaves P0 unless that is within 64 bytes of the header: a corrupted LPMA keeps the port in U0, 7.2.4.2.1); both judged for a MAC that was sending data blocks (U0, Polling.Idle) at the time |
+| U3-PIPE-8 | DetectResult | PIPE 8.7, Table 6-8 | a receiver detect is answered by one PhyStatus pulse (held in P3 until TxDetectRx drops) with RxStatus 011b when a receiver termination is present and 000b when not |

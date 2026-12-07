@@ -1,0 +1,34 @@
+tPERIOD	+1	killed	 model protocol rules scripts slice
+tPERIOD	-1	killed	 rules
+tCKDCD	+1	killed	 rules
+tCKDCD	-1	killed	 rules
+tCKMPW	+1	killed	 rules
+tCKMPW	-1	killed	 rules
+tISUddr	+1	killed	 rules
+tISUddr	-1	killed	 rules
+tIHddr	+1	killed	 rules
+tIHddr	-1	killed	 rules
+tDSDCD	+1	killed	 rules
+tDSDCD	-1	killed	 rules
+tDSMPW	+1	killed	 rules
+tDSMPW	-1	killed	 rules
+tRQ	+1	killed	 rules
+tRQ	-1	killed	 rules
+tRQH	+1	killed	 rules
+tRQH	-1	killed	 rules
+tCKLCSL	+1	killed	 rules
+tCKLCSL	-1	killed	 rules
+tCSLCKH	+1	killed	 rules
+tCSLCKH	-1	killed	 rules
+tCKLCSH	+1	killed	 rules
+tCKLCSH	-1	killed	 rules
+tCSHCKH	+1	killed	 rules
+tCSHCKH	-1	killed	 rules
+tDSLCSH	+1	killed	 rules
+tDSLCSH	-1	killed	 rules
+tCSHDST	+1	killed	 rules
+tCSHDST	-1	killed	 rules
+tCSLDSL	+1	killed	 rules
+tCSLDSL	-1	survived	
+tDSTCSL	+1	killed	 rules
+tDSTCSL	-1	survived	

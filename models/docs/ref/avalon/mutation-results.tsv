@@ -1,0 +1,142 @@
+kind	label	mutation	verdict	killing tests
+rule	mm/check.rs ReadAndWrite	off:avalon/mm/check.rs:ReadAndWrite	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ByteenableGap	off:avalon/mm/check.rs:ByteenableGap	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ReadInsideWriteBurst	off:avalon/mm/check.rs:ReadInsideWriteBurst	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ReadDataValidExcess	off:avalon/mm/check.rs:ReadDataValidExcess	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs WriteRespTooEarly	off:avalon/mm/check.rs:WriteRespTooEarly	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs LockIdle	off:avalon/mm/check.rs:LockIdle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs XCtl	off:avalon/mm/check.rs:XCtl	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs OutstandingAtEnd	off:avalon/mm/check.rs:OutstandingAtEnd	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	credit.rs CreditOverflow	off:avalon/credit.rs:CreditOverflow	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	credit.rs XUnknown	off:avalon/credit.rs:XUnknown	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs DataOutsidePacket	off:avalon/st.rs:DataOutsidePacket	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs ReadyParams	off:avalon/st.rs:ReadyParams	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs Timeout	off:avalon/st.rs:Timeout	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+limit	MM waitrequestAllowance +1	lit:mm_allowance:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM burst boundary (burstcount > 1) +1	lit:mm_burst_one:+1	killed	av_rules::burst_boundary_applies_from_burstcount_two_up 
+limit	MM maximumPendingReadTransactions +1	lit:mm_max_pending_reads:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM minimumResponseLatency (write) +1	lit:mm_min_resp_latency_wr:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST readyLatency vs readyAllowance +1	lit:st_ready_latency:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST readyAllowance window +1	lit:st_ready_allowance:+1	killed	av_rules::st_ready_allowance_window_is_exactly_the_configured_length 
+limit	ST maxChannel +1	lit:st_max_channel:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR credit value vs maxCredit +1	lit:cr_max:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR credit overflow +1	lit:cr_max_overflow:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM beginbursttransfer needed above burstcount 1 +1	lit:mm_beginburst_gt1:+1	killed	av_rules::beginbursttransfer_is_required_from_burstcount_two_up 
+rule	mm/check.rs HoldChange	off:avalon/mm/check.rs:HoldChange	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BurstcountZero	off:avalon/mm/check.rs:BurstcountZero	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BurstBoundary	off:avalon/mm/check.rs:BurstBoundary	killed	av_rules::burst_boundary_applies_from_burstcount_two_up av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ReadTooEarly	off:avalon/mm/check.rs:ReadTooEarly	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs PendingWritesExceeded	off:avalon/mm/check.rs:PendingWritesExceeded	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs LockNotReleased	off:avalon/mm/check.rs:LockNotReleased	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs XWait	off:avalon/mm/check.rs:XWait	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	mm/check.rs SignalNotConfigured@342	off:avalon/mm/check.rs:SignalNotConfigured@check.rs:342	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	credit.rs UpdateWithData	off:avalon/credit.rs:UpdateWithData	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	credit.rs Timeout	off:avalon/credit.rs:Timeout	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+rule	st.rs EmptyTooLarge	off:avalon/st.rs:EmptyTooLarge	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs XValid	off:avalon/st.rs:XValid	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs PacketOpenAtEnd	off:avalon/st.rs:PacketOpenAtEnd	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM waitrequestAllowance -1	lit:mm_allowance:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM burst boundary (burstcount > 1) -1	lit:mm_burst_one:-1	killed	av_rules::burst_boundary_applies_from_burstcount_two_up 
+limit	MM maximumPendingReadTransactions -1	lit:mm_max_pending_reads:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM minimumResponseLatency (write) -1	lit:mm_min_resp_latency_wr:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST readyLatency vs readyAllowance -1	lit:st_ready_latency:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST readyAllowance window -1	lit:st_ready_allowance:-1	killed	av_rules::st_ready_allowance_window_is_exactly_the_configured_length 
+limit	ST maxChannel -1	lit:st_max_channel:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR credit value vs maxCredit -1	lit:cr_max:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR credit overflow -1	lit:cr_max_overflow:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM beginbursttransfer needed above burstcount 1 -1	lit:mm_beginburst_gt1:-1	killed	av_rules::beginbursttransfer_is_required_from_burstcount_two_up 
+rule	mm/check.rs CmdDropped	off:avalon/mm/check.rs:CmdDropped	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BurstcountTooLarge	off:avalon/mm/check.rs:BurstcountTooLarge	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BeginBurstMisplaced	off:avalon/mm/check.rs:BeginBurstMisplaced	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs PendingReadsExceeded	off:avalon/mm/check.rs:PendingReadsExceeded	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ResponseSameCycle	off:avalon/mm/check.rs:ResponseSameCycle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BurstNeedsPipeline	off:avalon/mm/check.rs:BurstNeedsPipeline	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs XResp	off:avalon/mm/check.rs:XResp	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	mm/check.rs SignalNotConfigured@363	off:avalon/mm/check.rs:SignalNotConfigured@check.rs:363	killed	av_rules::writeresponsevalid_without_the_signal_is_a_configuration_violation 
+rule	credit.rs ReturnWithoutCredit	off:avalon/credit.rs:ReturnWithoutCredit	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs ValidNotReadyCycle	off:avalon/st.rs:ValidNotReadyCycle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation av_rules::st_ready_allowance_window_is_exactly_the_configured_length 
+rule	st.rs ChannelRange	off:avalon/st.rs:ChannelRange	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs XReady	off:avalon/st.rs:XReady	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	irq.rs IrqDropped	off:avalon/irq.rs:IrqDropped	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM maximum burstcount +1	lit:mm_max_burst:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM maximumPendingWriteTransactions +1	lit:mm_max_pending_writes:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM minimumResponseLatency (read) +1	lit:mm_min_resp_latency_rd:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM timeout +1	lit:mm_timeout:+1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+limit	ST readyLatency / readyAllowance maximum (8) +1	lit:st_ready_max:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST timeout +1	lit:st_timeout:+1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+limit	ST empty vs symbols +1	lit:st_symbols:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR update with data at maxCredit +1	lit:cr_max_update:+1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR timeout +1	lit:cr_timeout:+1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+rule	mm/check.rs AllowanceExceeded	off:avalon/mm/check.rs:AllowanceExceeded	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BurstFieldsChange	off:avalon/mm/check.rs:BurstFieldsChange	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs BeginBurstMissing	off:avalon/mm/check.rs:BeginBurstMissing	killed	av_rules::beginbursttransfer_is_required_from_burstcount_two_up av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs WriteRespExcess	off:avalon/mm/check.rs:WriteRespExcess	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs ReservedResponse	off:avalon/mm/check.rs:ReservedResponse	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	mm/check.rs SignalNotConfigured	off:avalon/mm/check.rs:SignalNotConfigured	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation av_rules::writeresponsevalid_without_the_signal_is_a_configuration_violation 
+rule	mm/check.rs Timeout	off:avalon/mm/check.rs:Timeout	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+rule	credit.rs ValidWithoutCredit	off:avalon/credit.rs:ValidWithoutCredit	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	credit.rs CreditRange	off:avalon/credit.rs:CreditRange	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs SopInPacket	off:avalon/st.rs:SopInPacket	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs ReadyLatencyAllowance	off:avalon/st.rs:ReadyLatencyAllowance	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	st.rs XPayload	off:avalon/st.rs:XPayload	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	irq.rs XIrq	off:avalon/irq.rs:XIrq	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM maximum burstcount -1	lit:mm_max_burst:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM maximumPendingWriteTransactions -1	lit:mm_max_pending_writes:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM minimumResponseLatency (read) -1	lit:mm_min_resp_latency_rd:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	MM timeout -1	lit:mm_timeout:-1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+limit	ST readyLatency / readyAllowance maximum (8) -1	lit:st_ready_max:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ST timeout -1	lit:st_timeout:-1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+limit	ST empty vs symbols -1	lit:st_symbols:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR update with data at maxCredit -1	lit:cr_max_update:-1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CR timeout -1	lit:cr_timeout:-1	killed	av_rules::timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	mm/check.rs:177	negate: self.held || !self.reads.is_empty() || !self.writes.is_empty() || self.wb_left > 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:202	negate: self.cfg.burst_bits > 0 && !(self.cfg.rdv && self.cfg.waitrequest)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:215	negate: cfg.waitrequest && x.waitrequest && cmd	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:224	negate: run & (run + 1) != 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:249	negate: !ch.is_empty()	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:274	negate: m.beginbursttransfer && !new_burst_cycle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:281	negate: m.read && self.wb_left > 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:291	negate: u64::from(m.burstcount) > crate::lim("mm_max_burst", u64::from(cfg.max_burst()))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:313	negate: cfg.constant_burst && (m.address != self.wb_first.0 || m.burstcount != self.wb_first.1)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:331	negate: self.reads.len() as u64 > crate::lim("mm_max_pending_reads", u64::from(cfg.max_pending_reads))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:342	negate: !cfg.rdv	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:363	negate: !cfg.wrv	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:378	negate: (s.readdatavalid || s.writeresponsevalid) && cfg.response && s.response == RESP_RESERVED	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:384	negate: cfg.lock && m.lock && !cmd && !self.lock_open	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	credit.rs:189	negate: x.valid || x.update || x.return_credit || (snk.update && x.credit) || (src.beat.valid && x.payload)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	credit.rs:203	negate: self.outstanding == 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	credit.rs:214	negate: src.beat.valid && before == crate::lim("cr_max_update", max)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	credit.rs:232	negate: u64::from(self.idle) == crate::lim("cr_timeout", u64::from(self.cfg.timeout))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:238	negate: c.ready_latency > 0 && u64::from(c.ready_allowance) < crate::lim("st_ready_latency", u64::from(c.ready_latency))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:252	negate: x.valid	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:259	negate: !legal	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation st_ready_allowance_window_is_exactly_the_configured_length timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:281	negate: x.payload	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:288	negate: m.sop && self.in_packet	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	st.rs:295	negate: c.symbols > 1 && m.empty as u64 >= crate::lim("st_symbols", c.symbols as u64)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	irq.rs:89	negate: fell & !self.acked != 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:180	negate: self.lock_open	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:212	negate: x.read || x.write || (cmd && x.ctl) || (m.write && x.writedata)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:218	negate: m.read && m.write	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:230	negate: !cmd || m.read != p.read || m.write != p.write	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:265	negate: wr && cmd && cfg.allowance > 0 && u64::from(self.run) > crate::lim("mm_allowance", u64::from(cfg.allowance))	killed	av_rules::burst_boundary_applies_from_burstcount_two_up every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:278	negate: cfg.beginburst && new_burst_cycle && u64::from(bc) > crate::lim("mm_beginburst_gt1", 1) && !m.beginbursttransfer	killed	av_rules::beginbursttransfer_is_required_from_burstcount_two_up every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:288	negate: m.burstcount == 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:294	negate: cfg.burst_boundary && u64::from(m.burstcount) > crate::lim("mm_burst_one", 1) && !m.address.is_multiple_of(u64::from(cfg.max_burst()))	killed	av_rules::burst_boundary_applies_from_burstcount_two_up every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:321	negate: cfg.max_pending_writes > 0 && self.writes.len() as u64 > crate::lim("mm_max_pending_writes", u64::from(cfg.max_pending_writes))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:338	negate: s.readdatavalid && s.writeresponsevalid	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:346	negate: f.at + crate::lim("mm_min_resp_latency_rd", u64::from(cfg.min_resp_latency)) > self.cycle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:366	negate: at + crate::lim("mm_min_resp_latency_wr", u64::from(cfg.min_resp_latency)) > self.cycle	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	mm/check.rs:381	negate: (cfg.rdv && x.rdv) || (cfg.wrv && x.wrv) || ((s.readdatavalid || s.writeresponsevalid) && x.response && cfg.response) || (s.readdatavalid && x.readdata)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation writeresponsevalid_without_the_signal_is_a_configuration_violation 
+invert	mm/check.rs:392	negate: cfg.timeout > 0 && u64::from(self.stall) == crate::lim("mm_timeout", u64::from(cfg.timeout)) + 1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	credit.rs:195	negate: before == 0	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	credit.rs:211	negate: u64::from(snk.credit) > crate::lim("cr_max", max)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	credit.rs:219	negate: self.outstanding > crate::lim("cr_max_overflow", max)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:226	negate: self.in_packet	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:241	negate: u64::from(c.ready_latency) > crate::lim("st_ready_max", 8) || u64::from(c.ready_allowance) > crate::lim("st_ready_max", 8)	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:255	negate: c.ready && x.ready	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:271	negate: c.timeout > 0 && u64::from(self.stall) == crate::lim("st_timeout", u64::from(c.timeout)) + 1	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:284	negate: c.max_channel > 0 && u64::from(m.channel) > crate::lim("st_max_channel", u64::from(c.max_channel))	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	st.rs:291	negate: !m.sop && !self.in_packet	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	irq.rs:82	negate: x	killed	av_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation timeouts_are_reported_at_exactly_the_documented_cycle 
+invert	mm/check.rs:355	guard not invertible	skipped	block header is `else`
+invert	mm/check.rs:371	guard not invertible	skipped	block header is `else`

@@ -1,0 +1,1 @@
+off:msg_range_end_set:+1	set_bit_range checks every bit with set_bit, which refuses the bit at index width itself: an end one beyond the width is still an error

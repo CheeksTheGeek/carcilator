@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The eth models (crates/eth) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/eth/build.sh (or tools/eth/test.sh): @CARC_RT@ becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the
+# same package). Not a member of the carc-models workspace.
+[package]
+name = "eth-carc"
+description = "Ethernet link monitors and partners (MAC, MII / GMII / XGMII, MDIO, 10GBASE-R PCS, PTP timestamp checker) as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+eth = { path = "../eth" }
+periph = { path = "../periph" }
+
+[profile.release]
+debug = 1

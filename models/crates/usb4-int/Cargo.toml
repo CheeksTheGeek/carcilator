@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usb4-int"
+description = "USB4 integration: the Transport / Router layer (usb4) running over the Logical Layer (usb4-ll): the adapter between the two stream interfaces, a Domain whose Links are real Logical Layer Ports, the integration scenarios and their checks"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+usb4 = { path = "../usb4" }
+usb4-ll = { path = "../usb4-ll" }
+usb3 = { path = "../usb3" }
+dp = { path = "../dp" }
+pcie4-axis = { path = "../pcie4-axis" }

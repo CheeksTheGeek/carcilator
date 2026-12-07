@@ -1,0 +1,109 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# E2E-GDDR5 gate under Carcilator. For every configuration (width, MF, density, speed bin) one model is built (tools/gddr5/build.sh); modes and negative runs
+# are RUN TIME plusargs of that model (no rebuild per mode or per negative).
+#  1. Positive runs of the random traffic + directed scenarios (rtl/gddr5_ref_ctrl/tb_gddr5.sv) on every configuration, plain and with +DBI=1 +BG=1:
+#     `GDDR5: PASS (...)` and `GDDR5 VIOLATIONS: 0` (every read and every EDC compared beat by beat with the testbench's own CRC-8).
+#  2. Mode runs on MODE_CONFIG: DBI, ABI off, bank groups, all together.
+#  3. Control runs (what the device sees differs from what the testbench drives): they must NOT pass cleanly, which shows the mode runs really exercise the
+#     mode (x16 strap on an x32 part, MF pin flipped, ABI / DBI off in the mode register while the testbench uses them).
+#  4. Negative runs on MODE_CONFIG: one deliberate one-clock violation per controller rule (+NEG=<n>); the run must report exactly that rule and no other,
+#     finish (`GDDR5: DONE`, a timeout is a failure) and have no testbench failure. A bogus negative (wrong rule for the id, an id that injects nothing) must be
+#     REJECTED by the same check: the gate proves it can fail.
+#  5. Rules that cannot be isolated by a one-clock-early controller command, checked here so that the statement stays true: tRC (tRAS + tRP >= tRC at every
+#     configuration built), tCKE and tPD (the same number of clocks at every configuration: one clock early trips both).
+# Usage: tools/gddr5/run_all.sh <scratch dir>
+# Env: CONFIGS ("name:width:mf:density idx:grade idx ..."), NTXN (default 300), RUN_TIMEOUT (s, default 900), MODE_CONFIG (default x32g6)
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+S=$1
+mkdir -p "$S"
+CONFIGS=${CONFIGS:-"x32g4:32:0:3:0 x32g5:32:0:4:1 x32g6:32:0:3:2 x32g7:32:0:0:3 x32g8:32:0:2:4 x16m0g6:16:0:3:2 x16m1g6:16:1:3:2 x16m1g8:16:1:1:4"}
+MODE_CONFIG=${MODE_CONFIG:-x32g6}
+NTXN=${NTXN:-300}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+# n:rule (the rule name the device prints in GDDR5 RULE-COUNT) [:plusargs]; 1..8 violate on every random transaction, 9.. once at one place of the directed scenarios
+NEG_RULES=${NEG_RULES:-"1:tRCDRD|2:tRCDWR|3:tRAS|4:tRP|5:tWR|6:tRTPS|7:tRFC|8:WCK2CK(untrained)|9:tRRDS|10:tFAW|11:tCCDS|12:tRRDL:+BG=1|13:tCCDL:+BG=1|14:tWTRS|15:tWTRL:+BG=1|16:tPPD|17:tMRD|18:tRREFD|19:tRFCPB|20:tXPN|21:tCPDED|22:tCKSRE|23:tCKSRX|24:tXS|25:tLTLTR|26:tLTRTR|27:tWTRTR|28:state(ACT to open bank)|29:state(RD/WR to closed bank)|30:state(REF with open bank)|31:state(MRS with open bank)|32:tREFI(postpone)"}
+MODES=${MODES:-"dbi:+DBI=1 abi-off:+ABI=0 bank-groups:+BG=1 dbi+abi-off+bg:+DBI=1,+ABI=0,+BG=1"}
+CONTROLS=${CONTROLS:-"x16-strap-on-x32:+STRAP=0 mf-pin-flipped:+MFPIN=1 abi-off-in-mr:+MRABI=0 dbi-off-in-mr:+DBI=1,+MRDBI=0"}
+fail=0
+d=""
+run() { # <logfile> <plusargs comma separated>  (a timeout is a failure: the caller sees rc 124)
+  local log=$1; shift
+  # shellcheck disable=SC2086
+  timeout "$RUN_TIMEOUT" taskset -c 1-15,17-31 "$d/obj/Vtb" $(echo "$1" | tr ',' ' ') > "$log" 2>&1
+  return $?
+}
+build() { # <name> <w> <mf> <dens> <grade>
+  local n=$1
+  d="$S/$n"
+  if [ ! -x "$d/obj/Vtb" ]; then
+    mkdir -p "$d"
+    timeout 3000 "$HERE/tools/gddr5/build.sh" "$2" "$3" "$4" "$5" "$d" -G NTXN=$NTXN > "$d.build.log" 2>&1 || { echo "$n: BUILD FAILED (see $d.build.log)"; return 1; }
+  fi
+}
+pos() { # <label> <logfile> <plusargs>
+  run "$2" "$3"; local rc=$?
+  local pass viol
+  pass=$(grep -m1 '^GDDR5: PASS' "$2"); viol=$(grep -m1 '^GDDR5 VIOLATIONS:' "$2")
+  if [ $rc = 0 ] && [ -n "$pass" ] && [ "$viol" = "GDDR5 VIOLATIONS: 0" ]; then echo "$1: $pass; $viol"; return 0; fi
+  echo "$1: FAILED (rc $rc): ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $2)"; return 1
+}
+# check_neg <id> <expected rule> <plusargs> <logfile>: 0 when the run reported exactly that rule and nothing else
+check_neg() {
+  local n=$1 rule=$2 args=$3 log=$4 rc rules done_line tbfail
+  run "$log" "+NEG=$n,$args"; rc=$?
+  rules=$(grep '^GDDR5 RULE-COUNT' "$log" | sed 's/.*\] //; s/: [0-9]*$//' | sort -u)
+  done_line=$(grep -c '^GDDR5: DONE' "$log")
+  tbfail=$(grep -c 'GDDR5: FAIL' "$log")
+  if [ $rc = 0 ] && [ "$rules" = "$rule" ] && [ "$done_line" = 1 ] && [ "$tbfail" = 0 ]; then return 0; fi
+  NEG_WHY="expected only '$rule', got '$(echo $rules | tr '\n' ' ')' (rc $rc, done $done_line, tb failures $tbfail)"
+  return 1
+}
+ncfg=0
+for c in $CONFIGS; do
+  IFS=: read -r n w mf dens grade <<<"$c"
+  ncfg=$((ncfg + 1))
+  build "$n" "$w" "$mf" "$dens" "$grade" || { fail=1; continue; }
+  pos "$n" "$d.run.log" "" || fail=1
+  pos "$n +DBI=1 +BG=1" "$d.run2.log" "+DBI=1,+BG=1" || fail=1
+done
+if [ "$ncfg" -gt 0 ]; then
+  IFS=: read -r n w mf dens grade < <(printf '%s\n' $CONFIGS | grep "^$MODE_CONFIG:")
+  build "$n" "$w" "$mf" "$dens" "$grade" || fail=1
+fi
+if [ -x "$S/$MODE_CONFIG/obj/Vtb" ]; then
+  d="$S/$MODE_CONFIG"
+  for m in $MODES; do
+    name=${m%%:*}; args=${m#*:}
+    pos "MODE $name ($MODE_CONFIG)" "$d.mode-$name.log" "$args" || fail=1
+  done
+  for c in $CONTROLS; do
+    name=${c%%:*}; args=${c#*:}
+    run "$d.control-$name.log" "$args"; rc=$?
+    pass=$(grep -m1 '^GDDR5: PASS' "$d.control-$name.log"); viol=$(grep -m1 '^GDDR5 VIOLATIONS:' "$d.control-$name.log")
+    if [ $rc = 124 ]; then echo "CONTROL $name ($MODE_CONFIG): FAILED, timeout"; fail=1
+    elif [ -z "$pass" ] || [ "$viol" != "GDDR5 VIOLATIONS: 0" ]; then echo "CONTROL $name ($MODE_CONFIG): detected as intended (${pass:-no PASS}; ${viol:-no VIOLATIONS line})"
+    else echo "CONTROL $name ($MODE_CONFIG): FAILED, a wrong strap / mode passed cleanly (see $d.control-$name.log)"; fail=1; fi
+  done
+  IFS='|' read -ra NR <<<"$NEG_RULES"
+  for nr in "${NR[@]}"; do
+    n=${nr%%:*}; rest=${nr#*:}; rule=${rest%%:*}; args=""
+    [ "$rest" != "$rule" ] && args=${rest#*:}
+    if check_neg "$n" "$rule" "$args" "$d.neg$n.log"; then echo "NEG $n: caught by exactly $rule"; else echo "NEG $n: FAILED $NEG_WHY (see $d.neg$n.log)"; fail=1; fi
+  done
+  # the gate must be able to fail: a wrong rule for a real negative, and a negative id that injects nothing, are both rejected
+  if check_neg 9 tFAW "" "$d.bogus1.log"; then echo "GATE SELF-TEST: FAILED, NEG 9 accepted as tFAW"; fail=1; else echo "GATE SELF-TEST: NEG 9 with rule tFAW rejected ($NEG_WHY)"; fi
+  if check_neg 99 tRRDS "" "$d.bogus2.log"; then echo "GATE SELF-TEST: FAILED, NEG 99 accepted as tRRDS"; fail=1; else echo "GATE SELF-TEST: bogus NEG 99 rejected ($NEG_WHY)"; fi
+  # rules that cannot be isolated
+  for c in $CONFIGS; do
+    n=${c%%:*}
+    p="$S/$n/gddr5_params.svh"
+    [ -f "$p" ] || continue
+    get() { sed -n "s/.*P_$1 = \([0-9]*\);/\1/p" "$p"; }
+    trc=$(get TRC); tras=$(get TRAS); trp=$(get TRP); tcke=$(get TCKE); tpd=$(get TPD)
+    if [ "$((tras + trp))" -ge "$trc" ]; then echo "NEG tRC ($n): not isolatable, tRAS + tRP = $((tras + trp)) >= tRC = $trc"; else echo "NEG tRC ($n): FAILED tRAS + tRP = $((tras + trp)) < tRC = $trc: add a +NEG run"; fail=1; fi
+    if [ "$tcke" = "$tpd" ]; then echo "NEG tCKE / tPD ($n): not isolatable, both are $tcke clocks"; else echo "NEG tCKE / tPD ($n): FAILED the two differ ($tcke / $tpd): add +NEG runs"; fail=1; fi
+  done
+fi
+[ $fail = 0 ] && echo "E2E-GDDR5: ALL PASS" || { echo "E2E-GDDR5: FAILURES"; exit 1; }

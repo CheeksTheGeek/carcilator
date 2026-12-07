@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD209-4E LPDDR4/LPDDR4X device model (crates/lpddr4) as a Carcilator foreign module (docs/design/lpddr4.md, LP1).
+# Cargo.toml is GENERATED from this template by tools/lpddr4/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "lpddr4-carc"
+description = "LPDDR4/LPDDR4X SDRAM die model (one or two channels) as a Carcilator foreign module, with run-time check/init plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+lpddr4 = { path = "../lpddr4" }
+
+[profile.release]
+debug = 1

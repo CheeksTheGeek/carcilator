@@ -1,0 +1,32 @@
+{
+    # LiteDRAM standalone core: one MT40A512M16 (x16, 8 Gb) DDR4-1600 component, UltraScale+ PHY,
+    # no CPU. Init / write leveling / read leveling are driven over the exposed Wishbone CSR bus
+    # (wb_ctrl_*) by the testbench (see docs/ref/litedram-ddr4.md).
+    "speedgrade": -2,
+    "cpu":        None,
+    "memtype":    "DDR4",
+
+    "cmd_latency":     0,
+    "sdram_module":    "MT40A512M16",
+    "sdram_module_nb": 2,            # byte groups: 2 -> x16, DQ[15:0], DQS[1:0]
+    "sdram_rank_nb":   1,
+    "sdram_phy":       "USPDDRPHY",
+    "with_hpio_vref":  False,
+
+    "rtt_nom": "40ohm",
+    "rtt_wr":  "120ohm",
+    "ron":     "34ohm",
+
+    "input_clk_freq":   100e6,
+    "sys_clk_freq":     200e6,       # DDR clock = 4 x sys = 800 MHz -> DDR4-1600
+    "iodelay_clk_freq": 400e6,
+
+    "cmd_buffer_depth":   16,
+    "with_ecc":           False,
+    "with_ecc_bit_stats": False,
+
+    "user_ports": {
+        "native_0": {"type": "native"},
+        "axi_0":    {"type": "axi", "id_width": 4},
+    },
+}

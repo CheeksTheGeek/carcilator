@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "dp"
+description = "Simulator-independent DisplayPort models: AUX_CH (Manchester, native + I2C-over-AUX), DPCD sink, HPD, 8b/10b and 128b/132b link training, SST main link (8b/10b, scrambler, framing, MSA), 128b/132b coding, MST (MTP, VC payload table, sideband), rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+hdmi = { path = "../hdmi" }
+
+[features]
+# mutation hooks of the rule checker (src/mutation.rs, tools/dp/mutate.sh)
+mutation = []

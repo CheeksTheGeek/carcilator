@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The usb3 host model behind the usb3-pipe PHY (with the link / PIPE checkers) as a Carcilator foreign module.
+# Cargo.toml is GENERATED from this template by tools/usb3/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree the carcilator binary was
+# built from. Not a member of the carc-models workspace.
+[package]
+name = "usb3-pipe-carc"
+description = "USB 3.x PIPE PHY + host controller + checkers as a Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+usb3 = { path = "../usb3" }
+usb3-pipe = { path = "../usb3-pipe" }
+
+[profile.release]
+debug = 1

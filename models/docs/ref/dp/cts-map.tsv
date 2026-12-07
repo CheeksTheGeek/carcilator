@@ -1,0 +1,119 @@
+# cts	id	kind	rules	runs	note  (kind: mapped = checked by the rules and runs listed; reason = not checked, the note says why; every cts-ids.tsv row has exactly one row here, gated by crates/dp/tests/cts.rs; runs are config:expectation of tools/dp/run_all.sh)
+CTS-LL	4.1	reason			informative list of the source assertions; each assertion is one of the tests 4.2 .. 4.4 below
+CTS-LL	4.2.1.1	mapped	DP-A8;DP-A7	l4h:PASS	the DPTX retries after at least 400 us (3.2 ms after a hot plug) when its first read got no reply: DP-A8 (boundary tests to the ps), the reference DPRX of the run never leaves a request unanswered so the run only proves the clean path
+CTS-LL	4.2.1.2	mapped	DP-A8;DP-X11	l4h:FAIL:DP-A4	the same retry after an invalid reply (a reply without STOP, DP-A4 / DP-X11 on the line); the DPTX side retry limit is DP-A8
+CTS-LL	4.2.2.1	reason	DP-X9;DP-X10		reading the EDID after the hot plug is an I2C-over-AUX transaction (rules X9, X10 judge the transport); the E-EDID content and the order "EDID after HPD" are VESA E-EDID matters, the E-EDID standard is not in hand
+CTS-LL	4.2.2.2	mapped	DP-H3	l4h:PASS;l4h:FAIL:DP-H3	the receiver capability field is read upon a hot plug before anything else (fault 9 leaves it out)
+CTS-LL	4.2.2.3	reason	DP-X9;DP-X10		EDID read: the I2C-over-AUX transport only, the E-EDID standard is not in hand
+CTS-LL	4.2.2.4	reason	DP-X9		EDID absence detection (an I2C NACK of the EDID address): the transport reply rule X9; what the DPTX does without an EDID is policy
+CTS-LL	4.2.2.5	reason			EDID corruption detection is the E-EDID checksum: the E-EDID standard is not in hand (the HDMI side models EDID blocks, `hdmi::edid`)
+CTS-LL	4.3.1.1	mapped	DP-L1;DP-L2;DP-L3;DP-L4;DP-L5;DP-L12;DP-L13	l4h:PASS;l4h:FAIL:DP-L1;l4h:FAIL:DP-L3;l4h:FAIL:DP-L4;l4h:FAIL:DP-L5;l4h:FAIL:DP-L12;l4h:FAIL:DP-L13	successful link training upon a hot plug: start level, CR wait, EQ wait, register order, pattern bits, clearing the pattern
+CTS-LL	4.3.1.2	mapped	DP-L1	l4h3:PASS;l4h2:PASS;l4h:PASS;l4r:PASS;l2h2:PASS;l2r:PASS;l1h:PASS;l1h3:PASS	successful training at every lane count and link speed
+CTS-LL	4.3.1.3	mapped	DP-L6;DP-L7	l4h:PASS	a higher voltage swing requested during clock recovery is written to TRAINING_LANEx_SET (the sink model asks for +1 level until it locks); DP-L7 limits the combination
+CTS-LL	4.3.1.4	mapped	DP-L8;DP-L10	fb:PASS	fall back to a lower rate after the clock recovery loop limits (five equal requests, maximum swing, ten reads): run fb locks only at HBR
+CTS-LL	4.3.1.5	mapped	DP-L8;DP-L10	fb:PASS	the same iteration at minimum swing (boundary tests `cr_loop_limit_*` to the last read)
+CTS-LL	4.3.1.6	mapped	DP-L6;DP-L7	l4h:PASS	a higher pre-emphasis requested during channel equalization is honoured
+CTS-LL	4.3.1.7	mapped	DP-L9;DP-L10	fb:PASS	lower link rate after the loss of symbol lock during equalization (EQ_MAX_RATE)
+CTS-LL	4.3.1.8	mapped	DP-L8;DP-L10		unsuccessful training at a lower rate (max swing iteration): the limits are DP-L8 / DP-L10, the boundary tests end the training at the lowest rate
+CTS-LL	4.3.1.9	mapped	DP-L8;DP-L10		unsuccessful training at a lower rate (min swing iteration): same rules
+CTS-LL	4.3.1.10	mapped	DP-L9	lr1:PASS	more than five equalization loops end the loop (`eq_loop_limit` boundary test; run lr1 fails equalization above one lane)
+CTS-LL	4.3.1.11	mapped	DP-L10	lr:PASS;lr1:PASS	lane count reduction (4 -> 2, 4 -> 2 -> 1 with the rate fallback)
+CTS-LL	4.3.1.12	reason	DP-L10		lane count increase after a reduction is a DPTX policy (retry with more lanes at a later hot plug); the specification states no rule and every run trains at the full lane count afresh
+CTS-LL	4.3.2.1	mapped	DP-H5;DP-H6	l4h:PASS;l4h:FAIL:DP-H6;l4h:FAIL:DP-H5	re-training after an IRQ_HPD for a lost symbol lock (+DP_LOSS=1)
+CTS-LL	4.3.2.2	mapped	DP-H5;DP-H6	l4h:PASS	re-training after a lost clock recovery lock (+DP_LOSS=2)
+CTS-LL	4.3.2.3	mapped	DP-H5;DP-H6	l4h:PASS	re-training after a lost inter-lane alignment (+DP_LOSS=3)
+CTS-LL	4.3.2.4	mapped	DP-H6	l4h:FAIL:DP-H6	no re-training when every lock is set (fault 161 trains again)
+CTS-LL	4.4.1.1	mapped	DP-M9;DP-M10	l4h:PASS;l2h2:PASS;l1h:PASS	pixel data steering: pixel 4N + k on lane k at 4, 2 and 1 lanes, every pixel of every frame compared
+CTS-LL	4.4.1.2	mapped	DP-M8;DP-M7	l4h:PASS	least packed TU (20 of 32 valid symbols in the default stream): stuffing FS .. FE, dummy zeros
+CTS-LL	4.4.1.3	mapped	DP-M8;DP-F14	fbw:PASS	most packed TU (31 of 32, one stuffing symbol = FE alone) and a TU without stuffing in the fault run (DP-F14 over the cap)
+CTS-LL	4.4.2	reason	DP-M11		main video stream format change: the MSA is judged every frame (DP-M11) but no run changes the format in mid-stream
+CTS-LL	5.1	reason			informative list of the sink assertions; each is one of the tests 5.2 .. 5.4 below
+CTS-LL	5.2.1.1	mapped	DP-X1;DP-X7	probe:PASS	read one byte from a valid DPCD address
+CTS-LL	5.2.1.2	mapped	DP-X7	l4h:PASS	read twelve bytes (the receiver capability reads of the source)
+CTS-LL	5.2.1.3	mapped	DP-X6	l4h:PASS	write one byte to a valid DPCD address
+CTS-LL	5.2.1.4	mapped	DP-X4;DP-X6	l4h:PASS;l4h:FAIL:DP-X6	write nine bytes to valid addresses (the link configuration bursts)
+CTS-LL	5.2.1.5	mapped	DP-D1;DP-X8	probe:PASS;probe:FAIL:DP-D1;probe:FAIL:DP-X8	write nine bytes to a read-only address is NACKed (fault: the write is acknowledged), an unsupported read is ACKed with zeros
+CTS-LL	5.2.1.6	mapped	DP-X9;DP-X10		one byte I2C-over-AUX write (EDID offset): the transport rules (tests/aux.rs); no E2E I2C traffic from the reference source
+CTS-LL	5.2.1.7	mapped	DP-X9		one byte I2C-over-AUX read (tests/aux.rs)
+CTS-LL	5.2.1.8	mapped	DP-X9;DP-X10		segment write, offset write and a 128 byte read as I2C-over-AUX with MOT (tests/aux.rs)
+CTS-LL	5.2.1.9	mapped	DP-X11;DP-A4	l4h:FAIL:DP-A4	illegal AUX request syntax is not answered
+CTS-LL	5.2.2	reason	DP-X9		EDID read: the transport only (the E-EDID standard is not in hand)
+CTS-LL	5.3.1.1	mapped	DP-D6;DP-L16	l4h:PASS;l4h:FAIL:DP-D6	sink side: successful training at every lane count and speed; status consistency
+CTS-LL	5.3.1.2	mapped	DP-D7	l4h:PASS;l4h:FAIL:DP-D7	a higher voltage swing requested by the sink during clock recovery
+CTS-LL	5.3.1.3	mapped	DP-L10	fb:PASS	lower link rate due to a clock recovery failure
+CTS-LL	5.3.1.4	mapped	DP-D7	l4h:PASS	a change of pre-emphasis / voltage swing requested during equalization
+CTS-LL	5.3.1.5	mapped	DP-L10	fb:PASS	lower link rate due to the loss of symbol lock during equalization
+CTS-LL	5.3.1.6	mapped	DP-L10	lr:PASS	lane count reduction (sink side)
+CTS-LL	5.3.1.7	reason	DP-L10		lane count increase: a source policy (see 4.3.1.12)
+CTS-LL	5.3.2.1	mapped	DP-H6	l4h:PASS	IRQ_HPD for a lost symbol lock and clock recovery lock: the sink reports the loss until a pattern is selected (`Sink::lost`)
+CTS-LL	5.3.2.2	mapped	DP-H6	l4h:PASS	IRQ_HPD for a lost inter-lane alignment
+CTS-LL	5.4.1.1	mapped	DP-M10	l4h:PASS	pixel data reconstruction: the sink reconstructs and the run compares every frame bit-exactly
+CTS-LL	5.4.1.2	mapped	DP-M8	l4h:PASS	unpacking and unstuffing, least packed TU
+CTS-LL	5.4.1.3	mapped	DP-M8	fbw:PASS	unpacking and unstuffing, most packed TU
+CTS-LL	5.4.2	reason	DP-M11		main video stream format change (see 4.4.2)
+CTS-LL	6.1	reason			informative list of the branch device assertions
+CTS-LL	6.2.1.1	mapped	DP-X7	probe:PASS	branch device: read one byte from a valid DPCD address (the AUX tests are those of the sink, 5.2.1.x)
+CTS-LL	6.2.1.2	mapped	DP-X7	l4h:PASS	read twelve bytes
+CTS-LL	6.2.1.3	mapped	DP-X6	l4h:PASS	write one byte
+CTS-LL	6.2.1.4	mapped	DP-X4;DP-X6	l4h:PASS	write nine bytes
+CTS-LL	6.2.1.5	mapped	DP-D1	probe:FAIL:DP-D1	write nine bytes to a read-only address
+CTS-LL	6.2.1.6	mapped	DP-X9;DP-X10		EDID offset write
+CTS-LL	6.2.1.7	mapped	DP-X9		one EDID byte read
+CTS-LL	6.2.1.8	mapped	DP-X9;DP-X10		EDID read over I2C-over-AUX
+CTS-LL	6.2.1.9	mapped	DP-X11	l4h:FAIL:DP-A4	illegal AUX request syntax
+CTS-LL	6.2.1.10	reason			an SST branch device reflects the downstream device's receiver capabilities in its own capability field: the SST branch device is not modelled (the MST branch is `branch.rs`, sections 22 and 29)
+CTS-LL	6.2.2.1	mapped	DP-A8		branch DUT retry on no reply after a hot plug (as 4.2.1.1, the branch's DPTX side)
+CTS-LL	6.2.2.2	mapped	DP-A8		retry on an invalid reply (as 4.2.1.2)
+CTS-LL	6.2.3.1	reason	DP-X9		EDID read upon a hot plug by a branch: transport only (E-EDID not in hand)
+CTS-LL	6.2.3.2	mapped	DP-H3	l4h:FAIL:DP-H3	capability read upon a hot plug
+CTS-LL	6.3.1	reason			legacy-to-DisplayPort converter link training: a DP 1.0 protocol converter is not modelled (the dual-mode / DP++ cable adaptors are section 37)
+CTS-LL	6.3.2	reason			DisplayPort-to-legacy converter link training: not modelled
+CTS-LL	6.3.3.1	reason	DP-L1		"repeater" link training in DP 1.0 is an SST branch device training its downstream link on its own: the rules are those of every DPTX (L1 .. L16, section 5); an LTTPR is a DP 1.4 device (rules R1 .. R12, sections 16, 21)
+CTS-LL	6.3.3.2	reason	DP-L6		as 6.3.3.1
+CTS-LL	6.3.3.3	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.4	reason	DP-L6		as 6.3.3.1
+CTS-LL	6.3.3.5	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.6	reason	DP-L6		as 6.3.3.1
+CTS-LL	6.3.3.7	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.8	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.9	reason	DP-L6		as 6.3.3.1
+CTS-LL	6.3.3.10	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.11	reason	DP-L8		as 6.3.3.1
+CTS-LL	6.3.3.12	reason	DP-L8		as 6.3.3.1
+CTS-LL	6.3.3.13	reason	DP-L9		as 6.3.3.1
+CTS-LL	6.3.3.14	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.3.15	reason	DP-L10		as 6.3.3.1
+CTS-LL	6.3.4	reason			concentrator link training: the DP 1.0 concentrator is the MST branch device of DP 1.2 (sections 22, 29: payload re-packing, DP-T14)
+CTS-LL	6.3.5	reason			replicator link training: the DP 1.0 replicator is not modelled (it was not carried into later revisions as such)
+CTS-LL	6.3.6.1	mapped	DP-H6	l4h:PASS	upstream link maintenance: IRQ_HPD for a lost symbol lock / clock recovery lock
+CTS-LL	6.3.6.2	mapped	DP-H6	l4h:PASS	upstream link maintenance: lost inter-lane alignment
+CTS-LL	6.3.7.1	reason	DP-H6		downstream link maintenance of a branch device: its DPTX side re-trains after a loss reported by the downstream DPRX (the DPTX rules H5, H6 apply to every link; the branch device itself is not modelled for SST)
+CTS-LL	6.3.7.2	reason	DP-H6		as 6.3.7.1 (clock recovery lock)
+CTS-LL	6.3.7.3	reason	DP-H6		as 6.3.7.1 (inter-lane alignment)
+CTS-LL	6.3.7.4	reason	DP-H6		as 6.3.7.1 (no re-training needed)
+CTS-LL	6.4.1	mapped	DP-M9;DP-M10	l4h:PASS	main video stream transmission of a branch device: the stream rules of a DPTX
+CTS-PHY	3.1	reason			eye diagram: an analogue waveform measurement (timing and amplitude); the models are logical (section 1)
+CTS-PHY	3.2	reason	DP-L7		non pre-emphasis level verification: the peak differential amplitude in mV is analogue; the logical counterpart (the combinations of voltage swing and pre-emphasis levels, VS + PE <= 3) is DP-L7 / DP-D7
+CTS-PHY	3.3	reason	DP-L7		pre-emphasis level verification: the amplitude accuracy of each pre-emphasis setting is analogue; the setting combinations are DP-L7
+CTS-PHY	3.4	reason	DP-L15		inter-pair skew: a time measurement in ps between the lanes; the link layer lane skew of two link symbols (DP-L15, DP-M3) is the logical skew and is judged
+CTS-PHY	3.5	reason			intra-pair skew: skew between the two conductors of one lane, analogue
+CTS-PHY	3.6	reason			differential transition time (informative): analogue
+CTS-PHY	3.7	reason			single ended rise and fall time mismatch (informative): analogue
+CTS-PHY	3.8	reason			overshoot and undershoot (optional, informative): analogue
+CTS-PHY	3.9	reason			frequency accuracy of the clock distribution (+- 300 ppm): the symbol clock periods of the models are defined here, no ppm drift is modelled
+CTS-PHY	3.10	reason			AC common mode noise: analogue
+CTS-PHY	3.11	reason			non-ISI jitter: analogue
+CTS-PHY	3.12	reason			total jitter at BER 1e-9: analogue
+CTS-PHY	3.13	reason			unit interval variation over an SSC cycle (300 ppm): analogue, not modelled
+CTS-PHY	3.14	reason			long-term frequency stability (+- 300 ppm over 10 SSC cycles): analogue
+CTS-PHY	3.15	reason			spread spectrum modulation frequency: analogue (the DOWNSPREAD_CTRL register is a DPCD bit, dpcd.md)
+CTS-PHY	3.16	reason			spread spectrum deviation (0 to -5000 ppm): analogue; the 0.5 % down-spread appears as the PBN margin of DP2 2.6.4.1 (`mst::pbn_slots`)
+CTS-PHY	3.17	reason			dF/dt of the SSC profile (1250 ppm/us): analogue
+CTS-PHY	4.1	reason			sink jitter tolerance with an impaired stimulus: analogue
+CTS-PHY	5.1	reason			cable assembly inter-pair skew (2 UI): passive cable, electrical
+CTS-PHY	5.2	reason			cable assembly intra-pair skew (50 ps): passive cable, electrical
+CTS-PHY	5.3	reason			far end noise profile of the cable assembly: electrical
+CTS-PHY	5.4	reason			bulk cable and connector impedance profile: electrical
+CTS-PHY	5.5	reason			insertion loss (SDD21) profile: electrical
+CTS-PHY	5.6	reason			near end noise profile: electrical
+CTS-PHY	5.7	reason			return loss (SDD11) profile: electrical

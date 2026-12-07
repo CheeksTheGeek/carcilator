@@ -1,0 +1,326 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data transcribed from JEDEC JESD235D / JESD235 for internal use; the specification itself is not reproduced.
+#
+# HBM mode registers: JESD235D §5 Tables 8-26 (MR0-MR8, MR15; MR9-MR14 reserved); JESD235 Tables 6-24 for the HBM1 differences.
+# MRS command: BA[3:0] (C4..C7 rising) select the register, OP[7:0] the code (Table 31). Reserved bits must be programmed 0.
+# No default states are defined (§5): the model's power-on value of every register is "unknown" until written (a `reset_value` here is the
+# value after RESET_n for the fields whose table prints a default: those are marked `default = true`).
+# Field keys: mr, name, hi, lo (OP bit range), variant (both | hbm2 | hbm1), enc = "code:meaning;..." (binary codes, as printed), src.
+
+[meta]
+src = "JESD235D §5 Tables 8-26 (p.15-21); JESD235 §5 Tables 6-24 (p.8-13)"
+mr_count = 16
+
+[[field]]
+mr = 0
+name = "Test Mode"
+hi = 7
+lo = 7
+variant = "both"
+enc = "0:Normal operation (default);1:Test mode (vendor specific)"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "Address/Command Bus Parity"
+hi = 6
+lo = 6
+variant = "both"
+enc = "0:Disable (default);1:Enable"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "DQ Bus Write Parity"
+hi = 5
+lo = 5
+variant = "both"
+enc = "0:Disable (default);1:Enable"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "DQ Bus Read Parity"
+hi = 4
+lo = 4
+variant = "both"
+enc = "0:Disable (default);1:Enable"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "Reserved"
+hi = 3
+lo = 3
+variant = "both"
+enc = "0:must be 0"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "TCSR"
+hi = 2
+lo = 2
+variant = "both"
+enc = "0:Disable;1:Enable (default)"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "Write DBIac"
+hi = 1
+lo = 1
+variant = "both"
+enc = "0:Disable;1:Enable (default)"
+src = "Table 9"
+
+[[field]]
+mr = 0
+name = "Read DBIac"
+hi = 0
+lo = 0
+variant = "both"
+enc = "0:Disable;1:Enable (default)"
+src = "Table 9"
+
+[[field]]
+mr = 1
+name = "Nominal Driver Strength"
+hi = 7
+lo = 5
+variant = "both"
+enc = "000:6 mA (default);001:9 mA;010:12 mA;011:15 mA;100:18 mA;others:reserved"
+src = "Table 10 note 1"
+
+[[field]]
+mr = 1
+name = "Write Recovery (WR)"
+hi = 4
+lo = 0
+variant = "both"
+enc = "00000-00010:reserved;00011:3 nCK;...;11111:31 nCK (value = code)"
+src = "Table 10 note 2"
+
+[[field]]
+mr = 2
+name = "Read Latency (RL)"
+hi = 7
+lo = 3
+variant = "hbm2"
+enc = "ERL=0: 00000 reserved, 00001:3 nCK ... 11111:33 nCK (value = code+2); ERL=1: 00000:34 nCK ... 01110:48 nCK (value = code+34), 01111-11111 reserved"
+src = "Table 11"
+
+[[field]]
+mr = 2
+name = "Read Latency (RL)"
+hi = 7
+lo = 3
+variant = "hbm1"
+enc = "00000:2 nCK ... 11111:33 nCK (value = code+2)"
+src = "JESD235 Table 9"
+
+[[field]]
+mr = 2
+name = "Write Latency (WL)"
+hi = 2
+lo = 0
+variant = "both"
+enc = "EWL=0: 000:1 nCK ... 111:8 nCK (value = code+1); EWL=1: 000:9 nCK ... 111:16 nCK (value = code+9); HBM1 has no EWL"
+src = "Table 11"
+
+[[field]]
+mr = 3
+name = "Burst Length"
+hi = 7
+lo = 7
+variant = "both"
+enc = "0:BL2;1:BL4 (pseudo channel mode requires BL4)"
+src = "Table 12 note 2"
+
+[[field]]
+mr = 3
+name = "Bank Group"
+hi = 6
+lo = 6
+variant = "both"
+enc = "0:Disable;1:Enable (default)"
+src = "Table 12"
+
+[[field]]
+mr = 3
+name = "Activate to Precharge (RAS)"
+hi = 5
+lo = 0
+variant = "both"
+enc = "000000-000010:reserved;000011:3 nCK ... 111111:63 nCK (value = code)"
+src = "Table 12 note 1"
+
+[[field]]
+mr = 4
+name = "Reserved"
+hi = 7
+lo = 6
+variant = "hbm2"
+enc = "00:must be 0"
+src = "Table 15"
+
+[[field]]
+mr = 4
+name = "Extended Read Latency (ERL)"
+hi = 5
+lo = 5
+variant = "hbm2"
+enc = "0:RL 3..33;1:RL 34..48 (Table 11)"
+src = "Table 15"
+
+[[field]]
+mr = 4
+name = "Extended Write Latency (EWL)"
+hi = 4
+lo = 4
+variant = "hbm2"
+enc = "0:WL 1..8;1:WL 9..16 (Table 11)"
+src = "Table 15"
+
+[[field]]
+mr = 4
+name = "Parity Latency (PL)"
+hi = 3
+lo = 2
+variant = "both"
+enc = "00:0 nCK;01:1 nCK;10:2 nCK;11:3 nCK"
+src = "Table 15"
+
+[[field]]
+mr = 4
+name = "Write Data Mask (DM) and ECC"
+hi = 1
+lo = 0
+variant = "both"
+enc = "00:DM enabled, ECC disabled;01:reserved (not allowed);10:DM disabled, ECC disabled;11:DM disabled, ECC enabled"
+src = "Table 15, Table 29"
+
+[[field]]
+mr = 5
+name = "TRR Mode"
+hi = 7
+lo = 7
+variant = "hbm2"
+enc = "0:Disable (default);1:Enable"
+src = "Table 16"
+
+[[field]]
+mr = 5
+name = "TRR Mode - Pseudo Channel Select"
+hi = 6
+lo = 6
+variant = "hbm2"
+enc = "0:PC0;1:PC1 (only with DEVICE_ID[17:16] = 01)"
+src = "Table 16 notes 1,2"
+
+[[field]]
+mr = 5
+name = "Reserved"
+hi = 5
+lo = 4
+variant = "hbm2"
+enc = "00:must be 0"
+src = "Table 16"
+
+[[field]]
+mr = 5
+name = "TRR Mode - Bank address"
+hi = 3
+lo = 0
+variant = "hbm2"
+enc = "0000-1111:bank 0..15"
+src = "Table 16"
+
+[[field]]
+mr = 6
+name = "imPRE tRP Value"
+hi = 7
+lo = 3
+variant = "hbm2"
+enc = "00000:2 nCK ... 11111:33 nCK (value = code+2); pseudo channel mode only"
+src = "Table 17 notes 1,2"
+
+[[field]]
+mr = 6
+name = "Reserved"
+hi = 2
+lo = 0
+variant = "hbm2"
+enc = "000:must be 0"
+src = "Table 17"
+
+[[field]]
+mr = 7
+name = "CATTRIP"
+hi = 7
+lo = 7
+variant = "hbm2"
+enc = "0:Clear CATTRIP pin (default);1:Assert CATTRIP pin to 1 (OR over all channels)"
+src = "Table 18 note 1"
+
+[[field]]
+mr = 7
+name = "Reserved"
+hi = 6
+lo = 6
+variant = "hbm2"
+enc = "0:must be 0"
+src = "Table 18"
+
+[[field]]
+mr = 7
+name = "DWORD MISR Control"
+hi = 5
+lo = 3
+variant = "hbm2"
+enc = "000:Preset (MISR/LFSR 0xAAAAA, LFSR_COMPARE_STICKY cleared);001:LFSR mode (read);010:Register mode;011:MISR mode (write);100:LFSR Compare mode (write)"
+src = "Table 18 note 2"
+
+[[field]]
+mr = 7
+name = "MISR Control (JESD235)"
+hi = 4
+lo = 3
+variant = "hbm1"
+enc = "00:Clear/RESET MISR;01:LFSR mode;10:Register mode (MISR bypass);11:MISR mode with parallel write"
+src = "JESD235 Table 16"
+
+[[field]]
+mr = 7
+name = "DWORD Read Mux Control"
+hi = 2
+lo = 1
+variant = "both"
+enc = "00:reserved;01:Return data from MISR registers (default);10:Return data from Rx path sampler;11:Return LFSR_COMPARE_STICKY (optional; reserved in HBM1)"
+src = "Table 18"
+
+[[field]]
+mr = 7
+name = "DWORD Loopback"
+hi = 0
+lo = 0
+variant = "both"
+enc = "0:Disable (default);1:Enable (all writes and reads go to/from the MISR; column addresses ignored)"
+src = "Table 18"
+
+[[field]]
+mr = 8
+name = "DA28 lockout"
+hi = 0
+lo = 0
+variant = "hbm2"
+enc = "0:Disable (default);1:Enable (channels a and e; cleared only by power removal; not settable through MODE_REGISTER_DUMP_SET)"
+src = "Table 19 note 1"
+
+[[field]]
+mr = 15
+name = "Internal Vref"
+hi = 2
+lo = 0
+variant = "both"
+enc = "000:0.50 VDDQ;001:0.46;010:0.42;011:0.38;100:0.54;101:0.58;110:0.62;111:0.66 (optional; one generator across all channels; program identically in every channel)"
+src = "Table 26"

@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "dfi-phy"
+description = "DFI 6.0.1 to DRAM pins PHY models driving the device models, with the generic DFI checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+dfi = { path = "../dfi" }
+ddr5 = { path = "../ddr5" }
+lpddr5 = { path = "../lpddr5" }
+lpddr6 = { path = "../lpddr6" }

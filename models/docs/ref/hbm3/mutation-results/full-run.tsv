@@ -1,0 +1,164 @@
+tRC	rule:tRC:+1	killed	chk_a::t_rc::at_limit 
+tRCDWR	rule:tRCDWR:+1	killed	chk_a::t_rcdwr::at_limit chk_b::data_parity_error::at_limit chk_b::t_dipw::at_limit chk_b::t_divw::at_limit chk_b::t_divw_after::at_limit chk_b::t_dqss::at_limit chk_b::t_dqss_early_at_limit chk_b::t_wdqs::at_limit chk_b::t_wdqs_alternating_periods::at_limit chk_b::t_wpre1::at_limit chk_b::t_wpst1::at_limit chk_b::t_wqs_abs::at_limit chk_b::t_wqs_abs_lo::at_limit chk_b::wdqs_edge_hole::at_limit chk_b::x_data::at_limit 
+tFAW	rule:tFAW:+1	killed	chk_a::t_faw::at_limit 
+tWR	rule:tWR:+1	killed	chk_a::t_wr::at_limit chk_a::t_wrmrs::at_limit chk_b::t_wrpde::at_limit 
+tCCDL	rule:tCCDL:+1	killed	chk_a::t_ccdl::at_limit 
+tWTRL	rule:tWTRL:+1	killed	chk_a::t_wtrl::at_limit 
+tRFCab	rule:tRFCab:+1	killed	chk_a::t_refi_burst::at_limit chk_a::t_rfcab::at_limit 
+tMOD	rule:tMOD:+1	killed	chk_a::t_mod::at_limit chk_b::t_mrspde::at_limit 
+tWRMRS	rule:tWRMRS:+1	killed	chk_a::t_wrmrs::at_limit 
+tCKPDE	rule:tCKPDE:+1	killed	chk_b::t_ckpde_ck_high::at_limit 
+tCKSRX	rule:tCKSRX:+1	survived	
+tREFPDE	rule:tREFPDE:+1	killed	chk_b::t_refpde 
+tMRSPDE	rule:tMRSPDE:+1	killed	chk_b::t_mrspde::at_limit 
+tWRAPDE	rule:tWRAPDE:+1	killed	chk_b::t_wrapde::at_limit 
+tRDSRE	rule:tRDSRE:+1	killed	chk_b::t_rdsre::at_limit 
+tXSMRSF	rule:tXSMRSF:+1	survived	
+lit divw_half_ps	lit:divw_half_ps:+1	killed	chk_b::t_divw::at_limit chk_b::t_divw_after::at_limit 
+lit refresh_max_ps	lit:refresh_max_ps:+1	killed	chk_b::refresh_age_to_the_ps::negative 
+lit tCKTPL	lit:tCKTPL:+1	killed-stage2	chk_port::t_cktpl 
+lit tSLREP	lit:tSLREP:+1	killed-stage2	chk_port::t_slrep 
+lit tWRSTL	lit:tWRSTL:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph chk_port::t_cktpl chk_port::t_winit1 chk_port::t_wrstl 
+lit tcipw_ps	lit:tcipw_ps:+1	killed	chk_b::t_cipw::at_limit 
+lit tcl_hi_pct	lit:tcl_hi_pct:+1	killed	chk_b::t_cl_abs_hi::negative 
+lit tih_ps	lit:tih_ps:+1	killed	chk_b::t_ih::at_limit 
+lit tinit3_ps	lit:tinit3_ps:+1	killed	chk_a::act_slot::at_limit chk_a::addr_range::at_limit chk_a::cmd_illegal::at_limit chk_a::ecctm_mode::at_limit chk_a::init_incomplete::at_limit chk_a::mr_combination::at_limit chk_a::mr_latency::at_limit chk_a::mr_ras::at_limit chk_a::mr_reserved::at_limit chk_a::mr_rtp::at_limit chk_a::mr_wr::at_limit chk_a::refpb_full_set_of_a_sid_is_clean chk_a::refpb_order::at_limit chk_a::rfm_level::at_limit chk_a::rfm_raammt::at_limit chk_a::state::at_limit chk_a::t_ccd_both_pseudo_channels_independent chk_a::t_ccdl::at_limit chk_a::t_ccdr::at_limit chk_a::t_ccds::at_limit chk_a::t_ccds_applies_to_writes_not_ccdr chk_a::t_dal::at_limit chk_a::t_faw::at_limit chk_a::t_mod::at_limit chk_a::t_mrd::at_limit chk_a::t_ppd::at_limit chk_a::t_ras::at_limit chk_a::t_ras_max::at_limit chk_a::t_rc::at_limit chk_a::t_rcdrd::at_limit chk_a::t_rcdwr::at_limit chk_a::t_rdmrs::at_limit chk_a::t_refi_burst::at_limit chk_a::t_refi_postpone::at_limit chk_a::t_refipb_max::at_limit chk_a::t_rfcab::at_limit chk_a::t_rfcpb::at_limit chk_a::t_rp::at_limit chk_a::t_rp_rising::at_limit chk_a::t_rrdl::at_limit chk_a::t_rrds::at_limit chk_a::t_rrefd::at_limit chk_a::t_rtp::at_limit chk_a::t_rtw::at_limit chk_a::t_wr::at_limit chk_a::t_wrmrs::at_limit chk_a::t_wtrl::at_limit chk_a::t_wtrs::at_limit chk_a::wdqs2ck_mode::at_limit chk_b::ca_parity_error::at_limit chk_b::data_parity_error::at_limit chk_b::pd_command::at_limit chk_b::pd_entry::at_limit chk_b::refresh_age_to_the_ps::at_limit chk_b::t_actpde chk_b::t_ch_abs::at_limit chk_b::t_ch_abs_hi::at_limit chk_b::t_cipw::at_limit chk_b::t_ck_max::at_limit chk_b::t_ck_min::at_limit chk_b::t_ckpde::at_limit chk_b::t_ckpde_ck_high::at_limit chk_b::t_ckpdx::at_limit chk_b::t_cksr::at_limit chk_b::t_cksre::at_limit chk_b::t_cksre_ck_high::at_limit chk_b::t_cksrx::at_limit chk_b::t_cl_abs::at_limit chk_b::t_cl_abs_hi::at_limit chk_b::t_cpded::at_limit chk_b::t_cpded_last_beat::at_limit chk_b::t_dipw::at_limit chk_b::t_divw::at_limit chk_b::t_divw_after::at_limit chk_b::t_dqss::at_limit chk_b::t_dqss_early_at_limit chk_b::t_ih::at_limit chk_b::t_init1::at_limit chk_b::t_init2::at_limit chk_b::t_init3::at_limit chk_b::t_init4::at_limit chk_b::t_init5::at_limit chk_b::t_init5_to_the_ps::at_limit chk_b::t_init7::at_limit chk_b::t_is::at_limit chk_b::t_mrspde::at_limit chk_b::t_pd::at_limit chk_b::t_pd_max::at_limit chk_b::t_prpdef::at_limit chk_b::t_prpder chk_b::t_pw_reset::at_limit chk_b::t_rdpde::at_limit chk_b::t_rdsre::at_limit chk_b::t_refpbpde chk_b::t_refpde chk_b::t_wdqs::at_limit chk_b::t_wdqs_alternating_periods::at_limit chk_b::t_wpre1::at_limit chk_b::t_wpre2::at_limit chk_b::t_wpst1::at_limit chk_b::t_wpst2::at_limit chk_b::t_wqs_abs::at_limit chk_b::t_wqs_abs_lo::at_limit chk_b::t_wrapde::at_limit chk_b::t_wrpde::at_limit chk_b::t_xp::at_limit chk_b::t_xs::at_limit chk_b::t_xsmrs::at_limit chk_b::t_xsmrsf::at_limit chk_b::tpd_max_to_the_ps::at_limit chk_b::tras_max_to_the_ps::at_limit chk_b::wdqs_edge_hole::at_limit chk_b::x_clock::at_limit chk_b::x_cmd::at_limit chk_b::x_data::at_limit 
+lit tinit7_ps	lit:tinit7_ps:+1	killed	chk_a::act_slot::at_limit chk_a::addr_range::at_limit chk_a::cmd_illegal::at_limit chk_a::ecctm_mode::at_limit chk_a::init_incomplete::at_limit chk_a::mr_combination::at_limit chk_a::mr_latency::at_limit chk_a::mr_ras::at_limit chk_a::mr_reserved::at_limit chk_a::mr_rtp::at_limit chk_a::mr_wr::at_limit chk_a::refpb_full_set_of_a_sid_is_clean chk_a::refpb_order::at_limit chk_a::rfm_level::at_limit chk_a::rfm_raammt::at_limit chk_a::state::at_limit chk_a::t_ccd_both_pseudo_channels_independent chk_a::t_ccdl::at_limit chk_a::t_ccdr::at_limit chk_a::t_ccds::at_limit chk_a::t_ccds_applies_to_writes_not_ccdr chk_a::t_dal::at_limit chk_a::t_faw::at_limit chk_a::t_mod::at_limit chk_a::t_mrd::at_limit chk_a::t_ppd::at_limit chk_a::t_ras::at_limit chk_a::t_ras_max::at_limit chk_a::t_rc::at_limit chk_a::t_rcdrd::at_limit chk_a::t_rcdwr::at_limit chk_a::t_rdmrs::at_limit chk_a::t_refi_burst::at_limit chk_a::t_refi_postpone::at_limit chk_a::t_refipb_max::at_limit chk_a::t_rfcab::at_limit chk_a::t_rfcpb::at_limit chk_a::t_rp::at_limit chk_a::t_rp_rising::at_limit chk_a::t_rrdl::at_limit chk_a::t_rrds::at_limit chk_a::t_rrefd::at_limit chk_a::t_rtp::at_limit chk_a::t_rtw::at_limit chk_a::t_wr::at_limit chk_a::t_wrmrs::at_limit chk_a::t_wtrl::at_limit chk_a::t_wtrs::at_limit chk_a::wdqs2ck_mode::at_limit chk_b::ca_parity_error::at_limit chk_b::data_parity_error::at_limit chk_b::pd_command::at_limit chk_b::pd_entry::at_limit chk_b::refresh_age_to_the_ps::at_limit chk_b::t_actpde chk_b::t_ch_abs::at_limit chk_b::t_ch_abs_hi::at_limit chk_b::t_cipw::at_limit chk_b::t_ck_max::at_limit chk_b::t_ck_min::at_limit chk_b::t_ckpde::at_limit chk_b::t_ckpde_ck_high::at_limit chk_b::t_ckpdx::at_limit chk_b::t_cksr::at_limit chk_b::t_cksre::at_limit chk_b::t_cksre_ck_high::at_limit chk_b::t_cksrx::at_limit chk_b::t_cl_abs::at_limit chk_b::t_cl_abs_hi::at_limit chk_b::t_cpded::at_limit chk_b::t_cpded_last_beat::at_limit chk_b::t_dipw::at_limit chk_b::t_divw::at_limit chk_b::t_divw_after::at_limit chk_b::t_dqss::at_limit chk_b::t_dqss_early_at_limit chk_b::t_ih::at_limit chk_b::t_init1::at_limit chk_b::t_init2::at_limit chk_b::t_init3::at_limit chk_b::t_init4::at_limit chk_b::t_init5::at_limit chk_b::t_init5_to_the_ps::at_limit chk_b::t_init7::at_limit chk_b::t_is::at_limit chk_b::t_mrspde::at_limit chk_b::t_pd::at_limit chk_b::t_pd_max::at_limit chk_b::t_prpdef::at_limit chk_b::t_prpder chk_b::t_pw_reset::at_limit chk_b::t_rdpde::at_limit chk_b::t_rdsre::at_limit chk_b::t_refpbpde chk_b::t_refpde chk_b::t_wdqs::at_limit chk_b::t_wdqs_alternating_periods::at_limit chk_b::t_wpre1::at_limit chk_b::t_wpre2::at_limit chk_b::t_wpst1::at_limit chk_b::t_wpst2::at_limit chk_b::t_wqs_abs::at_limit chk_b::t_wqs_abs_lo::at_limit chk_b::t_wrapde::at_limit chk_b::t_wrpde::at_limit chk_b::t_xp::at_limit chk_b::t_xs::at_limit chk_b::t_xsmrs::at_limit chk_b::t_xsmrsf::at_limit chk_b::tpd_max_to_the_ps::at_limit chk_b::tras_max_to_the_ps::at_limit chk_b::wdqs_edge_hole::at_limit chk_b::x_clock::at_limit chk_b::x_cmd::at_limit chk_b::x_data::at_limit 
+lit tras_max_ps	lit:tras_max_ps:+1	killed	chk_b::tras_max_to_the_ps::negative 
+lit wqs_lo_pct	lit:wqs_lo_pct:+1	killed	chk_b::t_wqs_abs_lo::at_limit 
+tRC	rule:tRC:-1	survived	
+tRCDWR	rule:tRCDWR:-1	survived	
+tFAW	rule:tFAW:-1	survived	
+tWR	rule:tWR:-1	killed	chk_a::t_wr::negative 
+tCCDL	rule:tCCDL:-1	survived	
+tWTRL	rule:tWTRL:-1	survived	
+tRFCab	rule:tRFCab:-1	survived	
+tMOD	rule:tMOD:-1	survived	
+tWRMRS	rule:tWRMRS:-1	survived	
+tCKPDE	rule:tCKPDE:-1	killed	chk_b::t_ckpde::negative 
+tCKSRX	rule:tCKSRX:-1	killed	chk_b::t_cksrx::negative 
+tREFPDE	rule:tREFPDE:-1	survived	
+tMRSPDE	rule:tMRSPDE:-1	survived	
+tWRAPDE	rule:tWRAPDE:-1	survived	
+tRDSRE	rule:tRDSRE:-1	survived	
+tXSMRSF	rule:tXSMRSF:-1	killed	chk_b::t_xsmrsf::negative 
+lit divw_half_ps	lit:divw_half_ps:-1	killed	chk_b::t_divw::negative chk_b::t_divw_after::negative 
+lit refresh_max_ps	lit:refresh_max_ps:-1	killed	chk_b::refresh_age_to_the_ps::at_limit 
+lit tCKTPL	lit:tCKTPL:-1	killed-stage2	chk_port::t_cktpl 
+lit tSLREP	lit:tSLREP:-1	killed-stage2	chk_port::t_slrep 
+lit tWRSTL	lit:tWRSTL:-1	killed-stage2	chk_port::t_wrstl 
+lit tcipw_ps	lit:tcipw_ps:-1	killed	chk_b::t_cipw::negative 
+lit tcl_hi_pct	lit:tcl_hi_pct:-1	killed	chk_b::t_cl_abs_hi::at_limit 
+lit tih_ps	lit:tih_ps:-1	killed	chk_b::t_ih::negative 
+lit tinit3_ps	lit:tinit3_ps:-1	killed	chk_b::t_init3::negative 
+lit tinit7_ps	lit:tinit7_ps:-1	killed	chk_b::t_init7::negative 
+lit tras_max_ps	lit:tras_max_ps:-1	killed	chk_b::tras_max_to_the_ps::at_limit 
+lit wqs_lo_pct	lit:wqs_lo_pct:-1	killed	chk_b::t_wqs_abs_lo::negative 
+tRAS	rule:tRAS:+1	killed	chk_a::t_ras::at_limit chk_a::t_rc::at_limit 
+tRRDL	rule:tRRDL:+1	killed	chk_a::t_ccdl::at_limit chk_a::t_rrdl::at_limit chk_a::t_wtrl::at_limit 
+tRTP	rule:tRTP:+1	killed	chk_a::t_rdmrs::at_limit chk_a::t_rtp::at_limit chk_b::t_rdpde::at_limit 
+tDAL	rule:tDAL:+1	killed	chk_a::t_dal::at_limit 
+tCCDS	rule:tCCDS:+1	killed	chk_a::t_ccds::at_limit chk_a::t_ccds_applies_to_writes_not_ccdr 
+tWTRS	rule:tWTRS:+1	killed	chk_a::t_wtrs::at_limit 
+tRFCpb	rule:tRFCpb:+1	killed	chk_a::t_rfcpb::at_limit 
+tMRD	rule:tMRD:+1	killed	chk_a::t_mrd::at_limit 
+tXP	rule:tXP:+1	killed	chk_b::t_xp::at_limit 
+tCKSRE	rule:tCKSRE:+1	killed	chk_b::t_cksre_ck_high::at_limit 
+tACTPDE	rule:tACTPDE:+1	killed	chk_b::t_actpde 
+tREFPBPDE	rule:tREFPBPDE:+1	killed	chk_b::t_refpbpde 
+tRDPDE	rule:tRDPDE:+1	killed	chk_b::t_rdpde::at_limit 
+tPD	rule:tPD:+1	killed	chk_b::pd_command::at_limit chk_b::t_actpde chk_b::t_cpded::at_limit chk_b::t_cpded_last_beat::at_limit chk_b::t_mrspde::at_limit chk_b::t_pd::at_limit chk_b::t_prpdef::at_limit chk_b::t_prpder chk_b::t_rdpde::at_limit chk_b::t_refpbpde chk_b::t_refpde chk_b::t_wrapde::at_limit chk_b::t_wrpde::at_limit chk_b::t_xp::at_limit 
+tXS	rule:tXS:+1	survived	
+lit dcm_threshold_x10	lit:dcm_threshold_x10:+1	killed-stage2	chk_dcm::dca_steps_move_the_measured_duty_by_half_a_percent chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly 
+lit fCKDCA_tck_ps	lit:fCKDCA_tck_ps:+1	survived	
+lit tCKTP	lit:tCKTP:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph 
+lit tCMISR	lit:tCMISR:+1	killed-stage2	chk_lb::t_cmisr::at_limit 
+lit tSMISR	lit:tSMISR:+1	killed-stage2	chk_lb::t_smisr::at_limit 
+lit tch_hi_pct	lit:tch_hi_pct:+1	killed	chk_b::t_ch_abs_hi::negative 
+lit tck_max_ps	lit:tck_max_ps:+1	killed	chk_b::t_ck_max::negative 
+lit tcl_lo_pct	lit:tcl_lo_pct:+1	killed	chk_b::t_cl_abs::at_limit 
+lit tinit1_ps	lit:tinit1_ps:+1	killed	chk_b::t_init1::at_limit chk_b::t_pw_reset::at_limit 
+lit tinit4_edges	lit:tinit4_edges:+1	killed	chk_b::t_init4::at_limit 
+lit tis_ps	lit:tis_ps:+1	killed	chk_b::t_is::at_limit 
+lit wdqs_min_ps	lit:wdqs_min_ps:+1	killed	chk_b::t_wdqs::at_limit chk_b::t_wdqs_alternating_periods::at_limit 
+tRAS	rule:tRAS:-1	killed	chk_a::t_ras::negative 
+tRRDL	rule:tRRDL:-1	survived	
+tRTP	rule:tRTP:-1	killed	chk_a::t_rtp::negative 
+tDAL	rule:tDAL:-1	survived	
+tCCDS	rule:tCCDS:-1	survived	
+tWTRS	rule:tWTRS:-1	survived	
+tRFCpb	rule:tRFCpb:-1	survived	
+tMRD	rule:tMRD:-1	survived	
+tXP	rule:tXP:-1	killed-stage2	chk_c::t_xp_76::negative 
+tCKSRE	rule:tCKSRE:-1	killed	chk_b::t_cksre::negative 
+tACTPDE	rule:tACTPDE:-1	survived	
+tREFPBPDE	rule:tREFPBPDE:-1	survived	
+tRDPDE	rule:tRDPDE:-1	survived	
+tPD	rule:tPD:-1	killed-stage2	chk_c::t_pd_76::negative 
+tXS	rule:tXS:-1	killed	chk_b::t_xs::negative 
+lit dcm_threshold_x10	lit:dcm_threshold_x10:-1	killed-stage2	chk_dcm::dca_steps_move_the_measured_duty_by_half_a_percent chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly 
+lit fCKDCA_tck_ps	lit:fCKDCA_tck_ps:-1	survived	
+lit tCKTP	lit:tCKTP:-1	killed-stage2	chk_port::t_cktp 
+lit tCMISR	lit:tCMISR:-1	killed-stage2	chk_lb::t_cmisr::negative 
+lit tSMISR	lit:tSMISR:-1	killed-stage2	chk_lb::t_smisr::negative 
+lit tch_hi_pct	lit:tch_hi_pct:-1	killed	chk_b::t_ch_abs_hi::at_limit 
+lit tck_max_ps	lit:tck_max_ps:-1	killed	chk_b::t_ck_max::at_limit 
+lit tcl_lo_pct	lit:tcl_lo_pct:-1	killed	chk_b::t_cl_abs::negative 
+lit tinit1_ps	lit:tinit1_ps:-1	killed	chk_b::t_init1::negative chk_b::t_pw_reset::negative 
+lit tinit4_edges	lit:tinit4_edges:-1	killed	chk_b::t_init4::negative 
+lit tis_ps	lit:tis_ps:-1	killed	chk_b::t_is::negative 
+lit wdqs_min_ps	lit:wdqs_min_ps:-1	killed	chk_b::t_wdqs_alternating_periods::negative 
+tRCDRD	rule:tRCDRD:+1	killed	chk_a::t_rcdrd::at_limit 
+tRRDS	rule:tRRDS:+1	killed	chk_a::t_ccdr::at_limit chk_a::t_ccds::at_limit chk_a::t_ccds_applies_to_writes_not_ccdr chk_a::t_faw::at_limit chk_a::t_ppd::at_limit chk_a::t_rrds::at_limit chk_a::t_rtw::at_limit chk_a::t_wtrs::at_limit 
+tRP	rule:tRP:+1	killed	chk_a::t_rp::at_limit 
+tPPD	rule:tPPD:+1	killed	chk_a::t_ppd::at_limit 
+tCCDR	rule:tCCDR:+1	killed	chk_a::t_ccdr::at_limit 
+tRTW	rule:tRTW:+1	killed	chk_a::t_rtw::at_limit 
+tRREFD	rule:tRREFD:+1	killed	chk_a::t_rrefd::at_limit 
+tRDMRS	rule:tRDMRS:+1	killed	chk_a::t_rdmrs::at_limit 
+tCPDED	rule:tCPDED:+1	killed	chk_b::pd_command::at_limit chk_b::pd_entry::at_limit chk_b::t_actpde chk_b::t_ckpde::at_limit chk_b::t_ckpde_ck_high::at_limit chk_b::t_ckpdx::at_limit chk_b::t_cksr::at_limit chk_b::t_cksre::at_limit chk_b::t_cksre_ck_high::at_limit chk_b::t_cksrx::at_limit chk_b::t_cpded::at_limit chk_b::t_cpded_last_beat::at_limit chk_b::t_mrspde::at_limit chk_b::t_pd::at_limit chk_b::t_pd_max::at_limit chk_b::t_prpdef::at_limit chk_b::t_prpder chk_b::t_rdpde::at_limit chk_b::t_rdsre::at_limit chk_b::t_refpbpde chk_b::t_refpde chk_b::t_wrapde::at_limit chk_b::t_wrpde::at_limit chk_b::t_xp::at_limit chk_b::t_xs::at_limit chk_b::t_xsmrs::at_limit chk_b::t_xsmrsf::at_limit chk_b::tpd_max_to_the_ps::at_limit 
+tCKPDX	rule:tCKPDX:+1	survived	
+tPRPDER	rule:tPRPDER:+1	killed	chk_b::t_prpder 
+tPRPDEF	rule:tPRPDEF:+1	killed	chk_b::t_prpdef::at_limit 
+tWRPDE	rule:tWRPDE:+1	killed	chk_b::t_wrpde::at_limit 
+tCKSR	rule:tCKSR:+1	killed	chk_b::t_cksr::at_limit 
+tXSMRS	rule:tXSMRS:+1	killed	chk_b::t_xsmrs::at_limit 
+lit dipw_ps	lit:dipw_ps:+1	killed	chk_b::t_dipw::at_limit 
+lit refi_burst_n	lit:refi_burst_n:+1	killed	chk_a::t_refi_burst::negative 
+lit tCKTPH	lit:tCKTPH:+1	killed-stage2	chk_port::t_cktph 
+lit tDCMM	lit:tDCMM:+1	killed-stage2	chk_dcm::dca_steps_move_the_measured_duty_by_half_a_percent chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly chk_dcm::t_dcmm::at_limit 
+lit tWINIT1	lit:tWINIT1:+1	killed-stage2	chk_port::t_winit1 
+lit tch_lo_pct	lit:tch_lo_pct:+1	killed	chk_b::t_ch_abs::at_limit 
+lit tck_min_ps	lit:tck_min_ps:+1	killed	chk_b::t_ck_min::at_limit 
+lit tdqss_ps	lit:tdqss_ps:+1	killed	chk_b::t_dqss::negative chk_b::t_dqss_early 
+lit tinit2_ps	lit:tinit2_ps:+1	killed	chk_b::t_init2::at_limit 
+lit tinit5_ps	lit:tinit5_ps:+1	killed	chk_b::t_init5_to_the_ps::at_limit 
+lit tpd_max_ps	lit:tpd_max_ps:+1	killed	chk_b::tpd_max_to_the_ps::negative 
+lit wqs_hi_pct	lit:wqs_hi_pct:+1	killed	chk_b::t_wqs_abs::negative 
+tRCDRD	rule:tRCDRD:-1	survived	
+tRRDS	rule:tRRDS:-1	survived	
+tRP	rule:tRP:-1	killed	chk_a::t_rp_rising::negative 
+tPPD	rule:tPPD:-1	killed	chk_a::t_ppd::negative 
+tCCDR	rule:tCCDR:-1	survived	
+tRTW	rule:tRTW:-1	survived	
+tRREFD	rule:tRREFD:-1	survived	
+tRDMRS	rule:tRDMRS:-1	survived	
+tCPDED	rule:tCPDED:-1	killed	chk_b::t_cpded_last_beat::negative 
+tCKPDX	rule:tCKPDX:-1	killed	chk_b::t_ckpdx::negative 
+tPRPDER	rule:tPRPDER:-1	survived	
+tPRPDEF	rule:tPRPDEF:-1	survived	
+tWRPDE	rule:tWRPDE:-1	survived	
+tCKSR	rule:tCKSR:-1	killed-stage2	chk_c::t_cksr_76::negative 
+tXSMRS	rule:tXSMRS:-1	killed-stage2	chk_c::t_xsmrs_76::negative 
+lit dipw_ps	lit:dipw_ps:-1	killed	chk_b::t_dipw::negative 
+lit refi_burst_n	lit:refi_burst_n:-1	killed	chk_a::t_refi_burst::at_limit 
+lit tCKTPH	lit:tCKTPH:-1	killed-stage2	chk_port::t_cktph 
+lit tDCMM	lit:tDCMM:-1	killed-stage2	chk_dcm::dcm_reports_the_duty_cycle_after_tdcmm_exactly 
+lit tWINIT1	lit:tWINIT1:-1	killed-stage2	chk_port::t_winit1 
+lit tch_lo_pct	lit:tch_lo_pct:-1	killed	chk_b::t_ch_abs::negative 
+lit tck_min_ps	lit:tck_min_ps:-1	killed	chk_b::t_ck_min::negative 
+lit tdqss_ps	lit:tdqss_ps:-1	killed	chk_b::t_dqss::at_limit chk_b::t_dqss_early_at_limit 
+lit tinit2_ps	lit:tinit2_ps:-1	killed	chk_b::t_init2::negative 
+lit tinit5_ps	lit:tinit5_ps:-1	killed	chk_b::t_init5_to_the_ps::negative 
+lit tpd_max_ps	lit:tpd_max_ps:-1	killed	chk_b::tpd_max_to_the_ps::at_limit 
+lit wqs_hi_pct	lit:wqs_hi_pct:-1	killed	chk_b::t_wqs_abs::at_limit 

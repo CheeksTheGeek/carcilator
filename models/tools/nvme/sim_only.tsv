@@ -1,0 +1,1 @@
+# defect name	why it is not run as a Carcilator fault run (none: the msix configuration, the controller's own MSI-X table, gives the run several vectors)

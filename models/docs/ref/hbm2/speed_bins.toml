@@ -1,0 +1,111 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data transcribed from JEDEC JESD235D for internal use; the specification itself is not reproduced.
+#
+# Speed bins (JESD235D §10 Table 67: seven example bins; note 2 says vendors may define others) and the latency / MR defaults this model
+# uses per bin. JESD235D gives no RL/WL/WR/RAS value per bin (vendor specific): the defaults are defined here and are overridable.
+[meta]
+src = "JESD235D §10 Table 67 (p.107-108), note 2"
+
+[[bin]]
+id = "1.0G"
+gbps = 1.0
+tck_min_ps = 2000
+tck_max_ps = 20000
+fck_max_mhz = 500
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 8
+wl = 3
+wr = 8
+ras = 17
+imprp = 8
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "1.6G"
+gbps = 1.6
+tck_min_ps = 1250
+tck_max_ps = 20000
+fck_max_mhz = 800
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 12
+wl = 4
+wr = 13
+ras = 27
+imprp = 12
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "2.0G"
+gbps = 2.0
+tck_min_ps = 1000
+tck_max_ps = 20000
+fck_max_mhz = 1000
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 15
+wl = 5
+wr = 16
+ras = 33
+imprp = 15
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "2.4G"
+gbps = 2.4
+tck_min_ps = 833
+tck_max_ps = 20000
+fck_max_mhz = 1200
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 19
+wl = 7
+wr = 20
+ras = 40
+imprp = 19
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "2.8G"
+gbps = 2.8
+tck_min_ps = 714
+tck_max_ps = 20000
+fck_max_mhz = 1400
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 22
+wl = 8
+wr = 23
+ras = 47
+imprp = 22
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "3.2G"
+gbps = 3.2
+tck_min_ps = 625
+tck_max_ps = 20000
+fck_max_mhz = 1600
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 24
+wl = 8
+wr = 26
+ras = 53
+imprp = 24
+defaults_provenance = "defined-here"
+
+[[bin]]
+id = "3.6G"
+gbps = 3.6
+tck_min_ps = 555
+tck_max_ps = 20000
+fck_max_mhz = 1800
+src = "JESD235D §10 Table 67 (p.107-108)"
+# defined here (vendor specific in the specification):
+rl = 28
+wl = 10
+wr = 29
+ras = 60
+imprp = 28
+defaults_provenance = "defined-here"

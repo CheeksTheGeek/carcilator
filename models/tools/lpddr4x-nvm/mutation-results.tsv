@@ -1,0 +1,312 @@
+tXP	rule:tXP:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tRC	rule:tRC:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCCD	rule:tCCD:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCCD_MPC	rule:tCCD_MPC:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRCD	rule:tRCD:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRRD	rule:tRRD:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRCN	rule:tRCN:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRRDN	rule:tRRDN:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT1	rule:tINIT1:nck:+1	survived	applied limit ps=1000000 nck=0 
+tINIT2	rule:tINIT2:nck:+1	survived	applied limit ps=10000 nck=0 
+tINIT3	rule:tINIT3:nck:+1	survived	applied limit ps=400000000 nck=0 
+tINIT4	rule:tINIT4:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT5	rule:tINIT5:nck:+1	survived	applied limit ps=2000000 nck=0 
+tZQCAL	rule:tZQCAL:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tZQLAT	rule:tZQLAT:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tZQRESET	rule:tZQRESET:nck:+1	survived	applied limit ps=50000 nck=3 
+tLP4RH	rule:tLP4RH:nck:+1	survived	applied limit ps=20000 nck=0 
+tLP4RP	rule:tLP4RP:nck:+1	survived	applied limit ps=100000 nck=0 
+tPW_RST	rule:tPW_RST:nck:+1	survived	applied limit ps=200000 nck=0 
+tCKE_DEVRST	rule:tCKE_DEVRST:nck:+1	survived	applied limit ps=10000 nck=0 
+tSPR	rule:tSPR:nck:+1	survived	applied limit ps=100000000 nck=0 
+tMRRI	rule:tMRRI:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tMRR	rule:tMRR:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tMRW	rule:tMRW:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tMRD	rule:tMRD:nck:+1	killed	chk::chk_every_rule_slow_clock 
+MRR_to_MRW	rule:MRR_to_MRW:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+RD_to_MRR	rule:RD_to_MRR:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+RD_to_MRW	rule:RD_to_MRW:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVRCG_ENABLE	rule:tVRCG_ENABLE:nck:+1	survived	applied limit ps=200000 nck=0 
+tVRCG_DISABLE	rule:tVRCG_DISABLE:nck:+1	survived	applied limit ps=100000 nck=0 
+VREF_time_Short	rule:VREF_time_Short:nck:+1	survived	applied limit ps=100000 nck=0 
+VREF_time_Middle	rule:VREF_time_Middle:nck:+1	survived	applied limit ps=200000 nck=0 
+VREF_time_Long	rule:VREF_time_Long:nck:+1	survived	applied limit ps=250000 nck=0 
+tCKELCK	rule:tCKELCK:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tDStrain	rule:tDStrain:nck:+1	survived	applied limit ps=2000 nck=0 
+tDHtrain	rule:tDHtrain:nck:+1	survived	applied limit ps=2000 nck=0 
+tCACD	rule:tCACD:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tDQSCKE	rule:tDQSCKE:nck:+1	survived	applied limit ps=10000 nck=0 
+tCAENT	rule:tCAENT:nck:+1	survived	applied limit ps=250000 nck=0 
+tVREFCA_LONG	rule:tVREFCA_LONG:nck:+1	survived	applied limit ps=250000 nck=0 
+tVREFCA_SHORT	rule:tVREFCA_SHORT:nck:+1	survived	applied limit ps=100000 nck=0 
+tCKPRECS	rule:tCKPRECS:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tCKPSTCS	rule:tCKPSTCS:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tCS_VREF	rule:tCS_VREF:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKEHDQS	rule:tCKEHDQS:nck:+1	survived	applied limit ps=10000 nck=0 
+tCKCKEH	rule:tCKCKEH:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXCBT_Short	rule:tXCBT_Short:nck:+1	survived	applied limit ps=200000 nck=5 
+tXCBT_Middle	rule:tXCBT_Middle:nck:+1	survived	applied limit ps=200000 nck=5 
+tXCBT_Long	rule:tXCBT_Long:nck:+1	survived	applied limit ps=250000 nck=5 
+tFC_Short	rule:tFC_Short:nck:+1	survived	applied limit ps=200000 nck=0 
+tFC_Middle	rule:tFC_Middle:nck:+1	survived	applied limit ps=200000 nck=0 
+tFC_Long	rule:tFC_Long:nck:+1	survived	applied limit ps=250000 nck=0 
+tCKFSPE	rule:tCKFSPE:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tSDO	rule:tSDO:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tRTRRD	rule:tRTRRD:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKE	rule:tCKE:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tCMDCKE	rule:tCMDCKE:nck:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSCKE	rule:tCSCKE:nck:+1	survived	applied limit ps=1750 nck=0 
+tCKELCS	rule:tCKELCS:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tCSCKEH	rule:tCSCKEH:nck:+1	survived	applied limit ps=1750 nck=0 
+tCKEHCS	rule:tCKEHCS:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tMRWCKEL	rule:tMRWCKEL:nck:+1	killed	chk::chk_every_rule_slow_clock 
+RD_to_CKEL	rule:RD_to_CKEL:nck:+1	survived	applied limit ps=26432 nck=0 
+CK_change	rule:CK_change:nck:+1	killed	chk::chk_every_rule_slow_clock 
+tCK_abs	rule:tCK_abs:nck:+1	survived	applied limit ps=468 nck=0 
+tCH_abs	rule:tCH_abs:nck:+1	survived	applied limit ps=201 nck=0 
+tCL_abs	rule:tCL_abs:nck:+1	survived	applied limit ps=201 nck=0 
+tSPI_CK	rule:tSPI_CK:nck:+1	survived	applied limit ps=10000 nck=0 
+tSPI_CKL	rule:tSPI_CKL:nck:+1	survived	applied limit ps=45000 nck=0 
+tSPI_CKH	rule:tSPI_CKH:nck:+1	survived	applied limit ps=45000 nck=0 
+tCSHI_1	rule:tCSHI_1:nck:+1	survived	applied limit ps=100000 nck=0 
+tCSHI_2	rule:tCSHI_2:nck:+1	survived	applied limit ps=100000 nck=0 
+tCKLCSL	rule:tCKLCSL:nck:+1	survived	applied limit ps=8000 nck=0 
+tCSLCKH	rule:tCSLCKH:nck:+1	survived	applied limit ps=8000 nck=0 
+tCKLCSH	rule:tCKLCSH:nck:+1	survived	applied limit ps=8000 nck=0 
+tCSHCKH	rule:tCSHCKH:nck:+1	survived	applied limit ps=8000 nck=0 
+tISU	rule:tISU:nck:+1	survived	applied limit ps=2000 nck=0 
+tIHD	rule:tIHD:nck:+1	survived	applied limit ps=2000 nck=0 
+tXP	rule:tXP:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tRC	rule:tRC:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCCD	rule:tCCD:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCCD_MPC	rule:tCCD_MPC:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRCD	rule:tRCD:nck:-1	survived	applied limit ps=30000 nck=4 
+tRRD	rule:tRRD:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRCN	rule:tRCN:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tRRDN	rule:tRRDN:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT1	rule:tINIT1:nck:-1	survived	applied limit ps=1000000 nck=0 
+tINIT2	rule:tINIT2:nck:-1	survived	applied limit ps=10000 nck=0 
+tINIT3	rule:tINIT3:nck:-1	survived	applied limit ps=400000000 nck=0 
+tINIT4	rule:tINIT4:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT5	rule:tINIT5:nck:-1	survived	applied limit ps=2000000 nck=0 
+tZQCAL	rule:tZQCAL:nck:-1	survived	applied limit ps=1000000 nck=0 
+tZQLAT	rule:tZQLAT:nck:-1	survived	applied limit ps=30000 nck=8 
+tZQRESET	rule:tZQRESET:nck:-1	survived	applied limit ps=50000 nck=3 
+tLP4RH	rule:tLP4RH:nck:-1	survived	applied limit ps=20000 nck=0 
+tLP4RP	rule:tLP4RP:nck:-1	survived	applied limit ps=100000 nck=0 
+tPW_RST	rule:tPW_RST:nck:-1	survived	applied limit ps=200000 nck=0 
+tCKE_DEVRST	rule:tCKE_DEVRST:nck:-1	survived	applied limit ps=10000 nck=0 
+tSPR	rule:tSPR:nck:-1	survived	applied limit ps=100000000 nck=0 
+tMRRI	rule:tMRRI:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tMRR	rule:tMRR:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tMRW	rule:tMRW:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tMRD	rule:tMRD:nck:-1	killed	chk::chk_every_rule_slow_clock 
+MRR_to_MRW	rule:MRR_to_MRW:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+RD_to_MRR	rule:RD_to_MRR:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+RD_to_MRW	rule:RD_to_MRW:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVRCG_ENABLE	rule:tVRCG_ENABLE:nck:-1	survived	applied limit ps=200000 nck=0 
+tVRCG_DISABLE	rule:tVRCG_DISABLE:nck:-1	survived	applied limit ps=100000 nck=0 
+VREF_time_Short	rule:VREF_time_Short:nck:-1	survived	applied limit ps=100000 nck=0 
+VREF_time_Middle	rule:VREF_time_Middle:nck:-1	survived	applied limit ps=200000 nck=0 
+VREF_time_Long	rule:VREF_time_Long:nck:-1	survived	applied limit ps=250000 nck=0 
+tCKELCK	rule:tCKELCK:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tDStrain	rule:tDStrain:nck:-1	survived	applied limit ps=2000 nck=0 
+tDHtrain	rule:tDHtrain:nck:-1	survived	applied limit ps=2000 nck=0 
+tCACD	rule:tCACD:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tDQSCKE	rule:tDQSCKE:nck:-1	survived	applied limit ps=10000 nck=0 
+tCAENT	rule:tCAENT:nck:-1	survived	applied limit ps=250000 nck=0 
+tVREFCA_LONG	rule:tVREFCA_LONG:nck:-1	survived	applied limit ps=250000 nck=0 
+tVREFCA_SHORT	rule:tVREFCA_SHORT:nck:-1	survived	applied limit ps=100000 nck=0 
+tCKPRECS	rule:tCKPRECS:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCKPSTCS	rule:tCKPSTCS:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCS_VREF	rule:tCS_VREF:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKEHDQS	rule:tCKEHDQS:nck:-1	survived	applied limit ps=10000 nck=0 
+tCKCKEH	rule:tCKCKEH:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tXCBT_Short	rule:tXCBT_Short:nck:-1	survived	applied limit ps=200000 nck=5 
+tXCBT_Middle	rule:tXCBT_Middle:nck:-1	survived	applied limit ps=200000 nck=5 
+tXCBT_Long	rule:tXCBT_Long:nck:-1	survived	applied limit ps=250000 nck=5 
+tFC_Short	rule:tFC_Short:nck:-1	survived	applied limit ps=200000 nck=0 
+tFC_Middle	rule:tFC_Middle:nck:-1	survived	applied limit ps=200000 nck=0 
+tFC_Long	rule:tFC_Long:nck:-1	survived	applied limit ps=250000 nck=0 
+tCKFSPE	rule:tCKFSPE:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tSDO	rule:tSDO:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tRTRRD	rule:tRTRRD:nck:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKE	rule:tCKE:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCMDCKE	rule:tCMDCKE:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCSCKE	rule:tCSCKE:nck:-1	survived	applied limit ps=1750 nck=0 
+tCKELCS	rule:tCKELCS:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCSCKEH	rule:tCSCKEH:nck:-1	survived	applied limit ps=1750 nck=0 
+tCKEHCS	rule:tCKEHCS:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tMRWCKEL	rule:tMRWCKEL:nck:-1	killed	chk::chk_every_rule_slow_clock 
+RD_to_CKEL	rule:RD_to_CKEL:nck:-1	survived	applied limit ps=26432 nck=0 
+CK_change	rule:CK_change:nck:-1	killed	chk::chk_every_rule_slow_clock 
+tCK_abs	rule:tCK_abs:nck:-1	survived	applied limit ps=468 nck=0 
+tCH_abs	rule:tCH_abs:nck:-1	survived	applied limit ps=201 nck=0 
+tCL_abs	rule:tCL_abs:nck:-1	survived	applied limit ps=201 nck=0 
+tSPI_CK	rule:tSPI_CK:nck:-1	survived	applied limit ps=10000 nck=0 
+tSPI_CKL	rule:tSPI_CKL:nck:-1	survived	applied limit ps=45000 nck=0 
+tSPI_CKH	rule:tSPI_CKH:nck:-1	survived	applied limit ps=45000 nck=0 
+tCSHI_1	rule:tCSHI_1:nck:-1	survived	applied limit ps=100000 nck=0 
+tCSHI_2	rule:tCSHI_2:nck:-1	survived	applied limit ps=100000 nck=0 
+tCKLCSL	rule:tCKLCSL:nck:-1	survived	applied limit ps=8000 nck=0 
+tCSLCKH	rule:tCSLCKH:nck:-1	survived	applied limit ps=8000 nck=0 
+tCKLCSH	rule:tCKLCSH:nck:-1	survived	applied limit ps=8000 nck=0 
+tCSHCKH	rule:tCSHCKH:nck:-1	survived	applied limit ps=8000 nck=0 
+tISU	rule:tISU:nck:-1	survived	applied limit ps=2000 nck=0 
+tIHD	rule:tIHD:nck:-1	survived	applied limit ps=2000 nck=0 
+tXP	rule:tXP:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tRC	rule:tRC:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tCCD	rule:tCCD:ps:+1	survived	applied limit ps=0 nck=8 
+tCCD_MPC	rule:tCCD_MPC:ps:+1	survived	applied limit ps=0 nck=8 
+tRCD	rule:tRCD:ps:+1	killed	chk::chk_every_rule_slow_clock 
+tRRD	rule:tRRD:ps:+1	survived	applied limit ps=0 nck=6 
+tRCN	rule:tRCN:ps:+1	killed-stage2	exact::nvr_same_bank_spacing_is_exact 
+tRRDN	rule:tRRDN:ps:+1	survived	applied limit ps=0 nck=8 
+tINIT1	rule:tINIT1:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT2	rule:tINIT2:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT3	rule:tINIT3:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT4	rule:tINIT4:ps:+1	survived	applied limit ps=0 nck=5 
+tINIT5	rule:tINIT5:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tZQCAL	rule:tZQCAL:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tZQLAT	rule:tZQLAT:ps:+1	killed	chk::chk_every_rule_slow_clock 
+tZQRESET	rule:tZQRESET:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tLP4RH	rule:tLP4RH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tLP4RP	rule:tLP4RP:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tPW_RST	rule:tPW_RST:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKE_DEVRST	rule:tCKE_DEVRST:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPR	rule:tSPR:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tMRRI	rule:tMRRI:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tMRR	rule:tMRR:ps:+1	survived	applied limit ps=0 nck=8 
+tMRW	rule:tMRW:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tMRD	rule:tMRD:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+MRR_to_MRW	rule:MRR_to_MRW:ps:+1	survived	applied limit ps=0 nck=59 
+RD_to_MRR	rule:RD_to_MRR:ps:+1	survived	applied limit ps=0 nck=8 
+RD_to_MRW	rule:RD_to_MRW:ps:+1	survived	applied limit ps=0 nck=73 
+tVRCG_ENABLE	rule:tVRCG_ENABLE:ps:+1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tVRCG_DISABLE	rule:tVRCG_DISABLE:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Short	rule:VREF_time_Short:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Middle	rule:VREF_time_Middle:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Long	rule:VREF_time_Long:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tCKELCK	rule:tCKELCK:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tDStrain	rule:tDStrain:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tDHtrain	rule:tDHtrain:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCACD	rule:tCACD:ps:+1	survived	applied limit ps=0 nck=43 
+tDQSCKE	rule:tDQSCKE:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCAENT	rule:tCAENT:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVREFCA_LONG	rule:tVREFCA_LONG:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVREFCA_SHORT	rule:tVREFCA_SHORT:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKPRECS	rule:tCKPRECS:ps:+1	killed-stage2	exact::clock_validity_around_a_ca_capture_is_exact 
+tCKPSTCS	rule:tCKPSTCS:ps:+1	killed-stage2	exact::clock_validity_around_a_ca_capture_is_exact 
+tCS_VREF	rule:tCS_VREF:ps:+1	survived	applied limit ps=0 nck=2 
+tCKEHDQS	rule:tCKEHDQS:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKCKEH	rule:tCKCKEH:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tXCBT_Short	rule:tXCBT_Short:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXCBT_Middle	rule:tXCBT_Middle:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXCBT_Long	rule:tXCBT_Long:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tFC_Short	rule:tFC_Short:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tFC_Middle	rule:tFC_Middle:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tFC_Long	rule:tFC_Long:ps:+1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tCKFSPE	rule:tCKFSPE:ps:+1	killed-stage2	exact::tckfspe_is_exact 
+tSDO	rule:tSDO:ps:+1	killed-stage2	exact::tsdo_is_exact_from_the_last_edge_of_the_mrw 
+tRTRRD	rule:tRTRRD:ps:+1	survived	applied limit ps=0 nck=73 
+tCKE	rule:tCKE:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tCMDCKE	rule:tCMDCKE:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tCSCKE	rule:tCSCKE:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKELCS	rule:tCKELCS:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tCSCKEH	rule:tCSCKEH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKEHCS	rule:tCKEHCS:ps:+1	killed	chk::chk_every_rule_fast_clock 
+tMRWCKEL	rule:tMRWCKEL:ps:+1	killed	chk::chk_every_rule_fast_clock 
+RD_to_CKEL	rule:RD_to_CKEL:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+CK_change	rule:CK_change:ps:+1	killed-stage2	exact::clock_restart_window_is_exact 
+tCK_abs	rule:tCK_abs:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCH_abs	rule:tCH_abs:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCL_abs	rule:tCL_abs:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPI_CK	rule:tSPI_CK:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPI_CKL	rule:tSPI_CKL:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPI_CKH	rule:tSPI_CKH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSHI_1	rule:tCSHI_1:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSHI_2	rule:tCSHI_2:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKLCSL	rule:tCKLCSL:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSLCKH	rule:tCSLCKH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKLCSH	rule:tCKLCSH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSHCKH	rule:tCSHCKH:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tISU	rule:tISU:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tIHD	rule:tIHD:ps:+1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXP	rule:tXP:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tRC	rule:tRC:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tCCD	rule:tCCD:ps:-1	survived	applied limit ps=0 nck=8 
+tCCD_MPC	rule:tCCD_MPC:ps:-1	survived	applied limit ps=0 nck=8 
+tRCD	rule:tRCD:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tRRD	rule:tRRD:ps:-1	survived	applied limit ps=0 nck=6 
+tRCN	rule:tRCN:ps:-1	killed-stage2	exact::nvr_same_bank_spacing_is_exact 
+tRRDN	rule:tRRDN:ps:-1	survived	applied limit ps=0 nck=8 
+tINIT1	rule:tINIT1:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT2	rule:tINIT2:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT3	rule:tINIT3:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tINIT4	rule:tINIT4:ps:-1	survived	applied limit ps=0 nck=5 
+tINIT5	rule:tINIT5:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tZQCAL	rule:tZQCAL:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tZQLAT	rule:tZQLAT:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tZQRESET	rule:tZQRESET:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tLP4RH	rule:tLP4RH:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tLP4RP	rule:tLP4RP:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tPW_RST	rule:tPW_RST:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKE_DEVRST	rule:tCKE_DEVRST:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPR	rule:tSPR:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tMRRI	rule:tMRRI:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tMRR	rule:tMRR:ps:-1	survived	applied limit ps=0 nck=8 
+tMRW	rule:tMRW:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tMRD	rule:tMRD:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+MRR_to_MRW	rule:MRR_to_MRW:ps:-1	survived	applied limit ps=0 nck=59 
+RD_to_MRR	rule:RD_to_MRR:ps:-1	survived	applied limit ps=0 nck=8 
+RD_to_MRW	rule:RD_to_MRW:ps:-1	survived	applied limit ps=0 nck=73 
+tVRCG_ENABLE	rule:tVRCG_ENABLE:ps:-1	killed-stage2	exact::ps_arm_limits_are_exact_to_one_picosecond_with_stretched_cycles 
+tVRCG_DISABLE	rule:tVRCG_DISABLE:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Short	rule:VREF_time_Short:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Middle	rule:VREF_time_Middle:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+VREF_time_Long	rule:VREF_time_Long:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tCKELCK	rule:tCKELCK:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tDStrain	rule:tDStrain:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tDHtrain	rule:tDHtrain:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCACD	rule:tCACD:ps:-1	survived	applied limit ps=0 nck=43 
+tDQSCKE	rule:tDQSCKE:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCAENT	rule:tCAENT:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVREFCA_LONG	rule:tVREFCA_LONG:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tVREFCA_SHORT	rule:tVREFCA_SHORT:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKPRECS	rule:tCKPRECS:ps:-1	killed-stage2	exact::clock_validity_around_a_ca_capture_is_exact 
+tCKPSTCS	rule:tCKPSTCS:ps:-1	killed-stage2	exact::clock_validity_around_a_ca_capture_is_exact 
+tCS_VREF	rule:tCS_VREF:ps:-1	survived	applied limit ps=0 nck=2 
+tCKEHDQS	rule:tCKEHDQS:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKCKEH	rule:tCKCKEH:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tXCBT_Short	rule:tXCBT_Short:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXCBT_Middle	rule:tXCBT_Middle:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tXCBT_Long	rule:tXCBT_Long:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tFC_Short	rule:tFC_Short:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tFC_Middle	rule:tFC_Middle:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tFC_Long	rule:tFC_Long:ps:-1	killed-stage2	exact::settling_windows_are_exact_with_stretched_cycles 
+tCKFSPE	rule:tCKFSPE:ps:-1	killed-stage2	exact::tckfspe_is_exact 
+tSDO	rule:tSDO:ps:-1	killed-stage2	exact::tsdo_is_exact_from_the_last_edge_of_the_mrw 
+tRTRRD	rule:tRTRRD:ps:-1	survived	applied limit ps=0 nck=73 
+tCKE	rule:tCKE:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tCMDCKE	rule:tCMDCKE:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tCSCKE	rule:tCSCKE:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKELCS	rule:tCKELCS:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tCSCKEH	rule:tCSCKEH:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKEHCS	rule:tCKEHCS:ps:-1	killed	chk::chk_every_rule_fast_clock 
+tMRWCKEL	rule:tMRWCKEL:ps:-1	killed	chk::chk_every_rule_fast_clock 
+RD_to_CKEL	rule:RD_to_CKEL:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+CK_change	rule:CK_change:ps:-1	killed-stage2	exact::clock_restart_window_is_exact 
+tCK_abs	rule:tCK_abs:ps:-1	killed-stage2	exact::tck_abs_is_exact_at_the_grade_minimum 
+tCH_abs	rule:tCH_abs:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCL_abs	rule:tCL_abs:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPI_CK	rule:tSPI_CK:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tSPI_CKL	rule:tSPI_CKL:ps:-1	killed-stage2	exact::spi_duty_is_exact_in_thousandths_of_a_percent 
+tSPI_CKH	rule:tSPI_CKH:ps:-1	killed-stage2	exact::spi_duty_is_exact_in_thousandths_of_a_percent 
+tCSHI_1	rule:tCSHI_1:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSHI_2	rule:tCSHI_2:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKLCSL	rule:tCKLCSL:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSLCKH	rule:tCSLCKH:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCKLCSH	rule:tCKLCSH:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tCSHCKH	rule:tCSHCKH:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tISU	rule:tISU:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 
+tIHD	rule:tIHD:ps:-1	killed	chk::chk_every_rule_fast_clock chk_every_rule_slow_clock 

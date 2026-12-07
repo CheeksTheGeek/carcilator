@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "hdmi"
+description = "Simulator-independent HDMI 1.4 models (DVI 1.0 compatible): TMDS / TERC4 coding, BCH data island packets, InfoFrames, deep colour packing, source and sink at the TMDS-character level, E-EDID + E-DDC target (on the periph I2C EEPROM), HPD, CEC line model, rule checkers"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/hdmi/mutate.sh): offsets one named limit of the checkers by +-1 or switches one rule off.
+# Never a default feature (guarded by tests/catalogue.rs).
+mutation = []

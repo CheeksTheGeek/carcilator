@@ -1,0 +1,249 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209B for internal use; the specification itself is not reproduced.
+# Truth tables of JESD209B section 4: Table 5 (commands), Table 6 (DM), Table 7 (CKE). CKE is HIGH at the previous and the current rising CK edge
+# for every Table 5 row except the two rows that Table 5 notes 5/7 give a LOW CKE (those are the [[cke]] rows below).
+# Pin levels: H, L, X (don't care), V (a valid level: bank address / row / column / op-code bits).
+
+[meta]
+source = "JESD209B §4 Tables 5-7 (p.21-22)"
+row_schema = "[[command]]: name, cs, ras, cas, we, ba, a10, addr (pin levels), notes, src. [[cke]]: cke_prev, cke, state, command, action, notes, src"
+
+[[command]]
+name = "DESELECT"
+cs = "H"
+ras = "X"
+cas = "X"
+we = "X"
+ba = "X"
+a10 = "X"
+addr = "X"
+notes = [2]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "NOP"
+cs = "L"
+ras = "H"
+cas = "H"
+we = "H"
+ba = "X"
+a10 = "X"
+addr = "X"
+notes = [2]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "ACTIVE"
+cs = "L"
+ras = "L"
+cas = "H"
+we = "H"
+ba = "V"
+a10 = "Row"
+addr = "Row"
+notes = []
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "READ"
+cs = "L"
+ras = "H"
+cas = "L"
+we = "H"
+ba = "V"
+a10 = "L"
+addr = "Col"
+notes = []
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "READ_AP"
+cs = "L"
+ras = "H"
+cas = "L"
+we = "H"
+ba = "V"
+a10 = "H"
+addr = "Col"
+notes = [3]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "WRITE"
+cs = "L"
+ras = "H"
+cas = "L"
+we = "L"
+ba = "V"
+a10 = "L"
+addr = "Col"
+notes = []
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "WRITE_AP"
+cs = "L"
+ras = "H"
+cas = "L"
+we = "L"
+ba = "V"
+a10 = "H"
+addr = "Col"
+notes = [3]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "BURST_TERMINATE"
+cs = "L"
+ras = "H"
+cas = "H"
+we = "L"
+ba = "X"
+a10 = "X"
+addr = "X"
+notes = [4, 5]
+src = "JESD209B §4 Table 5 (p.21); CKE low: deep power-down entry (note 5)"
+
+[[command]]
+name = "PRECHARGE"
+cs = "L"
+ras = "L"
+cas = "H"
+we = "L"
+ba = "V"
+a10 = "L"
+addr = "X"
+notes = [6]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "PRECHARGE_ALL"
+cs = "L"
+ras = "L"
+cas = "H"
+we = "L"
+ba = "X"
+a10 = "H"
+addr = "X"
+notes = [6]
+src = "JESD209B §4 Table 5 (p.21)"
+
+[[command]]
+name = "AUTO_REFRESH"
+cs = "L"
+ras = "L"
+cas = "L"
+we = "H"
+ba = "X"
+a10 = "X"
+addr = "X"
+notes = [7, 8, 9]
+src = "JESD209B §4 Table 5 (p.21); CKE low: self refresh entry (note 7)"
+
+[[command]]
+name = "MODE_REGISTER_SET"
+cs = "L"
+ras = "L"
+cas = "L"
+we = "L"
+ba = "V"
+a10 = "Op-code"
+addr = "Op-code"
+notes = [10]
+src = "JESD209B §4 Table 5 (p.21); BA1:BA0 = 00 MRS, 10 EMRS, 01 SRR (§3.2.3), 11 reserved"
+
+[[cke]]
+cke_prev = "L"
+cke = "L"
+state = "Power Down"
+command = "X"
+action = "Maintain Power Down"
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "L"
+cke = "L"
+state = "Self Refresh"
+command = "X"
+action = "Maintain Self Refresh"
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "L"
+cke = "L"
+state = "Deep Power Down"
+command = "X"
+action = "Maintain Deep Power Down"
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "L"
+cke = "H"
+state = "Power Down"
+command = "NOP or DESELECT"
+action = "Exit Power Down"
+notes = [5, 6, 9]
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "L"
+cke = "H"
+state = "Self Refresh"
+command = "NOP or DESELECT"
+action = "Exit Self Refresh"
+notes = [5, 7, 10]
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "L"
+cke = "H"
+state = "Deep Power Down"
+command = "NOP or DESELECT"
+action = "Exit Deep Power Down"
+notes = [5, 8]
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "H"
+cke = "L"
+state = "All Banks Idle"
+command = "NOP or DESELECT"
+action = "Precharge Power Down Entry"
+notes = [5]
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "H"
+cke = "L"
+state = "Bank(s) Active"
+command = "NOP or DESELECT"
+action = "Active Power Down Entry"
+notes = [5]
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "H"
+cke = "L"
+state = "All Banks Idle"
+command = "AUTO REFRESH"
+action = "Self Refresh entry"
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[cke]]
+cke_prev = "H"
+cke = "L"
+state = "All Banks Idle"
+command = "BURST TERMINATE"
+action = "Enter Deep Power Down"
+src = "JESD209B §4 Table 7 (p.22)"
+
+[[dm]]
+function = "Write Enable"
+dm = "L"
+dq = "Valid"
+src = "JESD209B §4 Table 6 (p.21)"
+
+[[dm]]
+function = "Write Inhibit"
+dm = "H"
+dq = "X"
+src = "JESD209B §4 Table 6 (p.21)"

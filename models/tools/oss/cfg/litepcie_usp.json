@@ -1,0 +1,17 @@
+{
+  "Component_Name": "pcie_usp",
+  "device_port_type": "PCI_Express_Endpoint_device",
+  "axisten_if_width": "128_bit",
+  "PL_LINK_CAP_MAX_LINK_WIDTH": "X4",
+  "PL_LINK_CAP_MAX_LINK_SPEED": "8.0_GT/s",
+  "axisten_freq": "250",
+  "AXISTEN_IF_RC_STRADDLE": "false",
+  "axisten_if_enable_client_tag": "true",
+  "PF0_DEVICE_ID": "9034",
+  "pf0_bar0_enabled": "true", "pf0_bar0_type": "Memory", "pf0_bar0_64bit": "false", "pf0_bar0_prefetchable": "false",
+  "pf0_bar0_scale": "Kilobytes", "pf0_bar0_size": "256",
+  "pf0_msi_enabled": "true",
+  "pf0_msix_enabled": "false",
+  "PF0_INTERRUPT_PIN": "NONE",
+  "sys_reset_polarity": "ACTIVE_LOW"
+}

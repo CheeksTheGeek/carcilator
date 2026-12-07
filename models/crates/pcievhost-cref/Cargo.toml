@@ -1,0 +1,8 @@
+[package]
+name = "pcievhost-cref"
+description = "The C pcieVhost leaf modules, linked for differential tests of the Rust port (dev-only)"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+version.workspace = true
+links = "pcievhost_cref"
+build = "build.rs"

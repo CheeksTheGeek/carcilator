@@ -1,0 +1,1 @@
+BUS(contention)	rule:BUS(contention):-16	killed	chk::chk_every_core_rule 

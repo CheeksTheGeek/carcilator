@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ptile-axis"
+description = "Pure codecs, credit model and protocol checker for the Intel P-tile Avalon-ST TLP interface (docs/ref/intel_ptile_rules.md)"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie4-axis = { path = "../pcie4-axis" }
+pcie-rev = { path = "../pcie-rev" }

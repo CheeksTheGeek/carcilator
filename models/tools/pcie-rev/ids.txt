@@ -1,0 +1,680 @@
+pipe|PIPE-RST-01|Rev 7.1 8.2 p.116|reset values: TxDetectRx=0, TxElecIdle=1, TxCompliance=0, P1, 2.5 GT/s
+pipe|PIPE-RST-02|8.2 p.116, Table 6-8|no operation after Reset# deasserts until PhyStatus deasserts
+pipe|PIPE-STA-01|8.3.1 p.116, 8.4.1 p.126, 8.7 p.130|PhyStatus completion is a single-PCLK pulse
+pipe|PIPE-STA-02|Table 6-8 p.64|PhyStatus only as the completion of a request
+pipe|PIPE-STA-03|Table 6-8 p.64, 8.22 Table 8-4|every request completes within the advertised latency
+pipe|PIPE-PWR-01|8.3.1 p.118|legal PowerDown transitions
+pipe|PIPE-PWR-02|8.3.1 p.117|no new request while one waits for PhyStatus
+pipe|PIPE-PWR-03|8.23 Table 8-5 p.153|TxElecIdle asserted in P0s/P1
+pipe|PIPE-PWR-04|8.23 p.152|TxCompliance only in P0
+pipe|PIPE-RATE-01|8.4.1 p.126|rate/width change only in P0/P1 with TxElecIdle=1 (and RxStandby=1 in P0)
+pipe|PIPE-RATE-02|Table 6-5 sheets 9, 11|defined Rate/Width encodings the PHY supports
+pipe|PIPE-RATE-03|8.4.1 p.126|TxElecIdle/RxStandby held until the rate change's PhyStatus
+pipe|PIPE-DET-01|8.7 p.130, Table 8-5 p.153|receiver detect only in P1/P2 with TxElecIdle=1
+pipe|PIPE-DET-02|8.7 p.130|TxDetectRx held until PhyStatus
+pipe|PIPE-DET-03|8.7 Fig 8-19 p.131|receiver detect result RxStatus 011 or 000
+pipe|PIPE-DET-04|Base 4.2.7.1.1 (6.0), 4.2.6.1.1 (1.0 to 5.0)|Detect.Quiet is left (TxDetectRx asserted) within the revision's timeout: 12 ms, 64 ms at Base 1.0
+pipe|PIPE-POL-01|Base 4.2.6.2.2 (1.0), 4.2.6.2.1 (2.0 to 5.0), 4.2.7.2.1 (6.0)|Polling.Active (TS1 with PAD Link and Lane numbers at 2.5 GT/s) is left (the first TS2 is sent) within the Base timeout of the checked revision: 24 ms from Base 2.0, none at 1.0
+pipe|PIPE-EI-01|Table 6-5 sheet 2 p.50, 8.19 p.143|TxDataValid=1 when TxElecIdle changes
+pipe|PIPE-DV-01|Table 3-1 p.28, 8.27 p.156|TxDataValid cadence 1 in N
+pipe|PIPE-DV-02|Table 6-20 p.73|no RxDataValid while RxValid=0
+pipe|PIPE-DV-03|Table 3-1 p.28, Table 6-20 p.73|RxDataValid cadence 1 in N
+pipe|PIPE-RX-01|8.14 p.135|RxStatus SKP add/remove are single-cycle
+pipe|PIPE-RX-02|Table 6-8 p.64|no RxValid during RxElecIdle
+pipe|PIPE-RX-03|Table 6-6 p.63|RxStandbyStatus follows RxStandby
+pipe|PIPE-MB-01|6.1.4.1 Table 6-10, 6.1.4.2 pp.66-68|idle zero, defined commands
+pipe|PIPE-MB-02|8.29.1 p.158|no write before the write_ack of a write_committed
+pipe|PIPE-MB-03|8.29.1 p.158|reads and writes are not mixed
+pipe|PIPE-MB-04|8.29.1 p.158|one read outstanding per direction
+pipe|PIPE-MB-05|6.1.4.1 p.67|at most 4 write_uncommitted before a write_committed
+pipe|PIPE-MB-06|8.29.1 p.158|bus idle during reset and until PhyStatus deasserts
+pipe|PIPE-MB-07|8.29.1 p.158, Table 6-10|write_ack / read completion within the bound
+pipe|PIPE-MB-08|Table 6-10 p.67|write_ack / read completion only in answer to a request
+pipe|PIPE-EB-02|8.14 p.135|RxStatus SKP added / removed rides on the word that carries COM of the SKP ordered set
+pipe|PIPE-EB-03|8.15.1, 8.15.3 pp.137-139|decode error (100) and underflow (110) words carry an EDB symbol
+pipe|PIPE-EB-04|8.15 p.137|RxStatus 001, 010, 100..111 only with RxValid
+pipe|PIPE-LPB-01|8.16 p.140|in loopback the PHY keeps presenting received data (RxValid follows an active line)
+pipe|PIPE-LPB-02|8.16 p.141, 8.23 Table 8-5 p.153|loopback is left by deasserting TxDetectRx/Loopback with or before asserting TxElecIdle
+pipe|PIPE-BCN-01|8.8 p.131|the MAC asserts TxElecIdle (ends the beacon) before leaving P2
+pipe|PIPE-BCN-02|8.11 p.133, 8.3.1 p.117|in P2 a deasserted RxElecIdle is a beacon, not data: RxValid stays low
+pipe|PIPE-ASY-01|8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63|PhyStatus of a change between states without PCLK stays up until AsyncPowerChangeAck and falls within 4 PCLK of it
+pipe|PIPE-ASY-02|8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63|AsyncPowerChangeAck follows PhyStatus of such a change (within the bound) and drops once PhyStatus is low
+pipe|PIPE-LNK-01|Rev 7.1 10 Table 10-1, p.188|Rate, Width, PCLK Rate, TxDataValid and TxDetectRx/Loopback are driven alike on every lane
+pipe-reg|PIPE-REG-01|9.8 Figure 9-10 (1) p.181, 8.29.1 p.158|PhyStatus deasserts after reset only after the write_ack of the PHY's LocalFS / LocalLF writes
+pipe-reg|PIPE-REG-02|8.29.2 p.159, 9.8 Figure 9-10 (2)|the PhyStatus pulse of a rate change to 16.0 GT/s and above comes after the write_ack of that rate's LocalFS / LF writes
+pipe-reg|PIPE-REG-03|9.8 p.181 Figure 9-11, 7.2.19 p.106|LocalFS / LocalLF of a rate are written before or with the coefficients returned for a preset of that rate
+pipe-reg|PIPE-REG-04|8.29.1 p.158 Table 8-8|one outstanding posted-to-posted write (Rx Margin Control, GetLocalPresetCoefficients, RxEqEval) until the PHY's write in response
+pipe-reg|PIPE-REG-05|8.29.1 p.159 Table 8-9|a register group (PHY Tx Control 2/3/4, MAC Tx Status 0/1/2, MAC Rx Status 4/5) is written as one uncommitted-then-committed sequence
+pipe-reg|PIPE-REG-06|7.1.16 Table 7-17 p.90, 9.9 Figure 9-12 p.181|the PHY answers GetLocalPresetCoefficients within 128 ns
+pipe-reg|PIPE-REG-07|7.1.16 Table 7-17 p.90|LocalPresetIndex is one of the defined encodings (the others are reserved)
+pipe-reg|PIPE-REG-08|7.1.13 Table 7-14 p.88, Base 4.2.4.1 rules a to d|TxDeemph carries a legal coefficient set for the PHY's LocalFS / LF
+pipe-reg|PIPE-REG-09|7.1.7 Table 7-8 p.85|RxEqEval is set at the same time as RxEqInProgress
+pipe-reg|PIPE-REG-10|9.10 Figure 9-13 p.182, 7.2.9 p.100|Link Evaluation Feedback is written only in answer to RxEqEval (or an aborted one)
+pipe-reg|PIPE-REG-11|7.1.7 Table 7-8 p.85|RxEqInProgress is cleared at the end of the equalization (before the next rate change)
+pipe-reg|PIPE-REG-12|Table 6-10 p.67 write_ack, defined here (the bound)|the MAC acknowledges a write_committed of the PHY within the bound
+pipe-reg|PIPE-REG-13|7.1.1 Table 7-2 p.81, 7.1.2 Table 7-3 p.81|Margin Voltage or Timing and Margin Direction change only while margining is stopped
+pipe-reg|PIPE-REG-14|7.2.1 Table 7-26 p.97, 8.30 Table 8-10 p.160|Margin Status / Margin Nak only in answer to a write to the margin controls
+pipe-reg|PIPE-REG-15|7.2.1 Table 7-26 p.97|Margin Nak and Margin Status are not set together
+pipe-reg|PIPE-REG-16|7.1.7 Table 7-8 p.85|after InvalidRequest the MAC asks for an evaluation of the last valid setting a second time (RxEqEval) before RxEqInProgress ends
+flit|TL-01|2.2.1.2 Table 2-5 pp.123-130|a transmitter uses a Reserved Type[7:0] encoding (the table rows marked Reserved)
+flit|TL-02|2.2.1.2 grammar p.122, Table 2-5 Data Payload column, Table 2-4|the data payload has a DW count other than Length (1024 for Length 0), or a payload follows a Type that carries none
+flit|TL-03|2.2.1.2 p.122 (all fields other than Type are Reserved for NOP), 2.2.2 (Reserved fields)|a NOP TLP has a non-zero byte after its Type byte
+flit|TL-04|2.2.5.2 p.152|an I/O request has no OHC-A2
+flit|TL-05|2.2.5.2 p.152, 2.2.7.2 p.168|a Configuration request has no OHC-A3
+flit|TL-06|2.2.9.2 p.199|a Completion with a status other than Successful or with Lower Address[1:0] other than 00b has no OHC-A5
+flit|TL-07|2.2.7.2 Figures 2-41, 2-42 p.169|an I/O or Configuration request does not have TC = 0 and Length = 1
+flit|TL-08|2.2.5.1 p.150 (kept by 2.2.5.2)|a Memory request of more than 1 DW has First DW BE = 0000b
+flit|TL-09|2.2.5.1 p.150 (kept by 2.2.5.2)|a Memory request of 1 DW has Last DW BE other than 0000b
+flit|TL-10|2.2.5.1 p.150 (kept by 2.2.5.2)|a Memory request of more than 1 DW has Last DW BE = 0000b
+flit|TL-11|2.2.5.1 p.151|a Memory request that is not a QW-aligned 2 DW request and is longer than 1 DW enables non-contiguous bytes
+flit|TL-12|2.2.1.2 OHC-B p.133|OHC-B Hints Valid is the Reserved value 10b
+flit|TL-13|2.2.1.2 OHC-B p.133|OHC-B carries non-zero Reserved content (PH / ST bits that HV says are not valid)
+flit|TL-14|2.2.1.2 p.133 (OHC-B only for Memory Address Routed Requests)|OHC-B on a TLP that is not a Memory request
+flit|TL-15|2.2.1.2 TS encodings p.131, p.133|a TLP with OHC-C indicating IDE (Sub-Stream other than 0111b) has TS other than 101b / 110b
+flit|TL-16|2.2.1.2 Segment Rules p.134|OHC-C on a non-IDE TLP has non-zero Stream ID, PR_Sent_Counter, K or T
+flit|TL-17|2.2.1.2 p.134|an IDE Completion has the RSV bit Set
+flit|TL-18|2.2.1.2 Segment Rules p.135|an IDE Request other than a Configuration Request has the RSV bit Clear
+flit|TL-19|2.2.1.2 OHC-A1 / OHC-A4 p.132|ER or PMR is Set while PV is Clear
+flit|TL-20|2.2.1.2 OHC-A1 p.132|the NW flag is Set on a TLP that is not a Translation Request (Memory Read with AT = 01b)
+flit|TL-21|2.2.1.2 Segment Rules p.135, 2.2.8 p.172|a Destination Segment other than 00h with DSV Clear
+flit|TL-22|2.2.1.2 Segment Rules p.135|a Configuration request from a Root Port has no OHC-A3 with DSV Set
+flit|TL-23|2.2.11 p.204|OHC-E is not populated in order from the first DW (an entry follows a No Entry DW)
+flit|TL-24|2.2.11 p.204|a larger OHC-E than needed is used (E2 with one entry, E4 with two or fewer)
+flit|TL-25|2.2.11 p.204|OHC-E byte 0 bits 7:4 hold a Reserved code (0010b..1111b)
+flit|TL-26|2.7.1 pp.253-254|TS = 001b but the trailer is not the ECRC of the TLP
+flit|TL-27|2.2.8.1 p.173|an Assert_INTx / Deassert_INTx message does not use TC0
+flit|TL-28|2.2.1.2 grammar p.122, 2.2.10.1 p.199|raw TLP bytes do not decode (prefix without a header, truncated, size mismatch)
+flit|PL-01|4.2.3.4.1 p.357|more than 8 non-NOP TLPs, partial ones included, in a flit half
+flit|PL-02|4.2.3.4.1 p.357|a NOP run stopped before the next 4 DW aligned boundary or the flit boundary
+flit|PL-03|2.2.1.2 Table 2-5 p.128|a Local Suffix directly follows a NOP
+flit|PL-04|4.2.3.4.1 p.357|a TLP follows the TLP that Flit_Status nullified or poisoned in the same flit; only NOP TLPs may
+flit|DL-01|4.2.3.4.2 Table 4-16 p.360|an IDLE flit does not carry NOP TLPs in all 236 bytes and a NOP2 DLLP
+flit|DL-02|4.2.3.4.2 Table 4-16 p.360|a NOP flit carries a portion of a non-NOP TLP
+flit|DL-03|4.2.3.4.2 Table 4-16 p.360|a Payload flit carries no portion of a non-NOP TLP
+flit|DL-04|4.2.3.4.2 Table 4-16 p.360, 4.2.3.4.2.1 Flit Sequence Number Rules p.366|a Payload flit with Replay Command 00b has Flit Sequence Number 0
+flit|DL-05|4.2.3.4.2 Table 4-16, 4.2.3.4.2.1 p.366|an Explicit Sequence Number NOP flit does not carry NEXT_TX_FLIT_SEQ_NUM - 1 (1023 before any payload flit)
+flit|DL-06|4.2.3.4.2 Table 4-17 p.360|a transmitter uses a Reserved Flit Usage
+flit|DL-07|4.2.3.4.2 Table 4-19 p.362|a transmitter uses the Reserved Flit_Status 11b
+flit|DL-08|4.2.3.4.2 Table 4-17 p.360|Prior Flit was Payload does not reflect whether the previous flit transmitted was a Payload flit
+flit|DL-09|4.2.3.4.2.1 Flit Sequence Number Rules p.366|a new Payload flit does not carry the next sequence number (1023 rolls over to 1)
+flit|DL-10|4.2.3.4.2.1.2 Flit Replay Transmit Rules p.370|a replay does not begin on an Explicit Sequence Number flit that follows a non-explicit flit
+flit|DL-11|4.2.3.4.2.1.2 Flit Replay Command Rules p.369|in the Sequence Number Handshake Phase the transmitter did not alternate three Explicit Sequence Number flits and one Ack / Nak flit
+flit|DL-12|4.2.3.4.2.1.3 p.370|in the Normal Flit Exchange Phase an Explicit Sequence Number run was not exactly three flits (up to six after a replay timeout reset)
+flit|DL-13|4.2.3.4.2.1.3 p.370|a Nak was sent fewer than three consecutive times
+flit|DL-14|4.2.3.4.2.1.4 p.372|an Ack / Nak acknowledges a flit that the partner has not sent
+flit|DL-15|3.4.1 p.270, 4.2.3.4.2.1.2 p.369|a Payload flit was sent before the Port received all six InitFC1 DLLPs of VC0
+flit|DL-16|4.2.3.4.2 p.359|an IDLE flit follows a non-IDLE flit while the Link is in L0
+flit|DL-17|4.2.3.4.2.1 REPLAY_IN_PROGRESS Rules p.367|a new Payload flit was sent while a replay was in progress
+flit|DL-18|4.2.3.4.2.1.7 Rule 0 p.380|replayed flits are not in consecutive increasing sequence order
+flit|DL-19|4.2.3.4.2.1 Transmitter Rules p.366|a replayed flit carries TLP bytes different from the original transmission
+flit|DL-20|3.6.2.3 p.300, 4.2.3.4.2.1 p.367|a replayed flit carries a Flit_Status different from the original
+flit|DL-21|4.2.3.4.2.1 MAX_UNACKNOWLEDGED_FLITS p.367|a new Payload flit was sent with more than MAX_UNACKNOWLEDGED_FLITS flits outstanding
+flit|DL-22|3.5 Table 3-4 p.279, 3.6.2.3 p.300|a transmitter sent a Reserved or Non-Flit Mode DLLP type
+flit|FC-01|3.4.1 p.271|the InitFC DLLPs of a VC were not sent in the order dedicated P, NP, Cpl, shared P, NP, Cpl
+flit|FC-02|3.4.1 pp.271, 273 (34 us)|an InitFC DLLP of a VC was not repeated within 34 us
+flit|FC-03|3.4.1 Table 3-2 p.271-272|the credit advertisement of a VC breaks Table 3-2 (value 0 with a finite scale, Merged outside shared Completions, scale 00b with credits, infinite shared with finite dedicated)
+flit|FC-04|3.4.1 Table 3-2 note 7 p.272|Zero shared credits advertised for Posted or Non-Posted on VC0
+flit|FC-05|2.6.1 p.240|an UpdateFC / Optimized_Update_FC carries non-zero credit fields for a credit type advertised as infinite
+flit|FC-06|2.6.1 p.240|the HdrScale / DataScale of an UpdateFC differs from the one advertised at initialisation
+flit|FC-07|2.6.1.1 CREDIT_LIMIT p.244|an UpdateFC moves a credit limit backwards (credits withdrawn)
+flit|FC-08|4.2.3.4.2 p.362|no UpdateFC DLLP for a VC within 10 us
+flit|FC-09|2.6.1.1 Equations 2-7, 2-8 p.245|a TLP without the Dedicated prefix was sent although the shared credits did not permit it
+flit|FC-10|2.6.1.1 Equations 2-10, 2-11 pp.245-246|a TLP marked as using dedicated credits was sent although the dedicated credits did not permit it
+flit|LP-01|4.2.6.7 p.446|an L0p Ack / Nak was sent later than 1 us after the request (plus the link latency)
+flit|LP-02|4.2.6.7 p.446|a new L0p request was sent before the previous one was answered or 2 us elapsed
+flit|LP-03|4.2.6.7 p.447|a new L0p request was sent less than 1 us after the last resize completed
+flit|LP-04|4.2.6.7 p.446|a down-size L0p request was sent while Hardware Autonomous Width Disable is set
+flit|LP-05|4.2.6.7 p.446|a high priority L0p request was Nak'ed
+flit|LP-06|4.2.6.7 p.446|an L0p request that is not for a lower width than the current width was Nak'ed
+flit|LP-07|4.2.6.7 p.446|the Port that lost the arbitration of simultaneous L0p requests did not Ack the winner
+flit|LP-08|4.2.6.7 Table 4-44 p.448|the Response Payload of an L0p Ack / Nak differs from the width of the request
+flit|LP-09|4.2.6.7 p.445, Table 4-44|an L0p request for a reserved width, a width above the configured width or the current width
+flit|LP-10|4.2.6.7 p.446|an L0p Ack / Nak without an outstanding request
+flit|LP-11|4.2.6.7.1 Table 4-44 p.449|a transmitter sent a Link Management DLLP with a reserved Link Mgmt Type, L0p.Cmd or width
+flit|LP-12|4.2.6.7 p.445|an L0p DLLP was sent although L0p was not negotiated (Flit Mode and the L0p capability bits)
+flit|NG-01|3.3 p.269 (34 us)|no Data Link Feature DLLP within 34 us while in DL_Feature
+flit|NG-02|3.3 Table 3-1 p.269|Scaled Flow Control is Clear in the Feature Supported field of a Flit Mode Port
+flit|NG-03|3.3 p.269|Feature Ack was Set before a Data Link Feature DLLP was received
+flit|NG-04|3.3 p.269|the Feature Supported field changed while in DL_Feature
+specphy|PHY-SYNC-01|4.2.2.1 p.319|A block starts with sync header 10b (Data) or 01b (Ordered Set); 00b / 11b are undefined
+specphy|PHY-SYNC-02|4.2.2.1 p.320|All lanes carry the same sync header in the same block time
+specphy|PHY-BLK-01|4.2.2.1 p.320-321|A data stream starts with an EIEOS block (alignment)
+specphy|PHY-BLK-02|4.2.2.3 p.439|SDS follows an EIEOS, a TS or (16.0 GT/s and above) a Control SKP block, never a Data Block
+specphy|PHY-BLK-03|4.2.2.1 p.321|No Data Block before the SDS
+specphy|PHY-EDS-01|4.2.2.3.2 p.327|An Ordered Set block after a Data Block needs an EDS token in the last DW of that Data Block
+specphy|PHY-EDS-02|4.2.2.3.2 p.329|No Data Block directly after an EDS
+specphy|PHY-EDS-03|Table 4-4 p.322|The EDS token is in the last DW of a Data Block
+specphy|PHY-TOK-01|4.2.2.3.1 p.324|STP Frame CRC and Frame Parity match the TLP Length
+specphy|PHY-TOK-02|Table 4-4 p.322|Token symbols are IDL, SDP, STP, EDB or EDS
+specphy|PHY-TOK-03|Table 4-4 p.322|EDB only directly after a TLP
+specphy|PHY-TOK-04|4.2.2.3.2 p.329|TLP Length is 5 DW or more and at most 1151 DW
+specphy|PHY-OS-01|Tables 4-35..4-37 p.432|An EIEOS block has the pattern of the data rate
+specphy|PHY-OS-02|4.2.2.2 p.325|An Ordered Set block is a TS1, TS2, SKP, EIOS, EIEOS, FTS or SDS
+specphy|PHY-OS-03|Table 4-32 p.431|An EIOS block is 16 x 66h
+specphy|PHY-SDS-01|Tables 4-41, 4-42 p.439|An SDS block is E1h then fifteen 55h (87h at 32 GT/s)
+specphy|PHY-SKP-01|Tables 4-52, 4-53 pp.533-534|A SKP OS is 8..24 symbols: 1..5 groups of four SKP symbols, then the END group
+specphy|PHY-SKP-02|4.2.8.2 p.533|A Standard SKP OS carries the LFSR of the lane's scrambler
+specphy|PHY-SKP-03|4.2.8.2 pp.531-532|A Standard SKP OS after a Data Block carries the Data Parity (8 GT/s)
+specphy|PHY-SKP-04|4.2.8.4 pp.540-541|SKP Ordered Sets are scheduled at most every 375 blocks
+specphy|PHY-SKP-05|Table 4-53 p.534|A Control SKP OS carries a valid Margin CRC and Margin Parity
+specphy|PHY-SKP-06|4.2.8.1 p.531|At 8b/10b a transmitted SKP OS is a COM followed by three SKP Symbols
+specphy|PHY-SKP-07|4.2.8.4 p.540|At 8b/10b (Link not in SRIS) a SKP OS is scheduled every 1180 to 1538 Symbol Times and sent unless a packet or Ordered Set is in progress: none is more than 1538 Symbol Times (plus the 3 of the word alignment) after the previous one
+specphy|PHY-SKP-08|4.2.8.4 p.540, 4.2.8 p.531|At 8b/10b (Link not in SRIS) SKP OS are not scheduled more often than every 1180 Symbol Times (accumulated ones may follow each other after a packet of maximum payload)
+specphy|PHY-TS-01|Table 4-25 p.415|TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7
+specphy|PHY-TS-02|Tables 4-25, 4-26 pp.412-420|TS1/TS2 identifier symbols and DC Balance Symbols are well formed
+specphy|PHY-TS-03|Table 4-25 p.416|A TS1 with Equalization Control 01b has Reject Coefficient Values clear (it is only set in the phases that answer a request)
+specphy|PHY-TS-04|Table 4-25 p.415, 4.2.2.5 p.337|Transmitter Precoding On (TS1 symbol 7 bit 6) is clear below 32.0 GT/s
+specphy|PHY-TS-05|Table 4-25 p.415|Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear at 8.0 GT/s
+specphy|PHY-EQ-01|4.2.7.4.2 pp.490-502|Equalization Control steps 00b, 01b, 10b, 11b, 00b: a TS1 stream never skips a phase or goes back
+specphy|PHY-SDS-02|4.2.7.4.5 p.512|At 16.0 GT/s and above (non-flit) the SDS directly follows a Control SKP OS
+specphy|PHY-EI-01|4.2.5.3 p.433, 4.2.7.4.3 p.502|A Data Stream or training sequence ends with an EIOS before the lane goes to electrical idle
+specphy|PHY6-OS-01|Table 4-38 p.432|An EIEOS at 64 GT/s is 8 x 00h then 8 x FFh
+specphy|PHY6-OS-02|Table 4-43 p.439-440|The SDS at 64 GT/s is B1h C6h C6h C6h repeated, sent twice back to back
+specphy|PHY6-SKP-01|4.2.3.4.5 p.391|A Control SKP OS follows the SDS sequence
+specphy|PHY6-SKP-02|4.2.3.4.5 Table 4-21 p.392|OS insertion interval of Table 4-21 is not exceeded
+specphy|PHY6-SKP-03|Table 4-54 p.536|A 1b/1b Control SKP OS: 24 B F0 0F pattern, SKP_END, 8 B payload
+specphy|PHY6-FLT-01|4.2.3.4.3 pp.384-385|The flit 8-byte CRC is valid after FEC correction
+specphy|PHY6-FLT-02|4.2.3.4.4 pp.385-387|No FEC group reports an uncorrectable pattern
+specphy|PHY6-DLP-01|Table 4-16 p.360|An IDLE flit has all-zero DLP0/DLP1 (usage 00b, sequence number 0, replay command 00b)
+specphy|PHY6-DLP-02|Table 4-16 p.360|A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number
+specphy|PHY6-DLP-03|Table 4-17 p.360|Flit Usage 10b / 11b is reserved
+specphy|PHY6-DLP-04|Table 4-16 p.360|No IDLE flit after the first valid non-IDLE flit
+specphy|PHY6-SKP-04|Table 4-55 p.539, Fig 4-57 p.537|The PHY Payload of a Control SKP OS repeats its header bits (type, port, retimer parities) in all four 16-bit groups and carries the 24-bit payload twice
+specphy|PHY6-SKP-05|Table 4-55 p.539, Fig 4-58 p.538|A LFSR PHY Payload carries the lane's LFSR[22:0] and its even parity
+specphy|PHY6-SKP-06|Table 4-55 p.539|The Port Parity bit is the even parity of the data bits sent on the lane since the previous SKP OS (the retimer parity bits copy it when no retimer is present)
+specphy|PHY6-TS-01|4.2.5.1 p.426|A 1b/1b TS0 / TS1 / TS2 repeats symbols 0..6 in symbols 8..14
+specphy|PHY6-TS-02|Tables 4-28, 4-29 pp.425-426|TS symbol 7 (15) is the byte-level even parity of symbols 0..6 (8..14) unless it is a DC Balance Symbol
+specphy|PHY6-TS-03|4.2.3.1.2 p.343|The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b)
+specphy|PHY6-EQ-01|Table 4-51 p.489|At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0)
+specphy|PHY6-EQ-02|4.2.7.4.2 pp.490-502|Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s
+specphy|PHY6-EI-01|4.2.5.3 p.433|The 1b/1b stream ends with an EIOS before electrical idle
+specphy|PHY-WID-01|6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310|A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only)
+specphy|PHY-LBK-01|4.2.7.10.1 p.524, Table 4-25 p.414|A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted
+specphy|PHY-LBK-02|4.2.7.10.1 pp.522-523|A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle
+specphy|PHY-LBK-03|4.2.7.10.2 p.527, 4.2.7.10.3 p.528|A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s)
+specphy|PHY-LBK-05|4.2.7.10.1 pp.522-524|A Loopback Lead directed to the Lane under test procedure sends the 16 consecutive TS1 before the EIOSQ of its rate change to 32.0 / 64.0 GT/s with Enhanced Link Behavior Control 01b
+specphy|PHY-LBK-06|4.2.7.10.1 p.524|The TS1 sent in a Loopback.Entry entered from Recovery.Equalization have the Equalization Control field 00b
+specphy|PHY-LBK-04|4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528|After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms
+specphy|PHY-LBK-07|4.2.7.10.2 p.527, 4.2.7.10.1 p.525|A Loopback Follower that entered Loopback.Active from Recovery.Equalization with transmit_modified_compliance_pattern_in_loopback = 0b keeps the Lanes that are not under test in Electrical Idle (`trainnode.rs`, checked on the Follower's pins)
+specphy|PHY-LBK-08|4.2.7.10.2 p.527, 4.2.7.10.1 p.525|With transmit_modified_compliance_pattern_in_loopback = 1b (the Lead's TS1 carried Transmit Modified Compliance Pattern in Loopback) those Lanes transmit the Modified Compliance Pattern (the pattern itself is checked by `PHY-CMP-*`) and are not idle (`trainnode.rs`)
+specphy|PHY-CMP-01|4.2.11 pp.545-546|Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b
+specphy|PHY-CMP-02|4.2.11 p.545|Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks
+specphy|PHY-CMP-03|4.2.11 p.546, 4.2.12 p.547|The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks)
+specphy|PHY-CMP-04|4.2.11 p.546|The Data Blocks of a compliance pattern carry the scrambler output of idle (00h) Symbols, the LFSR initialised by the EIEOS
+specphy|PHY-CMP-05|4.2.12 p.547, Table 4-52 p.533|A SKP OS of the Modified Compliance Pattern is SKP symbols, SKP_END, then AAh, Error_Status, ~Error_Status
+specphy|PHY-CMP-06|4.2.13 p.548|The Jitter Measurement Pattern on a Lane is Ordered Set blocks of 16 Symbols 55h
+specphy|PHY-CMP-07|4.2.9 pp.542-543, 4.2.10 pp.543-544|The 8b/10b Compliance and Modified Compliance Pattern: K28.5 D21.5 K28.5 D10.2 (ERR ERR K28.5 K28.5), every eighth Lane delayed in its slot
+specphy|PHY-CMP-08|4.2.10 p.543|The two error status Symbols of a Modified Compliance Sequence are identical
+specphy|PHY6-CMP-01|4.2.14 pp.548-549, 4.2.15 p.549|The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks)
+specphy|PHY6-CMP-02|4.2.16 p.549, 4.2.17 p.550|The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on
+specphy|PHY-RT-01|Table 4-26 pp.419-420|Retimer Present / Two Retimers Present (TS2 symbol 5 bits 4, 5) are reserved at 8.0 GT/s and above and clear
+specphy|PHY-RT-02|4.2.5.1 p.410, 4.3.7.2 p.588|Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it
+specphy|PHY-RT-03|4.3.6.7 p.578, Table 4-26 p.419|A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it
+specphy|PHY-RT-04|Table 4-26 p.419, 4.3.6.7 p.578|The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them
+specphy|PHY6-L0P-01|4.2.6.7 p.447, 4.2.3.4.5 p.391|L0p down-size: the lanes being turned off, a contiguous set at the top of the Link, send an EIOS in place of the SKP OS that the other lanes send in the same block time
+specphy|PHY6-L0P-02|4.2.6.7 pp.445-447|L0p widths are x1, x2, x4, x8, x16 and at least one lane stays active in each direction
+specphy|PHY6-L0P-03|4.2.6.7 pp.445-446|A lane turned off is in electrical idle (not driven with silent symbols) until it is activated again
+specphy|PHY6-L0P-04|4.2.6.7 p.446, Table 8-7|A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns)
+specphy|PHY6-L0P-05|4.2.6.7 p.447|A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes
+specphy|PHY6-L0P-06|4.2.6.7 p.447, 4.2.3.4.5 p.391|The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16
+specphy|PHY6-L0P-10|4.2.3.2 pp.349-350, 4.2.6.7 p.447|1b/1b L0p down-size: the lanes that send an EIOS where the others send the 40-symbol Control SKP OS are a contiguous set at the top of the Link, the others all send the SKP OS
+specphy|PHY6-L0P-11|4.2.5.3 p.433, Table 4-33|The EIOS a lane being turned off sends at 64.0 GT/s is the 16-symbol 1b/1b EIOS (symbols 0Fh F0h repeated)
+specphy|PHY6-L0P-12|4.2.6.7 p.447, Table 4-43|1b/1b: the SDS of a lane being activated is the pair of Table 4-43 (two back-to-back 16-symbol sets) and is followed by nothing but the Control SKP OS
+specphy|PHY6-TS-04|Table 4-28 p.425|A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding
+specphy|PHY6-TS-05|Table 4-28 p.425|A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear
+specphy|PHY6-TS-06|Table 4-28 pp.423-424, 4.2.7.4.4 p.503|Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear
+l0plink|PHY6-L0P-07|4.2.6.7 p.447|the Port that did not request the up-size starts a lane being activated only after the requester's lane left electrical idle
+l0plink|PHY6-L0P-08|4.2.6.7 p.447|a lane being activated sends TS2 only after eight consecutive TS1 or TS2 were received on it
+l0plink|PHY6-L0P-09|4.2.6.7 p.447|a lane being activated sends the SDS only after eight consecutive TS2 were received on it and sixteen TS2 were sent after the first TS2 was received
+retltssm|PHY-RTX-01|4.3.6 p.569|
+retltssm|PHY-RTX-02|4.3.7.2.1.2 p.588, 4.3.7.2.2.5 p.590|
+retltssm|PHY-RTX-03|4.3.7.2.2.4 p.590|
+retltssm|PHY-RTX-04|4.3.7.2.1.4 p.589|
+retltssm|PHY-RTX-05|4.3.7.2.1.2-3 pp.588-589, 4.3.7.2.2.3 and 4.3.7.2.2.5 pp.589-590|
+retltssm|PHY-RTX-06|4.3.7.2.3 p.590|
+retltssm|PHY-RTX-07|4.3.7.2.3 p.590|
+retltssm|PHY-RTX-08|4.3.7.2.3 p.590|
+retltssm|PHY-RTX-09|4.3.7.2.3 p.590, 4.3.3 pp.567-568|
+retltssm|PHY-RTX-10|4.3.7.3 p.591, 4.3.7.3.1-2 p.591|
+retltssm|PHY-RTX-11|4.3.7.3.3 pp.591-592|
+retltssm|PHY-RTX-12|4.3.6 p.569|
+retltssm|PHY-RTX-13|4.3.7.1.1 p.586|
+retltssm|PHY-RTX-14|4.3.7.1.2 pp.586-587|
+retltssm|PHY-RTX-15|4.3.7.1.3 p.587|
+retltssm|PHY-RTX-16|4.3.5 p.568|
+retltssm|PHY-RTX-17|4.3.5 p.568, 4.2.8.4|
+retltssm|PHY-RTX-18|4.3.7.2.3 p.590|
+retltssm|PHY-RTX-19|4.3.7.1.2 p.587|
+retltssm|PHY-RTX-20|4.3.7.1.3 p.587|
+retltssm|PHY-RTX-21|4.3.6 p.569|
+retfwd|PHY-RTF-01|4.3.6.7 p.577|a forwarded training set differs from the received one only in the fields 4.3.6.7 lists
+retfwd|PHY-RTF-02|4.3.6.7 p.577|FS and LF of a forwarded TS1 (EC 01b) are the Retimer's
+retfwd|PHY-RTF-03|4.3.6.7 p.577|Transmitter Preset and Pre-Cursor / Cursor / Post-Cursor of a forwarded TS1 (EC 00b) are the Retimer Transmitter's current setting
+retfwd|PHY-RTF-04|4.3.6.7 p.578|the Data Rate Identifier of a forwarded set names only rates received and supported; Flit Mode only if supported
+retfwd|PHY-RTF-05|4.3.6.7 p.578|at 2.5 GT/s the Retimer sets Retimer Present in every forwarded TS2
+retfwd|PHY-RTF-06|4.3.6.7 p.578|a Retimer that supports 16.0 GT/s sets Two Retimers Present when the received TS2 had Retimer Present set
+retfwd|PHY-RTF-07|4.3.6.7 p.578-579|the Loopback bit of a forwarded training set is clear (Follower Loopback in Execution mode)
+retfwd|PHY-RTF-08|4.3.6.7 p.579|Enhanced Link Behavior Control of a forwarded set at 2.5 GT/s is what the Retimer supports and the set requested (32.0 GT/s and above)
+retfwd|PHY-RTF-09|4.3.6.7 p.577, Table 4-25|the Parity bit of a forwarded 128b/130b TS1 is the even parity of its own symbols 6..9
+retfwd|PHY-RTF-10|4.3.6.7 p.578|a SKP Ordered Set is lengthened or shortened by one step of its coding (one SKP Symbol, four, eight bytes) and by the same on all Lanes
+retfwd|PHY-RTF-11|4.3.6.7 p.577|the Transmitter Preset of an EQ TS2 is not modified in the Upstream direction
+retfwd|PHY-RTF-12|4.3.6.5 pp.573-574, 4.2.6.7 p.447|an EIOS is forwarded on the lanes the rules name: its own lane (training sets, and the L0p slot of a down-size), every forwarding lane (other non-training sets)
+retfwd|PHY-RTF-13|4.3.6.7 p.578, 4.2.8.2 p.534|a Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit with the even parity of the Data Block payload bits it received since the last Control SKP OS, and no other bit
+retfwd|PHY-RTF-15|4.3.8.1 p.592, 4.3.8.2 p.592 Table 4-66|Forwarding mode latency (last bit of a Symbol at the input pins of one Pseudo Port to the equivalent bit on the output pins of the other, Link in L0) is less than 32, 32, 64, 128, 256, 512 Symbol Times at 2.5 .. 64.0 GT/s when the Link is not in SRIS (`latency_limit`, `measure_latency`, `check_latency`)
+retfwd|PHY-RTF-16|4.3.8.2 p.593 Table 4-67|With SRIS the latency is less than the Table 4-67 limit of the Max_Payload_Size the Retimer is programmed to (34 .. 86 Symbol Times at 2.5 GT/s for 128 .. 4096 bytes, up to 310 at 32.0 / 64.0 GT/s)
+retfwd|PHY-RTF-14|4.3.1 p.565, 4.3.6.5 p.573, 4.2.5.12 pp.441-442|the symbols a Retimer forwards are de-skewed when more than one Lane forwards: the markers of 4.2.5.12 (COM at 8b/10b; EIEOS, SDS, SKP block at 128b/130b; EIEOS, SDS, Control SKP OS at 1b/1b) leave every forwarding Lane in the same Symbol Time, the input skew up to LRX-SKEW of Table 8-11 (`Deskew`, `check_deskew`)
+ptile|PT-FR-01||AM
+ptile|PT-FR-02||AM
+ptile|PT-FR-03||AM
+ptile|PT-FR-04||AM
+ptile|PT-FR-05||AM
+ptile|PT-FR-06||AM
+ptile|PT-FR-07||AM
+ptile|PT-FR-08||AM
+ptile|PT-FR-09||AM
+ptile|PT-FR-10||A
+ptile|PT-FR-12||AM
+ptile|PT-RD-01||A
+ptile|PT-RD-02||A
+ptile|PT-RD-03||M
+ptile|PT-RD-04||M
+ptile|PT-RD-05||M
+ptile|PT-RD-06||M
+ptile|PT-RX-01||M
+ptile|PT-RX-02||M
+ptile|PT-RX-03||M
+ptile|PT-RX-04||M
+ptile|PT-CR-01||M
+ptile|PT-CR-02||M
+ptile|PT-CR-03||M
+ptile|PT-CR-04||M
+ptile|PT-CR-05||A
+ptile|PT-CR-06||A
+ptile|PT-CR-07||A
+ptile|PT-ID-01||A
+ptile|PT-ID-02||A
+ptile|PT-ID-03||A
+ptile|PT-ID-04||M
+ptile|PT-ID-05||M
+ptile|PT-ID-06||A
+ptile|PT-TE-01||A
+ptile|PT-IN-01||A
+ptile|PT-IN-02||A
+ptile|PT-IN-03||A
+ptile|PT-IN-04||A
+ptile|PT-CF-01||M
+ptile|PT-CF-02||M
+ptile|PT-ST-01||M
+ptile|PT-ST-02||M
+ptile|PT-FL-01||A
+ptile|PT-FL-02||M
+ptile|PT-FL-03||A
+ptile|PT-FL-04||M
+ptile|PT-ER-01||A
+ptile|PT-VF-01||A
+ptile|PT-VF-02||A
+ptile|PT-VF-03||M
+ptile|PT-VF-04||M
+ptile|PT-FL-05||M
+ptile|PT-FL-06||A
+ptile|PT-FL-07||A
+ptile|PT-FL-08||M
+ptile|PT-MP-01||A
+ptile|PT-MP-02||M
+ptile|PT-CI-01||M
+ptile|PT-CI-02||M
+ptile|PT-CI-03||M
+ptile|PT-CI-04||A
+ptile|PT-CI-05||A
+ptile|PT-CI-06||M
+ptile|PT-TL-01||AM
+ptile|PT-TL-02||AM
+ptile|PT-TL-03||AM
+ptile|PT-TL-04||AM
+ptile|PT-TL-05||AM
+ptile|PT-TL-06||AM
+ptile|PT-TL-07||AM
+ptile|PT-TL-08||AM
+ptile|PT-RP-01||A
+ptile|PT-RP-02||A
+ptile|PT-RP-03||A
+ptile|PT-HP-01||A
+ptile|PT-AE-01||A
+ptile|PT-PA-01||A
+ptile|PT-PA-02||M
+ptile|PT-BP-01||A
+ptile|PT-BP-02||M
+ptile|PT-BP-03||M
+ptile|PT-BP-04||M
+ptile|PT-BP-05||M
+ptile|PT-BP-06||M
+ptile|PT-BP-07||M
+ptile|PT-BP-08||A
+ptile|PT-BP-09||A
+ptile|PT-BP-10||M
+ftile|FT-FR-01||AM
+ftile|FT-FR-02||AM
+ftile|FT-FR-03||AM
+ftile|FT-FR-04||AM
+ftile|FT-FR-05||AM
+ftile|FT-FR-06||AM
+ftile|FT-FR-07||AM
+ftile|FT-FR-08||AM
+ftile|FT-FR-09||AM
+ftile|FT-FR-10||A
+ftile|FT-FR-11||A
+ftile|FT-FR-12||AM
+ftile|FT-RD-01||A
+ftile|FT-RD-02||A
+ftile|FT-RD-03||M
+ftile|FT-RD-04||M
+ftile|FT-RD-05||M
+ftile|FT-RD-06||M
+ftile|FT-RX-01||M
+ftile|FT-RX-02||M
+ftile|FT-RX-03||M
+ftile|FT-RX-04||M
+ftile|FT-CR-01||M
+ftile|FT-CR-02||M
+ftile|FT-CR-03||M
+ftile|FT-CR-04||M
+ftile|FT-CR-05||A
+ftile|FT-CR-06||A
+ftile|FT-CR-07||A
+ftile|FT-ID-01||A
+ftile|FT-ID-02||A
+ftile|FT-ID-03||A
+ftile|FT-ID-04||M
+ftile|FT-ID-05||M
+ftile|FT-ID-06||A
+ftile|FT-TE-01||A
+ftile|FT-IN-01||A
+ftile|FT-IN-02||A
+ftile|FT-IN-03||A
+ftile|FT-IN-04||A
+ftile|FT-CF-01||M
+ftile|FT-CF-02||M
+ftile|FT-ST-01||M
+ftile|FT-ST-02||M
+ftile|FT-FL-01||A
+ftile|FT-FL-02||M
+ftile|FT-FL-03||A
+ftile|FT-FL-04||M
+ftile|FT-ER-01||A
+ftile|FT-VF-01||A
+ftile|FT-VF-02||A
+ftile|FT-VF-03||M
+ftile|FT-VF-04||M
+ftile|FT-FL-05||M
+ftile|FT-FL-06||A
+ftile|FT-FL-07||A
+ftile|FT-FL-08||M
+ftile|FT-FL-09||A
+ftile|FT-MP-01||A
+ftile|FT-MP-02||M
+ftile|FT-CI-01||M
+ftile|FT-CI-02||M
+ftile|FT-CI-03||M
+ftile|FT-CI-04||A
+ftile|FT-CI-05||A
+ftile|FT-CI-06||M
+ftile|FT-TL-01||AM
+ftile|FT-TL-02||AM
+ftile|FT-TL-03||AM
+ftile|FT-TL-04||AM
+ftile|FT-TL-05||AM
+ftile|FT-TL-06||AM
+ftile|FT-TL-07||AM
+ftile|FT-TL-08||AM
+ftile|FT-RP-01||A
+ftile|FT-RP-02||A
+ftile|FT-RP-03||A
+ftile|FT-HP-01||A
+ftile|FT-AE-01||A
+ftile|FT-PA-01||A
+ftile|FT-PA-02||M
+ftile|FT-BP-01||A
+ftile|FT-BP-02||M
+ftile|FT-BP-03||M
+ftile|FT-BP-04||M
+ftile|FT-BP-05||M
+ftile|FT-BP-07||M
+ftile|FT-BP-08||A
+ftile|FT-BP-09||A
+ftile|FT-BP-10||M
+gts|GT-AX-01||AM
+gts|GT-AX-02||AM
+gts|GT-AX-03||AM
+gts|GT-AX-04||AM
+gts|GT-AX-05||AM
+gts|GT-AX-06||A
+gts|GT-AX-07||AM
+gts|GT-RX-01||M
+gts|GT-RD-01||M
+gts|GT-CR-01||M
+gts|GT-CR-02||M
+gts|GT-CR-03||M
+gts|GT-CR-04||A
+gts|GT-ID-01||A
+gts|GT-ID-02||A
+gts|GT-ID-03||A
+gts|GT-FL-01||M
+gts|GT-FL-02||A
+gts|GT-FL-03||A
+gts|GT-FL-04||A
+gts|GT-FL-05||M
+gts|GT-CS-01||M
+gts|GT-CS-02||A
+gts|GT-CS-03||M
+gts|GT-ST-01||M
+gts|GT-ST-02||M
+gts|GT-SH-01||M
+gts|GT-RS-01||A
+gts|GT-RS-02||M
+gts|GT-RS-03||A
+gts|GT-TL-01||AM
+gts|GT-TL-02||AM
+gts|GT-TL-03||AM
+gts|GT-TL-04||AM
+gts|GT-TL-05||AM
+gts|GT-TL-06||AM
+gts|GT-TL-07||AM
+gts|GT-TL-08||AM
+rtile|RT-FR-01||AM
+rtile|RT-FR-02||AM
+rtile|RT-FR-03||A
+rtile|RT-FR-04||AM
+rtile|RT-FR-05||AM
+rtile|RT-FR-06||AM
+rtile|RT-FR-07||M
+rtile|RT-FR-08||A
+rtile|RT-FR-09||M
+rtile|RT-FR-10||A
+rtile|RT-RD-01||A
+rtile|RT-RD-02||M
+rtile|RT-RD-03||A
+rtile|RT-RX-01||M
+rtile|RT-RX-02||M
+rtile|RT-CR-01||M
+rtile|RT-CR-02||A
+rtile|RT-CR-03||A
+rtile|RT-CR-04||A
+rtile|RT-CR-05||M
+rtile|RT-CR-06||M
+rtile|RT-CR-07||M
+rtile|RT-CR-08||M
+rtile|RT-CR-09||A
+rtile|RT-CR-10||A
+rtile|RT-ID-01||A
+rtile|RT-ID-02||A
+rtile|RT-ID-03||A
+rtile|RT-ID-04||A
+rtile|RT-ID-05||M
+rtile|RT-IN-01||A
+rtile|RT-IN-02||A
+rtile|RT-IN-03||A
+rtile|RT-IN-04||A
+rtile|RT-IN-05||A
+rtile|RT-RC-01||A
+rtile|RT-RC-02||A
+rtile|RT-RC-03||M
+rtile|RT-FL-01||A
+rtile|RT-FL-02||M
+rtile|RT-FL-03||A
+rtile|RT-FL-04||A
+rtile|RT-TL-01||AM
+rtile|RT-TL-02||AM
+rtile|RT-TL-03||AM
+rtile|RT-TL-04||AM
+rtile|RT-TL-05||AM
+rtile|RT-TL-06||AM
+rtile|RT-TL-07||AM
+rtile|RT-TL-08||AM
+rtile|RT-VF-01||A
+rtile|RT-VF-02||A
+rtile|RT-VF-03||M
+rtile|RT-VF-04||M
+rtile|RT-FL-05||M
+rtile|RT-FL-06||A
+rtile|RT-FL-07||A
+rtile|RT-FL-08||M
+rtile|RT-MP-01||M
+rtile|RT-CI-01||M
+rtile|RT-CI-02||M
+rtile|RT-CI-03||M
+rtile|RT-CI-04||A
+rtile|RT-CI-05||A
+rtile|RT-CI-06||M
+rtile|RT-RP-01||A
+rtile|RT-RP-02||A
+rtile|RT-RP-03||A
+rtile|RT-RC-04||A
+rtile|RT-FR-11||A
+rtile|RT-HP-01||A
+rtile|RT-AE-01||A
+rtile|RT-PA-01||A
+rtile|RT-PT-01||A
+rtile|RT-HP-02||A
+rtile|RT-PM-01||A
+rtile|RT-PM-02||A
+rtile|RT-RS-01||A
+rtile|RT-RS-02||A
+rtile|RT-PT-02||A
+rtile|RT-PT-03||M
+rtile|RT-PT-04||M
+rtile|RT-PA-02||M
+rtile|RT-PA-03||M
+rtile|RT-BP-01||A
+rtile|RT-BP-02||M
+rtile|RT-BP-03||M
+rtile|RT-BP-04||M
+rtile|RT-BP-05||M
+rtile|RT-BP-06||M
+rtile|RT-BP-07||M
+rtile|RT-BP-08||A
+rtile|RT-BP-09||A
+chk-tl|CHK-TL:TvalidDrop||
+chk-tl|CHK-TL:TvalidMidPacket||
+chk-tl|CHK-TL:StableTdata||
+chk-tl|CHK-TL:StableTkeep||
+chk-tl|CHK-TL:StableTlast||
+chk-tl|CHK-TL:StableTuser||
+chk-tl|CHK-TL:XTvalid||
+chk-tl|CHK-TL:XTready||
+chk-tl|CHK-TL:XTdata||
+chk-tl|CHK-TL:XTkeep||
+chk-tl|CHK-TL:XTlast||
+chk-tl|CHK-TL:XTuser||
+chk-tl|CHK-TL:XSideband||
+chk-tl|CHK-TL:BadSampleShape||
+chk-tl|CHK-TL:TkeepNotContiguous||
+chk-tl|CHK-TL:TkeepAboveWidth||
+chk-tl|CHK-TL:TkeepPartialBeforeLast||
+chk-tl|CHK-TL:DescriptorTruncated||
+chk-tl|CHK-TL:BadRequestType||
+chk-tl|CHK-TL:BadDwordCount||
+chk-tl|CHK-TL:LengthMismatch||
+chk-tl|CHK-TL:GapNotNull||
+chk-tl|CHK-TL:AddrOffsetRange||
+chk-tl|CHK-TL:SopMismatch||
+chk-tl|CHK-TL:EopMismatch||
+chk-tl|CHK-TL:StraddleFieldNonZero||
+chk-tl|CHK-TL:TuserUnusedNonZero||
+chk-tl|CHK-TL:ParityError||
+chk-tl|CHK-TL:LastBeOnSingleDw||
+chk-tl|CHK-TL:BeZeroOnMultiDw||
+chk-tl|CHK-TL:BeNotContiguous||
+chk-tl|CHK-TL:AtomicMsgBeNotOnes||
+chk-tl|CHK-TL:IoCfgLength||
+chk-tl|CHK-TL:IoCfgTcAttr||
+chk-tl|CHK-TL:IoAddr32||
+chk-tl|CHK-TL:AtomicLength||
+chk-tl|CHK-TL:AtomicAlign||
+chk-tl|CHK-TL:MsgRule||
+chk-tl|CHK-TL:ByteEnOnNonPayload||
+chk-tl|CHK-TL:ByteEnNotContiguous||
+chk-tl|CHK-TL:RqReadTooLarge||
+chk-tl|CHK-TL:RqWriteTooLarge||
+chk-tl|CHK-TL:Rq4kCrossing||
+chk-tl|CHK-TL:CfgEncoding||
+chk-tl|CHK-TL:CcTooLarge||
+chk-tl|CHK-TL:CplDwordCount||
+chk-tl|CHK-TL:SplitByteCount||
+chk-tl|CHK-TL:SplitLowerAddr||
+chk-tl|CHK-TL:CplStatusReserved||
+chk-tl|CHK-TL:CplNoDataFields||
+chk-tl|CHK-TL:SplitRcb||
+chk-tl|CHK-TL:CplFirstByteCount||
+chk-tl|CHK-TL:CplFirstLowerAddr||
+chk-tl|CHK-TL:CplTcAttr||
+chk-tl|CHK-TL:CplKind||
+chk-tl|CHK-TL:RxTooLarge||
+chk-tl|CHK-TL:CplTimeout||
+chk-tl|CHK-TL:RcRequestCompleted||
+chk-tl|CHK-TL:DiscontinueNotLast||
+chk-tl|CHK-TL:DiscontinueNoPayload||
+chk-tl|CHK-TL:RqDiscontinueFirstBeat||
+chk-tl|CHK-TL:RqDiscontinueNonPosted||
+chk-tl|CHK-TL:NpWithoutCredit||
+chk-tl|CHK-TL:NpReqCountRange||
+chk-tl|CHK-TL:ClientTagReuse||
+chk-tl|CHK-TL:CoreTagReuse||
+chk-tl|CHK-TL:RqNpWhileTagAvZero||
+chk-tl|CHK-TL:TagVld1WithoutVld0||
+chk-tl|CHK-TL:SeqNumUnissued||
+chk-tl|CHK-TL:StraddleTkeepTlast||
+chk-tl|CHK-TL:StraddleSopEncoding||
+chk-tl|CHK-TL:StraddleSopPointer||
+chk-tl|CHK-TL:StraddleEopEncoding||
+chk-tl|CHK-TL:StraddleEopPointer||
+chk-tl|CHK-TL:StraddleUpperStart||
+chk-tl|CHK-TL:StraddleOrder||
+chk-tl|CHK-TL:StraddleCount||
+chk-tl|CHK-TL:StraddleDiscontinue||
+chk-tl|CHK-TL:TagVld1WithoutStraddle||
+chk-tl|CHK-TL:UnterminatedPacket||
+cfg|CS-HDR-01|7.5.1.1.9|Header Type: layout 0; Multi-Function Device bit Set exactly when there are several non-VF Functions; VF reads 0
+cfg|CS-HDR-02|7.5.1.1.1, 7.5.1.1.2|Vendor ID is not FFFFh and Vendor/Device ID are read-only; a VF reads FFFFh in both
+cfg|CS-HDR-03|7.5.1.1.3|Command: Special Cycle, MWI, VGA Snoop, IDSEL Stepping, Fast Back-to-Back are read-only 0; a VF has only Bus Master Enable
+cfg|CS-HDR-04|7.5.1.1.4, 7.5.1.1.11|Status: Capabilities List set iff the Capabilities Pointer is non-zero; Interrupt Status read-only
+cfg|CS-HDR-05|7.5.1.2.1|BAR: memory type bits 00b/10b, I/O bit 1 reserved 0, size a power of two with the type bits read-only; a VF has no BARs
+cfg|CS-HDR-06|7.5.1.1.12, 7.5.1.1.13|Interrupt Pin is 0..4 and read-only, Interrupt Line is writable when a pin is used; a VF reads 0
+cfg|CS-CAP-01|7.5.1.1.11, 7.9.1|capability list: pointers 40h..FFh, DW aligned, no loop, header read-only, known IDs once each, PCI Express capability present
+cfg|CS-PM-01|7.5.2.1, 7.5.2.2|PM: version 011b, No_Soft_Reset Set, PowerState writable, D1/D2 not advertised, no other writable bit but PME_En/PME_Status
+cfg|CS-MSI-01|7.7.1.2 to 7.7.1.5|MSI: 64-bit layout, MMC <= 5, only Enable and Multiple Message Enable writable, address[1:0] and data[31:16] read-only
+cfg|CS-PCIE-01|7.5.3.2, 7.5.3.3|PCI Express capability: version 2, Device/Port Type Endpoint; Device Capabilities MPS supported <= 101b
+cfg|CS-PCIE-02|7.5.3.4|Device Control: PF reset value 2810h (relaxed ordering, no snoop, MRRS 512 B, MPS 128 B); a VF reads 0
+cfg|CS-PCIE-03|7.5.3.4|Device Control: Extended Tag Enable writable only with the capability, Phantom Functions and Aux Power PM Enable hardwired 0, Initiate FLR writable iff FLR Capable, a VF writes only Initiate FLR
+cfg|CS-PCIE-04|7.5.3.6|Link Capabilities: speed 1..7 (8 = model extension), width x1..x16, ASPM Optionality Compliance Set, DL Active Reporting 0 for an Endpoint, read-only
+cfg|CS-PCIE-05|7.5.3.18|Link Capabilities 2: Supported Link Speeds Vector contiguous from 2.5 GT/s, bit 0 reserved, top bit = Maximum Link Speed
+cfg|CS-PCIE-06|7.5.3.7, 7.5.3.8|Link Status read-only except the RW1C bits 14 and 15; current speed / width within the capabilities
+cfg|CS-PCIE-07|7.5.3.19|Link Control 2: Target Link Speed reset within the Maximum, Hardware Autonomous Speed Disable writable, Link Status 2 read-only
+cfg|CS-PCIE-08|7.5.3.16|Device Control 2: bits whose Device Capabilities 2 capability is absent are RsvdP (read-only 0); Device Status 2 read-only
+cfg|CS-MSIX-01|7.7.2.1 to 7.7.2.4|MSI-X: ID 11h, Table Size <= 2047 read-only, Function Mask / Enable the only writable bits, Table / PBA BIR names an implemented BAR
+cfg|CS-EXT-01|7.6.3|extended capability list from 100h: ID/version, Next Offset 0 or DW aligned above FFh, no loop, no overlap, VF has none
+cfg|CS-EXT-02|7.9.3|DSN: ID 0003h version 1, the two data DWs read-only
+cfg|CS-EXT-03|7.8.8|ARI: ID 000Eh version 1 in every PF of a multi-function core, Next Function Number = next PF or 0, control read-only
+cfg|CS-SRIOV-01|9.3.3.1 to 9.3.3.8|SR-IOV: ID 0010h version 1, TotalVFs >= InitialVFs, NumVFs writable, VF Enable and VF MSE writable, Function Dependency Link = the PF
+cfg|CS-SRIOV-02|9.3.3.3.5|SR-IOV Control: ARI Capable Hierarchy is RW in the lowest-numbered PF and hardwired 0 in every other PF
+cfg|CS-SRIOV-03|9.3.3.9 to 9.3.3.14|SR-IOV: First VF Offset and VF Stride non-zero, Supported Page Sizes contain the six required sizes, System Page Size defaults to 4 KB, VF BARs memory only
+cfg|CS-FLR-01|6.6.2|FLR: registers return to their initial values except those the clause names (MPS, ASPM Control, RCB, CCC, Extended Synch, ECPM, HAWD, HASD, Link Status)

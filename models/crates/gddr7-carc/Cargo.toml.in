@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD239F GDDR7 channel model (crates/gddr7) as a Carcilator foreign module (docs/design/gddr7.md, GD1-GD3).
+# Cargo.toml is GENERATED from this template by tools/gddr7/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the same
+# package). Not a member of the carc-models workspace.
+[package]
+name = "gddr7-carc"
+description = "GDDR7 SGRAM channel model (one per channel) and the PAM3 / command codec as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+gddr7 = { path = "../gddr7" }
+
+[profile.release]
+debug = 1

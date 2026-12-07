@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "eth"
+description = "Simulator-independent IEEE 802.3 Ethernet models: MAC frame / PAUSE / PFC checker, MII / GMII / XGMII reconciliation sublayers, MDIO (Clauses 22 and 45), 10GBASE-R 64b/66b PCS, IEEE 1588 timestamping at the xMII"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/eth/mutate.sh): offsets one named limit of the checkers by +-1 or switches one rule off.
+# Never a default feature (guarded by tests/catalogue.rs).
+mutation = []

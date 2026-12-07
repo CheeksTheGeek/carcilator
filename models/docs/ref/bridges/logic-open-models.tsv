@@ -1,0 +1,1 @@
+# survivors of tools/mutate/logic.py on the models and monitors that are NOT proven equivalent in tools/mutate/logic-explained.tsv: file<TAB>line<TAB>surviving mutants<TAB>source. Empty: every survivor of the models and of the monitors has a proof (see mutation-report.md).

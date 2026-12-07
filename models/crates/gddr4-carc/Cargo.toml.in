@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JEDEC 3.11.5.8 R16.01 GDDR4 SGRAM device model (crates/gddr4) as a Carcilator foreign module (docs/design/gddr4.md, GD1-GD4).
+# Cargo.toml is GENERATED from this template by tools/gddr4/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the same
+# package). Not a member of the carc-models workspace.
+[package]
+name = "gddr4-carc"
+description = "GDDR4 SGRAM component model (one per device) as a Carcilator foreign module, with run-time check/init/image plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+gddr4 = { path = "../gddr4" }
+
+[features]
+# forwards the test-only mutation hook of the gddr4 crate (tools/gddr4/mutate.sh builds the E2E model with it)
+mutation = ["gddr4/mutation"]
+
+[profile.release]
+debug = 1

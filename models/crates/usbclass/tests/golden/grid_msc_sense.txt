@@ -1,0 +1,13 @@
+5670 cases, digest 493b201dbd352387
+   108  []
+  1110  [BOT-17]
+  1860  [BOT-17,SCSI-3]
+   750  [BOT-17,SCSI-3,SCSI-4]
+   330  [BOT-17,SCSI-4]
+   108  [BOT-18]
+   432  [BOT-18,SCSI-3]
+   216  [BOT-18,SCSI-3,SCSI-4]
+    54  [BOT-18,SCSI-4]
+   432  [SCSI-3]
+   216  [SCSI-3,SCSI-4]
+    54  [SCSI-4]

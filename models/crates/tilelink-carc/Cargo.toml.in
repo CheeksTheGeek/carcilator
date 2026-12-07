@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The TileLink models (crates/tilelink) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/tilelink/build.sh (or tools/tilelink/test.sh): @CARC_RT@ becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the
+# same package). Not a member of the carc-models workspace.
+[package]
+name = "tilelink-carc"
+description = "TileLink master, slave, caching client, coherent hub and link monitor (protocol checker) as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+tilelink = { path = "../tilelink" }
+amba = { path = "../amba" }
+amba-carc = { path = "../amba-carc" }
+
+[profile.release]
+debug = 1

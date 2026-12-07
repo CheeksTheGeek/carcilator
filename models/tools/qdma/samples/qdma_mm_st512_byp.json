@@ -1,0 +1,14 @@
+{
+ "Component_Name": "qdma_byp_0",
+ "mode_selection": "Advanced",
+ "axi_data_width": "512_bit",
+ "dma_intf_sel_qdma": "AXI_MM_and_AXI_Stream_with_Completion",
+ "dsc_byp_mode": "Descriptor_bypass_and_internal",
+ "pl_link_cap_max_link_speed": "8.0_GT/s",
+ "pl_link_cap_max_link_width": "X4",
+ "axisten_freq": "250",
+ "num_queues": "512",
+ "vendor_id": "10EE",
+ "pf0_device_id": "903F",
+ "pf0_class_code": "058000"
+}

@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "gddr6"
+description = "JESD250D GDDR6 SGRAM device model at the pins: two independent channels, CK/WCK clocking, WCK2CK/CA/read/write training, EDC with CRC, DBI, CABI, refresh, power-down, self refresh and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/gddr6/mutate.sh): offsets one named limit of the checker by +-1 nCK/ps when
+# GDDR6_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

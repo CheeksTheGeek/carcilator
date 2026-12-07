@@ -1,0 +1,8 @@
+SWEEP chi_dct_rtl_fwd: 20/20
+SWEEP chi_dct_rtl_rnf: 20/20
+SWEEP chi_dmt_rtl_rnf: 20/20
+SWEEP chi_dvm_rtl_fwd: 20/20
+SWEEP chi_dvm_rtl_rnf: 20/20
+SWEEP chi_rnf_rtl: 20/20
+SWEEP chi_rnf_rtl_2: 20/20
+SWEEP total: 140/140

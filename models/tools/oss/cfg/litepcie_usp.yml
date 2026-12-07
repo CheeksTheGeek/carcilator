@@ -1,0 +1,39 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# LitePCIe standalone core for an UltraScale+ Gen3 x4 endpoint (USPPCIEPHY, pcie4_uscale_plus): litepcie's own examples cover
+# only 7-series (ac701, acorn) and UltraScale (kcu105); this is kcu105.yml moved to the USPPCIEPHY with the sys clock taken from the
+# PCIe user clock (clk_external False), so no MMCM is involved. Input to tools/oss/litepcie.sh.
+{
+    "phy"                     : "USPPCIEPHY",
+    "phy_device"              : "xcu250-figd2104-2-e",
+    "phy_speed"               : "gen3",
+    "phy_lanes"               : 4,
+    "phy_pcie_data_width"     : 128,
+    "phy_data_width"          : 128,
+    "phy_bar0_size"           : 0x40000,
+
+    "clk_freq"                : 250e6,
+    "clk_external"            : False,
+
+    "ep_max_pending_requests" : 8,
+    "ep_address_width"        : 64,
+
+    "ctrl"                    : False,
+
+    "mmap"                    : True,
+    "mmap_base"               : 0x00020000,
+    "mmap_size"               : 0x00020000,
+    "mmap_slave"              : True,
+
+    "dma_channels": {
+        "dma0": {
+            "dma_writer"              : True,
+            "dma_reader"              : True,
+            "dma_buffering"           : 8192,
+            "dma_loopback"            : True,
+            "dma_synchronizer"        : False,
+            "dma_monitor"             : True,
+        },
+    },
+
+    "msi_irqs"                : 16,
+}

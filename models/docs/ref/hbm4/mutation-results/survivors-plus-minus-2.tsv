@@ -1,0 +1,94 @@
+tACTPDE	rule:tACTPDE:+2	killed	chk::rule_cases 
+tCCDS	rule:tCCDS:+2	killed	chk::rule_cases 
+tMOD	rule:tMOD:+2	killed-stage2	exact::tmod_before_a_self_refresh_entry 
+tMRSPDE	rule:tMRSPDE:+2	killed	chk::rule_cases 
+tPRPDER	rule:tPRPDER:+2	killed	chk::unreachable_limits_are_silent_at_the_earliest_legal_position 
+tRCDWR	rule:tRCDWR:+2	killed	chk::rule_cases 
+tRDPDE	rule:tRDPDE:+2	killed	chk::rule_cases 
+tREFPBPDE	rule:tREFPBPDE:+2	killed	chk::unreachable_limits_are_silent_at_the_earliest_legal_position 
+tRFCpb	rule:tRFCpb:+2	killed	chk::rule_cases 
+tRRDS	rule:tRRDS:+2	killed	chk::rule_cases 
+tRTW	rule:tRTW:+2	killed	chk::rule_cases 
+tWRMRS	rule:tWRMRS:+2	killed-stage2	exact::twrmrs_at_a_whole_clock_sum 
+tWTRS	rule:tWTRS:+2	killed	chk::rule_cases 
+tccds	t:tccds:+2	killed	chk::rule_cases 
+tckpdx	t:tckpdx:+2	killed	chk::rule_cases 
+tcksrx	t:tcksrx:+2	killed	chk::rule_cases 
+tmrd	t:tmrd:+2	killed	chk::rule_cases 
+tpardq	t:tpardq:+2	killed-stage2	feat::data::write_data_parity_error_raises_derr_and_is_a_detection 
+trcdwr	t:trcdwr:+2	killed	chk::rule_cases 
+trfcpb	t:trfcpb:+2	killed	chk::rule_cases 
+trrdl	t:trrdl:+2	killed	chk::rule_cases 
+trrefd	t:trrefd:+2	killed	chk::rule_cases 
+twtrs	t:twtrs:+2	killed	chk::rule_cases 
+txsmrsf	t:txsmrsf:+2	survived	
+tACTPDE	rule:tACTPDE:-2	survived	
+tCCDS	rule:tCCDS:-2	killed	chk::rule_cases 
+tMOD	rule:tMOD:-2	survived	
+tMRSPDE	rule:tMRSPDE:-2	killed	chk::rule_cases 
+tPRPDER	rule:tPRPDER:-2	survived	
+tRCDWR	rule:tRCDWR:-2	killed	chk::rule_cases 
+tRDPDE	rule:tRDPDE:-2	killed	chk::rule_cases 
+tREFPBPDE	rule:tREFPBPDE:-2	survived	
+tRFCpb	rule:tRFCpb:-2	survived	
+tRRDS	rule:tRRDS:-2	killed	chk::rule_cases 
+tRTW	rule:tRTW:-2	killed	chk::rule_cases 
+tWRMRS	rule:tWRMRS:-2	survived	
+tWTRS	rule:tWTRS:-2	killed	chk::rule_cases 
+tccds	t:tccds:-2	killed	chk::rule_cases 
+tckpdx	t:tckpdx:-2	killed	chk::rule_cases 
+tcksrx	t:tcksrx:-2	killed	chk::rule_cases 
+tmrd	t:tmrd:-2	killed	chk::rule_cases 
+tpardq	t:tpardq:-2	killed-stage2	feat::data::write_data_parity_error_raises_derr_and_is_a_detection 
+trcdwr	t:trcdwr:-2	killed	chk::rule_cases 
+trfcpb	t:trfcpb:-2	killed	chk::rule_cases 
+trrdl	t:trrdl:-2	killed	chk::rule_cases 
+trrefd	t:trrefd:-2	killed	chk::rule_cases 
+twtrs	t:twtrs:-2	killed	chk::rule_cases 
+txsmrsf	t:txsmrsf:-2	survived	
+tCCDR	rule:tCCDR:+2	killed	chk::rule_cases 
+tFAW	rule:tFAW:+2	killed	chk::rule_cases 
+tMRD	rule:tMRD:+2	killed	chk::rule_cases 
+tPRPDEF	rule:tPRPDEF:+2	killed	chk::rule_cases 
+tRCDRD	rule:tRCDRD:+2	killed	chk::rule_cases 
+tRDMRS	rule:tRDMRS:+2	killed	chk::rule_cases 
+tRDSRE	rule:tRDSRE:+2	killed	chk::rule_cases 
+tREFPDE	rule:tREFPDE:+2	killed	chk::unreachable_limits_are_silent_at_the_earliest_legal_position 
+tRRDL	rule:tRRDL:+2	killed	chk::rule_cases 
+tRREFD	rule:tRREFD:+2	killed	chk::rule_cases 
+tWRAPDE	rule:tWRAPDE:+2	killed	chk::rule_cases 
+tWTRL	rule:tWTRL:+2	killed	chk::rule_cases 
+tccdr	t:tccdr:+2	killed	chk::rule_cases 
+tckpde	t:tckpde:+2	killed	chk::rule_cases 
+tcksre	t:tcksre:+2	killed	chk::rule_cases 
+tfaw	t:tfaw:+2	killed	chk::rule_cases 
+tparac	t:tparac:+2	killed-stage2	feat::data::ca_parity_error_raises_aerr_and_is_a_detection 
+trcdrd	t:trcdrd:+2	killed	chk::rule_cases 
+trfcab	t:trfcab:+2	killed	chk::rule_cases 
+trp_fs	t:trp_fs:+2	killed-stage2	exact::twrmrs_at_a_whole_clock_sum 
+trrds	t:trrds:+2	killed	chk::rule_cases 
+twtrl	t:twtrl:+2	killed	chk::rule_cases 
+txsmrs	t:txsmrs:+2	killed	chk::rule_cases 
+tCCDR	rule:tCCDR:-2	killed	chk::rule_cases 
+tFAW	rule:tFAW:-2	killed	chk::rule_cases 
+tMRD	rule:tMRD:-2	killed	chk::rule_cases 
+tPRPDEF	rule:tPRPDEF:-2	killed	chk::rule_cases 
+tRCDRD	rule:tRCDRD:-2	killed	chk::rule_cases 
+tRDMRS	rule:tRDMRS:-2	killed	chk::rule_cases 
+tRDSRE	rule:tRDSRE:-2	killed	chk::rule_cases 
+tREFPDE	rule:tREFPDE:-2	survived	
+tRRDL	rule:tRRDL:-2	killed	chk::rule_cases 
+tRREFD	rule:tRREFD:-2	killed	chk::rule_cases 
+tWRAPDE	rule:tWRAPDE:-2	killed	chk::rule_cases 
+tWTRL	rule:tWTRL:-2	killed	chk::rule_cases 
+tccdr	t:tccdr:-2	killed	chk::rule_cases 
+tckpde	t:tckpde:-2	killed	chk::rule_cases 
+tcksre	t:tcksre:-2	killed	chk::rule_cases 
+tfaw	t:tfaw:-2	killed	chk::rule_cases 
+tparac	t:tparac:-2	killed-stage2	feat::data::ca_parity_error_raises_aerr_and_is_a_detection 
+trcdrd	t:trcdrd:-2	killed	chk::rule_cases 
+trfcab	t:trfcab:-2	killed	chk::rule_cases 
+trp_fs	t:trp_fs:-2	survived	
+trrds	t:trrds:-2	killed	chk::rule_cases 
+twtrl	t:twtrl:-2	killed	chk::rule_cases 
+txsmrs	t:txsmrs:-2	killed	chk::rule_cases 

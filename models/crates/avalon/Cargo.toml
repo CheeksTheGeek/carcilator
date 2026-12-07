@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "avalon"
+description = "Simulator-independent Avalon models: Avalon-MM host / agent (waitrequest, pipelined and fixed-latency reads, bursts, responses, lock) and Avalon-ST source / sink (readyLatency, readyAllowance, packets) with protocol checkers, interrupt sender / receiver and bridges to AXI4"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+amba = { path = "../amba" }
+
+
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut", "amba/mutation"]

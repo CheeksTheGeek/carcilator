@@ -1,0 +1,19 @@
+# The PIPE PHY model (crates/pcie-pipe) as a Carcilator foreign module: a PIPE PHY + the pcieVhost link partner behind the
+# MAC-side PIPE ports of the user's controller. GPL-3.0-or-later because it links the GPL pcieVhost crates.
+# Cargo.toml is GENERATED from this template by tools/pipe/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator
+# source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "pcie-pipe-carc"
+description = "PIPE PHY + link partner as a Carcilator foreign module"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+pcie-pipe = { path = "../pcie-pipe" }
+pcievhost = { path = "../pcievhost" }
+pcie-rev = { path = "../pcie-rev" }

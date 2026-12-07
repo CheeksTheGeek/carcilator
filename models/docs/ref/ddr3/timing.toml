@@ -1,0 +1,6964 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-3F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Table 68/69 are rotated pages: the printed page headers fall inside the row list of the text extraction, so every row is attributed to the table's page range (pp.167-173 / pp.174-179) rather than a single page; cell counts were checked against the page renderings.",
+  "tCK(abs) prints min/max as tCK(avg)min + tJIT(per)min / tCK(avg)max + tJIT(per)max; recorded as an expression. tJIT(duty) prints '-' for every grade (no limit); no row emitted.",
+  "tDH(base) DC100 at DDR3-1866/2133: Table 69 (p.175) prints '-' while Table 76 (p.191) gives 70 / 55 ps at the 2 V/ns DQ / 4 V/ns DQS reference; the Table 76 values are used. tDS(base) AC150 at 1866/2133 prints '-' (not defined).",
+  "tIS(base) AC135 for DDR3-1866/2133 exists only in Table 70 (p.182: 65 / 60 ps); Table 69 prints '-' on the AC150 row and 150 / 135 ps on the AC125 row. Table 73 is titled 'Alternate AC135' but its banner says 'Alternate AC125 Threshold -> ... +135mV' (a misprint of AC135).",
+  "Table 79 is labelled 'DQS Slew rate' on the rows and 'DQS, DQS# Differential Slew Rate' on the columns; the boxed zero cell (row 2.0, column 4.0) and 13.6.1 (2 V/ns DQ, 4 V/ns DQS reference) show rows = DQ slew, columns = DQS differential slew. Recorded that way.",
+  "tWRPDEN / tWRAPDEN are printed twice (BL8OTF/BL8MRS/BC4OTF and BC4MRS); the BC4MRS variants are named tWRPBC4DEN / tWRAPBC4DEN here (the printed symbol is tWRPDEN / tWRAPDEN). WR is the MR0 value (note 10); tWR/tCK(avg) is rounded up (note 9).",
+  "tPD max is 9 * tREFI (printed) while 4.17.1 says 'limited by 9 times tREFI of the device'; tREFI depends on TOPER (note 15).",
+  "tCPDED is 1 nCK for 800-1600 and 2 nCK for 1866/2133; tACTPDEN / tPRPDEN / tREFPDEN are 1 nCK except 2 nCK at DDR3-2133 only.",
+  "Specific Note e (13.3) defines tnPARAM = RU{tPARAM / tCK(avg)}: a plain round-up with no correction factor; the model uses exact integer arithmetic on the tCK(avg) in ps supplied by the user ('defined here').",
+  "Table 68/69 note 12 ('output timing deratings ... t.b.d.') leaves the jitter derating of output timings undefined; the model produces output timings at their nominal value.",
+  "tRFC(min) has one column per density (Table 61, 512Mb..8Gb) and no per-speed-bin variation; repeated for every grade. tXPR / tXS use tRFC(min) of the device density.",
+]
+
+[meta]
+source = "JEDEC JESD79-3F (July 2012; the PDF metadata title reads JESD79-3D): section 13 Tables 68 (DDR3-800..1600) and 69 (DDR3-1866/2133), 12.2 Table 61, 3.3, 5, 13.5 Table 70, 13.6 Table 76"
+grades = ["DDR3-800", "DDR3-1066", "DDR3-1333", "DDR3-1600", "DDR3-1866", "DDR3-2133"]
+row_schema = "one [[param]] per (name, speed grade, variant); keys: name, desc, group, grade, [pagesize | density | temp | option | variant_burst], min, max, unit, notes, src"
+absent_min_max = "a missing min or max key means the cell printed a dash (no limit / not specified)"
+unit_semantics = "unit is the printed units column; the structured form is authoritative"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCK(DLL_OFF)"
+desc = "Minimum clock cycle time, DLL off mode (no maximum besides tREFI)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = 8 }
+unit = "ns"
+notes = [6]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-800"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-1066"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-1333"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-1600"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-1866"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCK(avg)"
+desc = "Average clock period: per CL/CWL row of the speed bin tables (12.3)"
+group = "clock"
+grade = "DDR3-2133"
+min = { see = "speed_bins.toml" }
+max = { see = "speed_bins.toml" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCH(avg)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCL(avg)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = 0.47 }
+max = { value = 0.53 }
+unit = "tCK(avg)"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-800"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-1066"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-1333"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-1600"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-1866"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCK(abs)"
+desc = "Absolute clock period (rising edge to rising edge)"
+group = "clock"
+grade = "DDR3-2133"
+min = { expr = "tCK(avg)min + tJIT(per)min" }
+max = { expr = "tCK(avg)max + tJIT(per)max" }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCH(abs)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [25]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tCL(abs)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = 0.43 }
+unit = "tCK(avg)"
+notes = [26]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -100 }
+max = { value = 100 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -90 }
+max = { value = 90 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -80 }
+max = { value = 80 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -70 }
+max = { value = 70 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -60 }
+max = { value = 60 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (printed JIT(per))"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -50 }
+max = { value = 50 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -90 }
+max = { value = 90 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -80 }
+max = { value = 80 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -70 }
+max = { value = 70 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -60 }
+max = { value = 60 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -50 }
+max = { value = 50 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(per,lck)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -40 }
+max = { value = 40 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-800"
+max = { value = 200 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-1066"
+max = { value = 180 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-1333"
+max = { value = 160 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-1600"
+max = { value = 140 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-1866"
+max = { value = 120 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(cc)"
+group = "clock"
+grade = "DDR3-2133"
+max = { value = 100 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-800"
+max = { value = 180 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-1066"
+max = { value = 160 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-1333"
+max = { value = 140 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-1600"
+max = { value = 120 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-1866"
+max = { value = 100 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tJIT(cc,lck)"
+group = "clock"
+grade = "DDR3-2133"
+max = { value = 80 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -147 }
+max = { value = 147 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -132 }
+max = { value = 132 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -118 }
+max = { value = 118 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -103 }
+max = { value = 103 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -88 }
+max = { value = 88 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(2per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -74 }
+max = { value = 74 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -175 }
+max = { value = 175 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -157 }
+max = { value = 157 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -140 }
+max = { value = 140 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -122 }
+max = { value = 122 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -105 }
+max = { value = 105 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(3per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -87 }
+max = { value = 87 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -194 }
+max = { value = 194 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -175 }
+max = { value = 175 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -155 }
+max = { value = 155 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -136 }
+max = { value = 136 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -117 }
+max = { value = 117 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(4per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -97 }
+max = { value = 97 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -209 }
+max = { value = 209 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -188 }
+max = { value = 188 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -168 }
+max = { value = 168 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -147 }
+max = { value = 147 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -126 }
+max = { value = 126 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(5per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -105 }
+max = { value = 105 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -222 }
+max = { value = 222 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -200 }
+max = { value = 200 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -177 }
+max = { value = 177 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -155 }
+max = { value = 155 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -133 }
+max = { value = 133 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(6per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -111 }
+max = { value = 111 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -232 }
+max = { value = 232 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -209 }
+max = { value = 209 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -186 }
+max = { value = 186 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -163 }
+max = { value = 163 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -139 }
+max = { value = 139 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(7per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -116 }
+max = { value = 116 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -241 }
+max = { value = 241 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -217 }
+max = { value = 217 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -193 }
+max = { value = 193 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -169 }
+max = { value = 169 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -145 }
+max = { value = 145 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(8per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -121 }
+max = { value = 121 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -249 }
+max = { value = 249 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -224 }
+max = { value = 224 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -200 }
+max = { value = 200 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -175 }
+max = { value = 175 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -150 }
+max = { value = 150 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(9per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -125 }
+max = { value = 125 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -257 }
+max = { value = 257 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -231 }
+max = { value = 231 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -205 }
+max = { value = 205 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -180 }
+max = { value = 180 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -154 }
+max = { value = 154 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(10per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -128 }
+max = { value = 128 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -263 }
+max = { value = 263 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -237 }
+max = { value = 237 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -210 }
+max = { value = 210 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -184 }
+max = { value = 184 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -158 }
+max = { value = 158 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(11per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -132 }
+max = { value = 132 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-800"
+min = { value = -269 }
+max = { value = 269 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-1066"
+min = { value = -242 }
+max = { value = 242 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-1333"
+min = { value = -215 }
+max = { value = 215 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-1600"
+min = { value = -188 }
+max = { value = 188 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-1866"
+min = { value = -161 }
+max = { value = 161 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(12per)"
+group = "clock"
+grade = "DDR3-2133"
+min = { value = -134 }
+max = { value = 134 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-800"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-1066"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-1333"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-1600"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.1 Table 68 (pp.167-168)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-1866"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tERR(nper)"
+desc = "Cumulative error across n = 13..50 cycles (formula row)"
+group = "clock"
+grade = "DDR3-2133"
+n_range = "13..50"
+min = { expr = "(1 + 0.68*ln(n)) * tJIT(per)min" }
+max = { expr = "(1 + 0.68*ln(n)) * tJIT(per)max" }
+unit = "ps"
+notes = [24]
+src = "JESD79-3F 13.2 Table 69 (pp.174-175)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-800"
+max = { value = 200 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-1066"
+max = { value = 150 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-1333"
+max = { value = 125 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-1600"
+max = { value = 100 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-1866"
+max = { value = 85 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tDQSQ"
+group = "data"
+grade = "DDR3-2133"
+max = { value = 75 }
+unit = "ps"
+notes = [13]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-800"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-1066"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-1333"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-1600"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-1866"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tQH"
+group = "data"
+grade = "DDR3-2133"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-800"
+min = { value = -800 }
+max = { value = 400 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-1066"
+min = { value = -600 }
+max = { value = 300 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-1333"
+min = { value = -500 }
+max = { value = 250 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-1600"
+min = { value = -450 }
+max = { value = 225 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-1866"
+min = { value = -390 }
+max = { value = 195 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tLZ(DQ)"
+group = "data"
+grade = "DDR3-2133"
+min = { value = -360 }
+max = { value = 180 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-800"
+max = { value = 400 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-1066"
+max = { value = 300 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-1333"
+max = { value = 250 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-1600"
+max = { value = 225 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-1866"
+max = { value = 195 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tHZ(DQ)"
+group = "data"
+grade = "DDR3-2133"
+max = { value = 180 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-800"
+min = { value = 600 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-1066"
+min = { value = 490 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-1333"
+min = { value = 400 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-1600"
+min = { value = 360 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (p.168)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-1866"
+min = { value = 320 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR3-2133"
+min = { value = 280 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.2 Table 69 (pp.175-176)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "data"
+grade = "DDR3-800"
+option = "AC175"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 75 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "data"
+grade = "DDR3-1066"
+option = "AC175"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 25 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "data"
+grade = "DDR3-800"
+option = "AC150"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 125 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "data"
+grade = "DDR3-1066"
+option = "AC150"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 75 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "data"
+grade = "DDR3-1333"
+option = "AC150"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 30 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "data"
+grade = "DDR3-1600"
+option = "AC150"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 10 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold (optional in DDR3 SDRAM)"
+group = "data"
+grade = "DDR3-800"
+option = "AC135"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 165 }
+unit = "ps"
+notes = ["2", 3]
+src = "JESD79-3F 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold (optional in DDR3 SDRAM)"
+group = "data"
+grade = "DDR3-1066"
+option = "AC135"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 115 }
+unit = "ps"
+notes = ["2", 3]
+src = "JESD79-3F 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold (optional in DDR3 SDRAM)"
+group = "data"
+grade = "DDR3-1333"
+option = "AC135"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 60 }
+unit = "ps"
+notes = ["2", 3]
+src = "JESD79-3F 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold (optional in DDR3 SDRAM)"
+group = "data"
+grade = "DDR3-1600"
+option = "AC135"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 40 }
+unit = "ps"
+notes = ["2", 3]
+src = "JESD79-3F 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold"
+group = "data"
+grade = "DDR3-1866"
+option = "AC135"
+slew_ref = "2V/ns DQ, 4V/ns DQS"
+min = { value = 68 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.2 Table 69 (p.175), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDS(base)"
+desc = "Data setup to DQS referenced to Vih(ac)/Vil(ac), AC135 threshold"
+group = "data"
+grade = "DDR3-2133"
+option = "AC135"
+slew_ref = "2V/ns DQ, 4V/ns DQS"
+min = { value = 53 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.2 Table 69 (p.175), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS referenced to Vih(dc)/Vil(dc), DC100"
+group = "data"
+grade = "DDR3-800"
+option = "DC100"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 150 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS referenced to Vih(dc)/Vil(dc), DC100"
+group = "data"
+grade = "DDR3-1066"
+option = "DC100"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 100 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS referenced to Vih(dc)/Vil(dc), DC100"
+group = "data"
+grade = "DDR3-1333"
+option = "DC100"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 65 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS referenced to Vih(dc)/Vil(dc), DC100"
+group = "data"
+grade = "DDR3-1600"
+option = "DC100"
+slew_ref = "1V/ns DQ, 2V/ns DQS"
+min = { value = 45 }
+unit = "ps"
+notes = ["d", 17]
+src = "JESD79-3F 13.1 Table 68 (p.168), 13.6 Table 76 (p.191)"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS, DC100"
+group = "data"
+grade = "DDR3-1866"
+option = "DC100"
+slew_ref = "2V/ns DQ, 4V/ns DQS"
+min = { value = 70 }
+unit = "ps"
+notes = ["1"]
+src = "JESD79-3F 13.6 Table 76 (p.191); Table 69 (p.175) prints '-' for this cell"
+
+[[param]]
+name = "tDH(base)"
+desc = "Data hold from DQS, DC100"
+group = "data"
+grade = "DDR3-2133"
+option = "DC100"
+slew_ref = "2V/ns DQ, 4V/ns DQS"
+min = { value = 55 }
+unit = "ps"
+notes = ["1"]
+src = "JESD79-3F 13.6 Table 76 (p.191); Table 69 (p.175) prints '-' for this cell"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRPRE"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.9 }
+max = { see_note = 19 }
+unit = "tCK(avg)"
+notes = [13, 19, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRPST"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.3 }
+max = { see_note = 11 }
+unit = "tCK(avg)"
+notes = [11, 13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tQSH"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.38 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tQSL"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.4 }
+unit = "tCK(avg)"
+notes = [13, "g"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWPRE"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.9 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWPST"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.3 }
+unit = "tCK(avg)"
+notes = [1]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = -400 }
+max = { value = 400 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = -300 }
+max = { value = 300 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = -255 }
+max = { value = 255 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = -225 }
+max = { value = 225 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = -195 }
+max = { value = 195 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSCK"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = -180 }
+max = { value = 180 }
+unit = "ps"
+notes = [13, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = -800 }
+max = { value = 400 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = -600 }
+max = { value = 300 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = -500 }
+max = { value = 250 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = -450 }
+max = { value = 225 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = -390 }
+max = { value = 195 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS and DQS# low-impedance time (referenced from RL - 1)"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = -360 }
+max = { value = 180 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-800"
+max = { value = 400 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-1066"
+max = { value = 300 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-1333"
+max = { value = 250 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-1600"
+max = { value = 225 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-1866"
+max = { value = 195 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tHZ(DQS)"
+desc = "DQS and DQS# high-impedance time (referenced from RL + BL/2)"
+group = "strobe"
+grade = "DDR3-2133"
+max = { value = 180 }
+unit = "ps"
+notes = [13, 14, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSL"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [29, 31]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSH"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK(avg)"
+notes = [30, 31]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = -0.27 }
+max = { value = 0.27 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = -0.27 }
+max = { value = 0.27 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDQSS"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = -0.27 }
+max = { value = 0.27 }
+unit = "tCK(avg)"
+notes = ["c"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDSS"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-800"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-1066"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-1333"
+min = { value = 0.2 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-1600"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.1 Table 68 (pp.168-169)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-1866"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDSH"
+group = "strobe"
+grade = "DDR3-2133"
+min = { value = 0.18 }
+unit = "tCK(avg)"
+notes = ["c", 32]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-800"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-1066"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-1333"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-1600"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-1866"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDLLK"
+group = "cmd"
+grade = "DDR3-2133"
+min = { value = 512 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal READ to PRECHARGE delay"
+group = "cmd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWTR"
+desc = "Delay from start of internal write transaction to internal read command"
+group = "cmd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e", 18]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-800"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-1066"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-1333"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-1600"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-1866"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "cmd"
+grade = "DDR3-2133"
+min = { value = 15 }
+unit = "ns"
+notes = ["e", 18]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-800"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-1066"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-1333"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-1600"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-1866"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMRD"
+group = "cmd"
+grade = "DDR3-2133"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMOD"
+group = "cmd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 12, ns = 15 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-800"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-1066"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-1333"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-1600"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-1866"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS# to CAS# command delay"
+group = "cmd"
+grade = "DDR3-2133"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-800"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-1066"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-1333"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-1600"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-1866"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tDAL(min)"
+desc = "Auto precharge write recovery + precharge time"
+group = "cmd"
+grade = "DDR3-2133"
+min = { expr = "WR + roundup(tRP / tCK(avg))" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-800"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-1066"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-1333"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-1600"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.1 Table 68 (p.169)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-1866"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tMPRR"
+desc = "Multi-Purpose Register recovery time"
+group = "cmd"
+grade = "DDR3-2133"
+min = { value = 1 }
+unit = "nCK"
+notes = [22]
+src = "JESD79-3F 13.2 Table 69 (p.176)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-800"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 10 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-1066"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-1333"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 6 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-1600"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 6 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-1866"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 5.0 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 1KB page size"
+group = "ca"
+grade = "DDR3-2133"
+pagesize = "1K"
+min = { rule = "max", nck = 4, ns = 5.0 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-800"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 10 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-1066"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 10 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-1333"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-1600"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 7.5 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-1866"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 6.0 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tRRD"
+desc = "ACTIVE to ACTIVE command period for 2KB page size"
+group = "ca"
+grade = "DDR3-2133"
+pagesize = "2K"
+min = { rule = "max", nck = 4, ns = 6.0 }
+unit = ""
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-800"
+pagesize = "1K"
+min = { value = 40 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-1066"
+pagesize = "1K"
+min = { value = 37.5 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-1333"
+pagesize = "1K"
+min = { value = 30 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-1600"
+pagesize = "1K"
+min = { value = 30 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-1866"
+pagesize = "1K"
+min = { value = 27 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 1KB page size"
+group = "ca"
+grade = "DDR3-2133"
+pagesize = "1K"
+min = { value = 25 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-800"
+pagesize = "2K"
+min = { value = 50 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-1066"
+pagesize = "2K"
+min = { value = 50 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-1333"
+pagesize = "2K"
+min = { value = 45 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-1600"
+pagesize = "2K"
+min = { value = 40 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-1866"
+pagesize = "2K"
+min = { value = 35 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window for 2KB page size"
+group = "ca"
+grade = "DDR3-2133"
+pagesize = "2K"
+min = { value = 35 }
+unit = "ns"
+notes = ["e"]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "ca"
+grade = "DDR3-800"
+option = "AC175"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 200 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "ca"
+grade = "DDR3-1066"
+option = "AC175"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 125 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "ca"
+grade = "DDR3-1333"
+option = "AC175"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 65 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC175 threshold"
+group = "ca"
+grade = "DDR3-1600"
+option = "AC175"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 45 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "ca"
+grade = "DDR3-800"
+option = "AC150"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 350 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "ca"
+grade = "DDR3-1066"
+option = "AC150"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 275 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "ca"
+grade = "DDR3-1333"
+option = "AC150"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 190 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC150 threshold"
+group = "ca"
+grade = "DDR3-1600"
+option = "AC150"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 170 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.1 Table 68 (p.169), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC135 threshold (Table 70 only; Table 69 prints '-' for the AC150 row)"
+group = "ca"
+grade = "DDR3-1866"
+option = "AC135"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 65 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC135 threshold (Table 70 only; Table 69 prints '-' for the AC150 row)"
+group = "ca"
+grade = "DDR3-2133"
+option = "AC135"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 60 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC125 threshold"
+group = "ca"
+grade = "DDR3-1866"
+option = "AC125"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 150 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.2 Table 69 (p.177), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Command and address setup to CK referenced to Vih(ac)/Vil(ac), AC125 threshold"
+group = "ca"
+grade = "DDR3-2133"
+option = "AC125"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 135 }
+unit = "ps"
+notes = ["b", 16, 27]
+src = "JESD79-3F 13.2 Table 69 (p.177), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-800"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 275 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-1066"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 200 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-1333"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 140 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-1600"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 120 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-1866"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 100 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Command and address hold from CK referenced to Vih(dc)/Vil(dc), DC100"
+group = "ca"
+grade = "DDR3-2133"
+option = "DC100"
+slew_ref = "1V/ns CMD/ADD, 2V/ns CK"
+min = { value = 95 }
+unit = "ps"
+notes = ["b", 16]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177), 13.5 Table 70 (p.182)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-800"
+min = { value = 900 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-1066"
+min = { value = 780 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-1333"
+min = { value = 620 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-1600"
+min = { value = 560 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.1 Table 68 (pp.169-170)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-1866"
+min = { value = 535 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR3-2133"
+min = { value = 470 }
+unit = "ps"
+notes = [28]
+src = "JESD79-3F 13.2 Table 69 (pp.176-177)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-800"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tZQinit"
+desc = "Power-up and RESET calibration time"
+group = "cal"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 512, ns = 640 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-800"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tZQoper"
+desc = "Normal operation full calibration time"
+group = "cal"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 256, ns = 320 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-800"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tZQCS"
+desc = "Normal operation short calibration time"
+group = "cal"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 64, ns = 80 }
+unit = ""
+notes = [23]
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-800"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.170)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tXPR"
+desc = "Exit reset from CKE HIGH to a valid command"
+group = "rst"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.177)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-800"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tXS"
+desc = "Exit self refresh to commands not requiring a locked DLL"
+group = "sr"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 5, ns_expr = "tRFC(min) + 10ns" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-800"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1066"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1333"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1600"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-1866"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tXSDLL"
+desc = "Exit self refresh to commands requiring a locked DLL"
+group = "sr"
+grade = "DDR3-2133"
+min = { expr = "tDLLK(min)" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-800"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-1066"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-1333"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-1600"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-1866"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKESR"
+desc = "Minimum CKE low width for self refresh entry to exit timing"
+group = "sr"
+grade = "DDR3-2133"
+min = { expr = "tCKE(min) + 1nCK" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-800"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKSRE"
+desc = "Valid clock requirement after SRE or PDE"
+group = "sr"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-800"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.170-171)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tCKSRX"
+desc = "Valid clock requirement before SRX, PDX or reset exit"
+group = "sr"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.177-178)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 3, ns = 7.5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 3, ns = 7.5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 3, ns = 6 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 3, ns = 6 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 3, ns = 6 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tXP"
+desc = "Exit power down with DLL on to any valid command; exit precharge power down with DLL frozen to commands not requiring a locked DLL"
+group = "pd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 3, ns = 6 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tXPDLL"
+desc = "Exit precharge power down with DLL frozen to commands requiring a locked DLL"
+group = "pd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 10, ns = 24 }
+unit = ""
+notes = [2]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-800"
+min = { rule = "max", nck = 3, ns = 7.5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 3, ns = 5.625 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 3, ns = 5.625 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 3, ns = 5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 3, ns = 5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width"
+group = "pd"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 3, ns = 5 }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-800"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-1066"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-1333"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-1600"
+min = { value = 1 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-1866"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tCPDED"
+desc = "Command pass disable delay"
+group = "pd"
+grade = "DDR3-2133"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-800"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-1066"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-1333"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-1600"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-1866"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tPD"
+desc = "Power down entry to exit timing"
+group = "pd"
+grade = "DDR3-2133"
+min = { expr = "tCKE(min)" }
+max = { expr = "9 * tREFI" }
+unit = ""
+notes = [15]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-800"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-1066"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-1333"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-1600"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-1866"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tACTPDEN"
+desc = "Timing of ACT command to power down entry"
+group = "pd"
+grade = "DDR3-2133"
+min = { value = 2 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-800"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-1066"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-1333"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-1600"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-1866"
+min = { value = 1 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tPRPDEN"
+desc = "Timing of PRE or PREA command to power down entry"
+group = "pd"
+grade = "DDR3-2133"
+min = { value = 2 }
+unit = "nCK"
+notes = [20]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-800"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-1066"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-1333"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-1600"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-1866"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tRDPDEN"
+desc = "Timing of RD/RDA command to power down entry"
+group = "pd"
+grade = "DDR3-2133"
+min = { expr = "RL + 4 + 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-800"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1066"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1333"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1600"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1866"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRPDEN"
+desc = "Timing of WR command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-2133"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-800"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1066"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1333"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1600"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-1866"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRAPDEN"
+desc = "Timing of WRA command to power down entry (BL8OTF, BL8MRS, BC4OTF)"
+group = "pd"
+grade = "DDR3-2133"
+variant_burst = "BL8OTF,BL8MRS,BC4OTF"
+min = { expr = "WL + 4 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-800"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1066"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1333"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1600"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1866"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRPBC4DEN"
+desc = "Timing of WR command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-2133"
+variant_burst = "BC4MRS"
+name_printed = "tWRPDEN"
+min = { expr = "WL + 2 + (tWR / tCK(avg))" }
+unit = "nCK"
+notes = [9]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-800"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1066"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1333"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1600"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-1866"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tWRAPBC4DEN"
+desc = "Timing of WRA command to power down entry (BC4MRS)"
+group = "pd"
+grade = "DDR3-2133"
+variant_burst = "BC4MRS"
+name_printed = "tWRAPDEN"
+min = { expr = "WL + 2 + WR + 1" }
+unit = "nCK"
+notes = [10]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-800"
+min = { value = 1 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-1066"
+min = { value = 1 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-1333"
+min = { value = 1 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-1600"
+min = { value = 1 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-1866"
+min = { value = 1 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tREFPDEN"
+desc = "Timing of REF command to power down entry"
+group = "pd"
+grade = "DDR3-2133"
+min = { value = 2 }
+unit = "nCK"
+notes = [20, 21]
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-800"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-1066"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-1333"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-1600"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.171-172)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-1866"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "tMRSPDEN"
+desc = "Timing of MRS command to power down entry"
+group = "pd"
+grade = "DDR3-2133"
+min = { expr = "tMOD(min)" }
+unit = ""
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-800"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-1066"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-1333"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-1600"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-1866"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTLon"
+desc = "ODT turn on latency"
+group = "odt"
+grade = "DDR3-2133"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-800"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-1066"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-1333"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-1600"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-1866"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTLoff"
+desc = "ODT turn off latency"
+group = "odt"
+grade = "DDR3-2133"
+min = { expr = "WL - 2 = CWL + AL - 2" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTH4"
+desc = "ODT high time without write command or with write command and BC4"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 4 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "ODTH8"
+desc = "ODT high time with write command and BL8"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 6 }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAONPD"
+desc = "Asynchronous RTT turn-on delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAOFPD"
+desc = "Asynchronous RTT turn-off delay (power down with DLL frozen)"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 2 }
+max = { value = 8.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-800"
+min = { value = -400 }
+max = { value = 400 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = -300 }
+max = { value = 300 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = -250 }
+max = { value = 250 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = -225 }
+max = { value = 225 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = -195 }
+max = { value = 195 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAON"
+desc = "RTT turn-on"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = -180 }
+max = { value = 180 }
+unit = "ps"
+notes = [7, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tAOF"
+desc = "RTT_Nom and RTT_WR turn-off time from ODTLoff reference"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = [8, "f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-800"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-1066"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-1333"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-1600"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.1 Table 68 (p.172)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-1866"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tADC"
+desc = "RTT dynamic change skew"
+group = "odt"
+grade = "DDR3-2133"
+min = { value = 0.3 }
+max = { value = 0.7 }
+unit = "tCK(avg)"
+notes = ["f"]
+src = "JESD79-3F 13.2 Table 69 (p.178)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-800"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-1066"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-1333"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-1600"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-1866"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tANPD"
+desc = "Start of the synchronous/asynchronous ODT transition period before PD entry/exit"
+group = "odt"
+grade = "DDR3-2133"
+min = { expr = "WL - 1" }
+unit = "nCK"
+notes = []
+src = "JESD79-3F 5.4.2 (p.100)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLMRD"
+desc = "First DQS/DQS# rising edge after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 40 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLDQSEN"
+desc = "DQS/DQS# delay after write leveling mode is programmed"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 25 }
+unit = "nCK"
+notes = [3]
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 325 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 245 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 195 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 165 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 140 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLS"
+desc = "Write leveling setup time from rising CK crossing to rising DQS crossing"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 125 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 325 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 245 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 195 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 165 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 140 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLH"
+desc = "Write leveling hold time from rising DQS crossing to rising CK crossing"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 125 }
+unit = "ps"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 0 }
+max = { value = 9 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 0 }
+max = { value = 9 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 0 }
+max = { value = 9 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 0 }
+max = { value = 7.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 0 }
+max = { value = 7.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLO"
+desc = "Write leveling output delay"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 0 }
+max = { value = 7.5 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-800"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-1066"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-1333"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-1600"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.1 Table 68 (pp.172-173)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-1866"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tWLOE"
+desc = "Write leveling output error"
+group = "wl"
+grade = "DDR3-2133"
+min = { value = 0 }
+max = { value = 2 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 13.2 Table 69 (pp.178-179)"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-800"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-1066"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-1333"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-1600"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-1866"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET"
+desc = "RESET# low at power-up with stable power"
+group = "init"
+grade = "DDR3-2133"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-800"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-1066"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-1333"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-1600"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-1866"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tPW_RESET(stable)"
+desc = "RESET# low for a reset at stable power"
+group = "init"
+grade = "DDR3-2133"
+min = { value = 100 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.2 (p.21) step 1"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-800"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-1066"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-1333"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-1600"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-1866"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tRESET_to_CKE"
+desc = "RESET# high to CKE active"
+group = "init"
+grade = "DDR3-2133"
+min = { value = 500 }
+unit = "us"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 2"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-800"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-1066"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-1333"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-1600"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-1866"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCKE_before_RESET"
+desc = "CKE low before RESET# is de-asserted"
+group = "init"
+grade = "DDR3-2133"
+min = { value = 10 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 1"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-800"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-1066"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-1333"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-1600"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-1866"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tCK_stable"
+desc = "Clock stable before CKE goes active"
+group = "init"
+grade = "DDR3-2133"
+min = { rule = "max", nck = 5, ns = 10 }
+unit = ""
+notes = []
+src = "JESD79-3F 3.3.1 (p.19) step 3 (10 ns or 5 tCK, whichever is larger)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-800"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1066"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1333"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1600"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1866"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-2133"
+density = "512Mb"
+min = { value = 90 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-800"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1066"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1333"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1600"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1866"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-2133"
+density = "1Gb"
+min = { value = 110 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-800"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1066"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1333"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1600"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1866"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-2133"
+density = "2Gb"
+min = { value = 160 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-800"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1066"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1333"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1600"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1866"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-2133"
+density = "4Gb"
+min = { value = 260 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-800"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1066"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1333"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1600"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-1866"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "REF command to ACT or REF command time"
+group = "rfc"
+grade = "DDR3-2133"
+density = "8Gb"
+min = { value = 350 }
+unit = "ns"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-800"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-800"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-1066"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-1066"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-1333"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-1333"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-1600"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-1600"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-1866"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-1866"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 0 C <= TCASE <= 85 C"
+group = "rfc"
+grade = "DDR3-2133"
+temp = "normal"
+min = { value = 7.8 }
+unit = "us"
+notes = []
+src = "JESD79-3F 12.2 Table 61 (p.156)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval, 85 C < TCASE <= 95 C"
+group = "rfc"
+grade = "DDR3-2133"
+temp = "extended"
+min = { value = 3.9 }
+unit = "us"
+notes = [1]
+src = "JESD79-3F 12.2 Table 61 (p.156); 6.2 Table 21 note 3a (p.109)"
+

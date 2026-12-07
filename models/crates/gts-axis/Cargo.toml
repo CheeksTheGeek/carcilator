@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "gts-axis"
+description = "Codecs and protocol checker for the Intel GTS AXI Streaming IP for PCI Express interfaces (docs/ref/intel_gts_rules.md)"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pcie4-axis = { path = "../pcie4-axis" }
+pcie-rev = { path = "../pcie-rev" }
+ptile-axis = { path = "../ptile-axis" }

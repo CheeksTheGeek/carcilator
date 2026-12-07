@@ -1,0 +1,6116 @@
+{
+ "source": "Agilex5-EMIF-IP-UG-817467.txt",
+ "ports": [
+  {
+   "port": "s0_axi4_clock_in",
+   "dir": "input",
+   "interface": "s0_axi4_clock_in",
+   "type": "clock",
+   "table": 38,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "s0_axi4_clock_out",
+   "dir": "output",
+   "interface": "s0_axi4_clock_out",
+   "type": "clock",
+   "table": 39,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "s0_axi4_reset_n",
+   "dir": "output",
+   "interface": "s0_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 40,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "core_init_n",
+   "dir": "input",
+   "interface": "core_init_n",
+   "type": "reset",
+   "table": 41,
+   "memory": "DDR4",
+   "section": "4.1.4"
+  },
+  {
+   "port": "s0_axi4_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awuser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_awready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_araddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_aruser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_arready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_wdata",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_wlast",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_wready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_bready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_bid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_bresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rdata",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rlast",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 42,
+   "memory": "DDR4",
+   "section": "4.1.5"
+  },
+  {
+   "port": "s0_axi4lite_clock",
+   "dir": "input",
+   "interface": "s0_axi4lite_clock",
+   "type": "clock",
+   "table": 43,
+   "memory": "DDR4",
+   "section": "4.1.6"
+  },
+  {
+   "port": "s0_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s0_axi4lite_reset_n",
+   "type": "reset",
+   "table": 44,
+   "memory": "DDR4",
+   "section": "4.1.6"
+  },
+  {
+   "port": "s0_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_awready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_arready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_wready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_bready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_rready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "s0_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 45,
+   "memory": "DDR4",
+   "section": "4.1.8"
+  },
+  {
+   "port": "mem_0_cke",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_odt",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_cs_n",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_a",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_ba",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_bg",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_act_n",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_par",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_dq",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_dqs_t",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_dqs_c",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_alert_n",
+   "dir": "input",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 46,
+   "memory": "DDR4",
+   "section": "4.1.9"
+  },
+  {
+   "port": "mem_0_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 47,
+   "memory": "DDR4",
+   "section": "4.1.10"
+  },
+  {
+   "port": "mem_0_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 47,
+   "memory": "DDR4",
+   "section": "4.1.10"
+  },
+  {
+   "port": "mem_0_reset_n",
+   "dir": "output",
+   "interface": "mem_reset_n",
+   "type": "conduit",
+   "table": 48,
+   "memory": "DDR4",
+   "section": "4.1.11"
+  },
+  {
+   "port": "oct_rzqin_0",
+   "dir": "input",
+   "interface": "oct_0",
+   "type": "conduit",
+   "table": 49,
+   "memory": "DDR4",
+   "section": "4.1.12"
+  },
+  {
+   "port": "ref_clk",
+   "dir": "input",
+   "interface": "ref_clk",
+   "type": "clock",
+   "table": 50,
+   "memory": "DDR4",
+   "section": "4.1.13"
+  },
+  {
+   "port": "s0_axi4_clock_in",
+   "dir": "input",
+   "interface": "s0_axi4_clock_in",
+   "type": "clock",
+   "table": 52,
+   "memory": "DDR5",
+   "section": "4.2.1"
+  },
+  {
+   "port": "s0_axi4_clock_out",
+   "dir": "output",
+   "interface": "s0_axi4_clock_out",
+   "type": "clock",
+   "table": 53,
+   "memory": "DDR5",
+   "section": "4.2.1"
+  },
+  {
+   "port": "s0_axi4_reset_n",
+   "dir": "output",
+   "interface": "s0_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 54,
+   "memory": "DDR5",
+   "section": "4.2.1"
+  },
+  {
+   "port": "core_init_n",
+   "dir": "input",
+   "interface": "core_init_n",
+   "type": "reset",
+   "table": 55,
+   "memory": "DDR5",
+   "section": "4.2.4"
+  },
+  {
+   "port": "s0_axi4_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awuser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_awready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_araddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_aruser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_arready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_wdata",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_wlast",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_wready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_bready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_bid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_bresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rdata",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rlast",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s0_axi4_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 56,
+   "memory": "DDR5",
+   "section": "4.2.5"
+  },
+  {
+   "port": "s1_axi4_awaddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awuser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_awready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_araddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_aruser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_arready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_wdata",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_wstrb",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_wlast",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_wvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_wready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_bready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_bid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_bresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_bvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rdata",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rlast",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s1_axi4_rvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 57,
+   "memory": "DDR5",
+   "section": "4.2.6"
+  },
+  {
+   "port": "s0_axi4lite_clock",
+   "dir": "input",
+   "interface": "s0_axi4lite_clock",
+   "type": "clock",
+   "table": 58,
+   "memory": "DDR5",
+   "section": "4.2.7"
+  },
+  {
+   "port": "s0_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s0_axi4lite_reset_n",
+   "type": "reset",
+   "table": 59,
+   "memory": "DDR5",
+   "section": "4.2.7"
+  },
+  {
+   "port": "s0_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_awready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_arready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_wready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_bready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_rready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "s0_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 60,
+   "memory": "DDR5",
+   "section": "4.2.9"
+  },
+  {
+   "port": "mem_0_cs_n",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_ca",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_dq",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_dqs_t",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_dqs_c",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_alert_n",
+   "dir": "input",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 61,
+   "memory": "DDR5",
+   "section": "4.2.10"
+  },
+  {
+   "port": "mem_0_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 62,
+   "memory": "DDR5",
+   "section": "4.2.11"
+  },
+  {
+   "port": "mem_0_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 62,
+   "memory": "DDR5",
+   "section": "4.2.11"
+  },
+  {
+   "port": "mem_0_reset_n",
+   "dir": "output",
+   "interface": "mem_reset_n_0",
+   "type": "conduit",
+   "table": 63,
+   "memory": "DDR5",
+   "section": "4.2.12"
+  },
+  {
+   "port": "mem_1_cs_n",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_ca",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_dq",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_dqs_t",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_dqs_c",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_alert_n",
+   "dir": "input",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 64,
+   "memory": "DDR5",
+   "section": "4.2.13"
+  },
+  {
+   "port": "mem_1_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 65,
+   "memory": "DDR5",
+   "section": "4.2.14"
+  },
+  {
+   "port": "mem_1_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 65,
+   "memory": "DDR5",
+   "section": "4.2.14"
+  },
+  {
+   "port": "mem_1_reset_n",
+   "dir": "output",
+   "interface": "mem_reset_n_1",
+   "type": "conduit",
+   "table": 66,
+   "memory": "DDR5",
+   "section": "4.2.15"
+  },
+  {
+   "port": "oct_rzqin_0",
+   "dir": "input",
+   "interface": "oct_0",
+   "type": "conduit",
+   "table": 67,
+   "memory": "DDR5",
+   "section": "4.2.16"
+  },
+  {
+   "port": "oct_rzqin_1",
+   "dir": "input",
+   "interface": "oct_1",
+   "type": "conduit",
+   "table": 68,
+   "memory": "DDR5",
+   "section": "4.2.17"
+  },
+  {
+   "port": "ref_clk",
+   "dir": "input",
+   "interface": "ref_clk",
+   "type": "clock",
+   "table": 69,
+   "memory": "DDR5",
+   "section": "4.2.18"
+  },
+  {
+   "port": "s0_axi4_clock_in",
+   "dir": "input",
+   "interface": "s0_axi4_clock_in",
+   "type": "clock",
+   "table": 71,
+   "memory": "LPDDR4",
+   "section": "4.3.1"
+  },
+  {
+   "port": "core_init_n",
+   "dir": "input",
+   "interface": "core_init_n",
+   "type": "reset",
+   "table": 72,
+   "memory": "LPDDR4",
+   "section": "4.3.2"
+  },
+  {
+   "port": "s0_axi4_reset_n",
+   "dir": "output",
+   "interface": "s0_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 73,
+   "memory": "LPDDR4",
+   "section": "4.3.2"
+  },
+  {
+   "port": "s0_axi4_clock_out",
+   "dir": "output",
+   "interface": "s0_axi4_clock_out",
+   "type": "clock",
+   "table": 74,
+   "memory": "LPDDR4",
+   "section": "4.3.2"
+  },
+  {
+   "port": "s1_axi4_reset_n",
+   "dir": "output",
+   "interface": "s1_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 75,
+   "memory": "LPDDR4",
+   "section": "4.3.2"
+  },
+  {
+   "port": "s1_axi4_clock_out",
+   "dir": "output",
+   "interface": "s1_axi4_clock_out",
+   "type": "clock",
+   "table": 76,
+   "memory": "LPDDR4",
+   "section": "4.3.2"
+  },
+  {
+   "port": "s0_axi4_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awuser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_awready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_araddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_aruser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_arready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_wdata",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_wlast",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_wready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_bready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_bid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_bresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rdata",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rlast",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s0_axi4_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 77,
+   "memory": "LPDDR4",
+   "section": "4.3.7"
+  },
+  {
+   "port": "s1_axi4_awaddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awuser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_awready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_araddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_aruser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_arready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_wdata",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_wstrb",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_wlast",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_wvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_wready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_bready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_bid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_bresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_bvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rdata",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rlast",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s1_axi4_rvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 78,
+   "memory": "LPDDR4",
+   "section": "4.3.8"
+  },
+  {
+   "port": "s2_axi4_awaddr",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awburst",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awlen",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awlock",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awqos",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awsize",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awuser",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awprot",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_awready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_araddr",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arburst",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arlen",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arlock",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arqos",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arsize",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_aruser",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arprot",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_arready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_wdata",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_wstrb",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_wlast",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_wvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_wready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_bready",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_bid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_bresp",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_bvalid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rready",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rdata",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rlast",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rresp",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s2_axi4_rvalid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 79,
+   "memory": "LPDDR4",
+   "section": "4.3.9"
+  },
+  {
+   "port": "s3_axi4_awaddr",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awburst",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awlen",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awlock",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awqos",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awsize",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awuser",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awprot",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_awready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_araddr",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arburst",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arlen",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arlock",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arqos",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arsize",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_aruser",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arprot",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_arready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_wdata",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_wstrb",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_wlast",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_wvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_wready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_bready",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_bid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_bresp",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_bvalid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rready",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rdata",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rlast",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rresp",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s3_axi4_rvalid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 80,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s0_axi4lite_clock",
+   "dir": "input",
+   "interface": "s0_axi4lite_clock",
+   "type": "clock",
+   "table": 81,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s0_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s0_axi4lite_reset_n",
+   "type": "reset",
+   "table": 82,
+   "memory": "LPDDR4",
+   "section": "4.3.10"
+  },
+  {
+   "port": "s0_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_awready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_arready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_wready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_bready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_rready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s0_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 83,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s1_axi4lite_clock",
+   "dir": "input",
+   "interface": "s1_axi4lite_clock",
+   "type": "clock",
+   "table": 84,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s1_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s1_axi4lite_reset_n",
+   "type": "reset",
+   "table": 85,
+   "memory": "LPDDR4",
+   "section": "4.3.13"
+  },
+  {
+   "port": "s1_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_awready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_arready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_wready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_bready",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_rready",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "s1_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 86,
+   "memory": "LPDDR4",
+   "section": "4.3.16"
+  },
+  {
+   "port": "mem_0_cs",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_ca",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_cke",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_dq",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_dqs_t",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_dqs_c",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_dmi",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 87,
+   "memory": "LPDDR4",
+   "section": "4.3.17"
+  },
+  {
+   "port": "mem_0_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 88,
+   "memory": "LPDDR4",
+   "section": "4.3.18"
+  },
+  {
+   "port": "mem_0_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 88,
+   "memory": "LPDDR4",
+   "section": "4.3.18"
+  },
+  {
+   "port": "mem_1_cs",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_ca",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_cke",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_dq",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_dqs_t",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_dqs_c",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_dmi",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 89,
+   "memory": "LPDDR4",
+   "section": "4.3.19"
+  },
+  {
+   "port": "mem_1_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 90,
+   "memory": "LPDDR4",
+   "section": "4.3.20"
+  },
+  {
+   "port": "mem_1_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 90,
+   "memory": "LPDDR4",
+   "section": "4.3.20"
+  },
+  {
+   "port": "mem_2_cs",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_ca",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_cke",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_dq",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_dqs_t",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_dqs_c",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_dmi",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 91,
+   "memory": "LPDDR4",
+   "section": "4.3.21"
+  },
+  {
+   "port": "mem_2_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_2",
+   "type": "conduit",
+   "table": 92,
+   "memory": "LPDDR4",
+   "section": "4.3.22"
+  },
+  {
+   "port": "mem_2_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_2",
+   "type": "conduit",
+   "table": 92,
+   "memory": "LPDDR4",
+   "section": "4.3.22"
+  },
+  {
+   "port": "mem_3_cs",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_ca",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_cke",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_dq",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_dqs_t",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_dqs_c",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_dmi",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 93,
+   "memory": "LPDDR4",
+   "section": "4.3.23"
+  },
+  {
+   "port": "mem_3_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_3",
+   "type": "conduit",
+   "table": 94,
+   "memory": "LPDDR4",
+   "section": "4.3.24"
+  },
+  {
+   "port": "mem_3_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_3",
+   "type": "conduit",
+   "table": 94,
+   "memory": "LPDDR4",
+   "section": "4.3.24"
+  },
+  {
+   "port": "mem_0_reset_n",
+   "dir": "output",
+   "interface": "mem_reset_n",
+   "type": "conduit",
+   "table": 95,
+   "memory": "LPDDR4",
+   "section": "4.3.25"
+  },
+  {
+   "port": "oct_rzqin_0",
+   "dir": "input",
+   "interface": "oct_0",
+   "type": "conduit",
+   "table": 96,
+   "memory": "LPDDR4",
+   "section": "4.3.26"
+  },
+  {
+   "port": "oct_rzqin_1",
+   "dir": "input",
+   "interface": "oct_1",
+   "type": "conduit",
+   "table": 97,
+   "memory": "LPDDR4",
+   "section": "4.3.27"
+  },
+  {
+   "port": "oct_rzqin_2",
+   "dir": "input",
+   "interface": "oct_2",
+   "type": "conduit",
+   "table": 98,
+   "memory": "LPDDR4",
+   "section": "4.3.28"
+  },
+  {
+   "port": "oct_rzqin_3",
+   "dir": "input",
+   "interface": "oct_3",
+   "type": "conduit",
+   "table": 99,
+   "memory": "LPDDR4",
+   "section": "4.3.29"
+  },
+  {
+   "port": "ref_clk",
+   "dir": "input",
+   "interface": "ref_clk",
+   "type": "clock",
+   "table": 100,
+   "memory": "LPDDR4",
+   "section": "4.3.30"
+  },
+  {
+   "port": "s0_axi4_clock_in",
+   "dir": "input",
+   "interface": "s0_axi4_clock_in",
+   "type": "clock",
+   "table": 102,
+   "memory": "LPDDR5",
+   "section": "4.4.1"
+  },
+  {
+   "port": "core_init_n",
+   "dir": "input",
+   "interface": "core_init_n",
+   "type": "reset",
+   "table": 103,
+   "memory": "LPDDR5",
+   "section": "4.4.2"
+  },
+  {
+   "port": "s0_axi4_reset_n",
+   "dir": "output",
+   "interface": "s0_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 104,
+   "memory": "LPDDR5",
+   "section": "4.4.2"
+  },
+  {
+   "port": "s0_axi4_clock_out",
+   "dir": "output",
+   "interface": "s0_axi4_clock_out",
+   "type": "clock",
+   "table": 105,
+   "memory": "LPDDR5",
+   "section": "4.4.2"
+  },
+  {
+   "port": "s1_axi4_reset_n",
+   "dir": "output",
+   "interface": "s1_axi4_ctrl_ready",
+   "type": "reset",
+   "table": 106,
+   "memory": "LPDDR5",
+   "section": "4.4.2"
+  },
+  {
+   "port": "s1_axi4_clock_out",
+   "dir": "output",
+   "interface": "s1_axi4_clock_out",
+   "type": "clock",
+   "table": 107,
+   "memory": "LPDDR5",
+   "section": "4.4.2"
+  },
+  {
+   "port": "s0_axi4_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awuser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_awready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_araddr",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arburst",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arlen",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arlock",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arqos",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arsize",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_aruser",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arprot",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_arready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_wdata",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_wlast",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_wready",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_bready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_bid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_bresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rready",
+   "dir": "input",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rdata",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rlast",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rresp",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s0_axi4_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4",
+   "type": "axi4",
+   "table": 108,
+   "memory": "LPDDR5",
+   "section": "4.4.7"
+  },
+  {
+   "port": "s1_axi4_awaddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awuser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_awready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_araddr",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arburst",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arlen",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arlock",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arqos",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arsize",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_aruser",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arprot",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_arready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_wdata",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_wstrb",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_wlast",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_wvalid",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_wready",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_bready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_bid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_bresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_bvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rready",
+   "dir": "input",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rdata",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rlast",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rresp",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s1_axi4_rvalid",
+   "dir": "output",
+   "interface": "s1_axi4",
+   "type": "axi4",
+   "table": 109,
+   "memory": "LPDDR5",
+   "section": "4.4.8"
+  },
+  {
+   "port": "s2_axi4_awaddr",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awburst",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awlen",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awlock",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awqos",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awsize",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awuser",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awprot",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_awready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_araddr",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arburst",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arlen",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arlock",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arqos",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arsize",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_aruser",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arprot",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_arready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_wdata",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_wstrb",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_wlast",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_wvalid",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_wready",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_bready",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_bid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_bresp",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_bvalid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rready",
+   "dir": "input",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rdata",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rlast",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rresp",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s2_axi4_rvalid",
+   "dir": "output",
+   "interface": "s2_axi4",
+   "type": "axi4",
+   "table": 110,
+   "memory": "LPDDR5",
+   "section": "4.4.9"
+  },
+  {
+   "port": "s3_axi4_awaddr",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awburst",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awlen",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awlock",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awqos",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awsize",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awuser",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awprot",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_awready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_araddr",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arburst",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arlen",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arlock",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arqos",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arsize",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_aruser",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arprot",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_arready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_wdata",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_wstrb",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_wlast",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_wvalid",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_wready",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_bready",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_bid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_bresp",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_bvalid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rready",
+   "dir": "input",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rdata",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rlast",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rresp",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s3_axi4_rvalid",
+   "dir": "output",
+   "interface": "s3_axi4",
+   "type": "axi4",
+   "table": 111,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s0_axi4lite_clock",
+   "dir": "input",
+   "interface": "s0_axi4lite_clock",
+   "type": "clock",
+   "table": 112,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s0_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s0_axi4lite_reset_n",
+   "type": "reset",
+   "table": 113,
+   "memory": "LPDDR5",
+   "section": "4.4.10"
+  },
+  {
+   "port": "s0_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_awready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_arready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_wready",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_bready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_rready",
+   "dir": "input",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s0_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s0_axi4lite",
+   "type": "axi4lite",
+   "table": 114,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s1_axi4lite_clock",
+   "dir": "input",
+   "interface": "s1_axi4lite_clock",
+   "type": "clock",
+   "table": 115,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s1_axi4lite_reset_n",
+   "dir": "input",
+   "interface": "s1_axi4lite_reset_n",
+   "type": "reset",
+   "table": 116,
+   "memory": "LPDDR5",
+   "section": "4.4.13"
+  },
+  {
+   "port": "s1_axi4lite_awaddr",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_awprot",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_awvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_awready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_araddr",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_arprot",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_arvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_arready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_wdata",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_wstrb",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_wvalid",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_wready",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_bready",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_bresp",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_bvalid",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_rready",
+   "dir": "input",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_rdata",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_rresp",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "s1_axi4lite_rvalid",
+   "dir": "output",
+   "interface": "s1_axi4lite",
+   "type": "axi4lite",
+   "table": 117,
+   "memory": "LPDDR5",
+   "section": "4.4.16"
+  },
+  {
+   "port": "mem_0_cs",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_ca",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_dq",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_rdqs_t",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_rdqs_c",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_dmi",
+   "dir": "inout",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_wck_t",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_wck_c",
+   "dir": "output",
+   "interface": "mem_0",
+   "type": "conduit",
+   "table": 118,
+   "memory": "LPDDR5",
+   "section": "4.4.17"
+  },
+  {
+   "port": "mem_0_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 119,
+   "memory": "LPDDR5",
+   "section": "4.4.18"
+  },
+  {
+   "port": "mem_0_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_0",
+   "type": "conduit",
+   "table": 119,
+   "memory": "LPDDR5",
+   "section": "4.4.18"
+  },
+  {
+   "port": "mem_1_cs",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_ca",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_dq",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_rdqs_t",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_rdqs_c",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_dmi",
+   "dir": "inout",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_wck_t",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_wck_c",
+   "dir": "output",
+   "interface": "mem_1",
+   "type": "conduit",
+   "table": 120,
+   "memory": "LPDDR5",
+   "section": "4.4.19"
+  },
+  {
+   "port": "mem_1_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 121,
+   "memory": "LPDDR5",
+   "section": "4.4.20"
+  },
+  {
+   "port": "mem_1_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_1",
+   "type": "conduit",
+   "table": 121,
+   "memory": "LPDDR5",
+   "section": "4.4.20"
+  },
+  {
+   "port": "mem_2_cs",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_ca",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_dq",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_rdqs_t",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_rdqs_c",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_dmi",
+   "dir": "inout",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_wck_t",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_wck_c",
+   "dir": "output",
+   "interface": "mem_2",
+   "type": "conduit",
+   "table": 122,
+   "memory": "LPDDR5",
+   "section": "4.4.21"
+  },
+  {
+   "port": "mem_2_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_2",
+   "type": "conduit",
+   "table": 123,
+   "memory": "LPDDR5",
+   "section": "4.4.22"
+  },
+  {
+   "port": "mem_2_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_2",
+   "type": "conduit",
+   "table": 123,
+   "memory": "LPDDR5",
+   "section": "4.4.22"
+  },
+  {
+   "port": "mem_3_cs",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_ca",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_dq",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_rdqs_t",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_rdqs_c",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_dmi",
+   "dir": "inout",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_wck_t",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_wck_c",
+   "dir": "output",
+   "interface": "mem_3",
+   "type": "conduit",
+   "table": 124,
+   "memory": "LPDDR5",
+   "section": "4.4.23"
+  },
+  {
+   "port": "mem_3_ck_t",
+   "dir": "output",
+   "interface": "mem_ck_3",
+   "type": "conduit",
+   "table": 125,
+   "memory": "LPDDR5",
+   "section": "4.4.24"
+  },
+  {
+   "port": "mem_3_ck_c",
+   "dir": "output",
+   "interface": "mem_ck_3",
+   "type": "conduit",
+   "table": 125,
+   "memory": "LPDDR5",
+   "section": "4.4.24"
+  },
+  {
+   "port": "mem_0_reset_n",
+   "dir": "output",
+   "interface": "mem_reset_n",
+   "type": "conduit",
+   "table": 126,
+   "memory": "LPDDR5",
+   "section": "4.4.25"
+  },
+  {
+   "port": "oct_rzqin_0",
+   "dir": "input",
+   "interface": "oct_0",
+   "type": "conduit",
+   "table": 127,
+   "memory": "LPDDR5",
+   "section": "4.4.26"
+  },
+  {
+   "port": "oct_rzqin_1",
+   "dir": "input",
+   "interface": "oct_1",
+   "type": "conduit",
+   "table": 128,
+   "memory": "LPDDR5",
+   "section": "4.4.27"
+  },
+  {
+   "port": "oct_rzqin_2",
+   "dir": "input",
+   "interface": "oct_2",
+   "type": "conduit",
+   "table": 129,
+   "memory": "LPDDR5",
+   "section": "4.4.28"
+  },
+  {
+   "port": "oct_rzqin_3",
+   "dir": "input",
+   "interface": "oct_3",
+   "type": "conduit",
+   "table": 130,
+   "memory": "LPDDR5",
+   "section": "4.4.29"
+  },
+  {
+   "port": "ref_clk",
+   "dir": "input",
+   "interface": "ref_clk",
+   "type": "clock",
+   "table": 131,
+   "memory": "LPDDR5",
+   "section": "4.4.30"
+  }
+ ]
+}

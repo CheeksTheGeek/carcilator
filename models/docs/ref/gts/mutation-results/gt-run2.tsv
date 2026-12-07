@@ -1,0 +1,10 @@
+crates/gts-axis/src/check.rs:315:logic:||->&&@315:29	crates/gts-axis/src/check.rs	315	logic	GT-AX-03	if total < HDR_BYTES || first.len() < HDR_BYTES {	||->&&@315:29	SURVIVED	
+crates/gts-axis/src/check.rs:345:lit:7->8@345:87	crates/gts-axis/src/check.rs	345	lit	GT-RX-01	let bar_ok = matches!(side.bar, 0..=5 | 7) && (self.cfg.bars >> if side.bar == 7	7->8@345:87	SURVIVED	
+crates/gts-axis/src/check.rs:360:logic:&&->||@360:60	crates/gts-axis/src/check.rs	360	logic	GT-ID-03	let in_flr = self.flr_pending.iter().any(|p| !p.0.2 && p.0.0 == side.pf);	&&->||@360:60	KILLED	flr_lifts_the_size_check_only_for_its_function
+crates/gts-axis/src/check.rs:364:lit:1->2@364:96	crates/gts-axis/src/check.rs	364	lit	GT-ID-03	if (ty == 0 || ty == 1) && !has_data(dw0) && !in_flr && let Some(m) = s.mrrs && 	1->2@364:96	SURVIVED	
+crates/gts-axis/src/check.rs:345:lit:7->6@345:87	crates/gts-axis/src/check.rs	345	lit	GT-RX-01	let bar_ok = matches!(side.bar, 0..=5 | 7) && (self.cfg.bars >> if side.bar == 7	7->6@345:87	SURVIVED	
+crates/gts-axis/src/check.rs:354:lit:7->8@354:127	crates/gts-axis/src/check.rs	354	lit	GT-ID-01	if side.pf >= self.cfg.funcs || (side.vf_active && (!self.cfg.sriov || side.vf >	7->8@354:127	SURVIVED	
+crates/gts-axis/src/check.rs:450:lit:7->8@450:138	crates/gts-axis/src/check.rs	450	lit	GT-FL-01	if self.flr_prev || d >> 15 != 0 || pf >= self.cfg.funcs || isvf && (!self.cfg.s	7->8@450:138	SURVIVED	
+crates/gts-axis/src/check.rs:504:logic:&&->||@504:48	crates/gts-axis/src/check.rs	504	logic	GT-CS-03	if !self.csr_rd_open && !(c.arvalid && c.arready) {	&&->||@504:48	KILLED	response_with_an_unaccepted_request
+crates/gts-axis/src/check.rs:364:lit:1->0@364:96	crates/gts-axis/src/check.rs	364	lit	GT-ID-03	if (ty == 0 || ty == 1) && !has_data(dw0) && !in_flr && let Some(m) = s.mrrs && 	1->0@364:96	SURVIVED	
+crates/gts-axis/src/check.rs:521:logic:&&->||@521:48	crates/gts-axis/src/check.rs	521	logic	GT-CS-03	if !self.csr_wr_open && !(c.awvalid && c.awready) {	&&->||@521:48	KILLED	response_with_an_unaccepted_request

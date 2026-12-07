@@ -1,0 +1,2 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# mutant <TAB> reason (an equivalent mutant no test can tell apart). Empty: every mutant of the last run is killed.

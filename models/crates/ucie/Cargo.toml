@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ucie"
+description = "Simulator-independent UCIe (Universal Chiplet Interconnect Express) models: sideband packets and messages, link training state machine, lane repair and reversal, mainband pin signalling, Die-to-Die adapter (RDI / FDI state machines, flit formats, CRC, retry), protocol mappings, rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# mutation hooks of the rule checker (src/mutation.rs, tools/ucie/mutate.sh)
+mutation = []

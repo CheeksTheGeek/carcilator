@@ -1,0 +1,151 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-3F for internal use; the specification itself is not reproduced.
+#
+# DDR3 mode registers MR0-MR3 (JESD79-3F 3.4 Figures 9-12, pp.24, 27, 30, 32; Tables 3-5). The MRS select is BA1:BA0 (00 MR0, 01 MR1, 10 MR2, 11 MR3); BA2 and the
+# address bits not listed are RFU and must be programmed 0 (Figure 9 note *1, Figure 10 note *1, Figure 11 note *1, Figure 12 note *1).
+# bits = address bits as the register field (MSB first); codes = (code as a binary string of those bits) -> meaning; "RES" = reserved.
+unresolved = [
+  "MR2 footnote *1 (Figure 11) lists A5 among the RFU bits although A5:A3 is the CWL field (codes 000..111 = CWL 5..12); the field table is used.",
+  "MR0 A12 / MR1 / MR2 values have no stated default: 3.4.1 says the contents are not defined after power-up or reset and must be written (all four MRs) before use.",
+  "MR0 CL codes 0111 (A6 A5 A4 A2 = 0 1 1 1, 'Reserved for 15') and 1001 ('Reserved for 16') are reserved; no speed bin allows CL > 14.",
+  "MR0 WR code 000 = 16 cycles and 110 = 12, 111 = 14 per Figure 9; the speed bins print no WR table (WR is derived from tWR = 15 ns).",
+  "MR1 Rtt_Nom RZQ/12 and RZQ/8 (A9 A6 A2 = 100, 101) carry note *4: allowed only if RTT_Nom is not used during writes (3.4.3); MR1 output driver impedance codes 10 and 11 are reserved.",
+  "Table 3 (burst order): the WRITE rows show the column address bits 'V' (A2:A0 ignored for the order of a BL8 write); BC4 writes use A2 (0 = first nibble 0-3, 1 = 4-7).",
+]
+
+[meta]
+source = "JESD79-3F 3.4 (Figures 9-12, Tables 3-5), 4.9 Tables 10-11, 4.10 Tables 12-13"
+mr_select = { MR0 = "00", MR1 = "01", MR2 = "10", MR3 = "11" }
+
+[[mr]]
+name = "MR0"
+ba = "000"
+src = "JESD79-3F 3.4.2 Figure 9 (p.24)"
+rfu = ["BA2", "A15", "A14", "A13"]
+
+[[mr.field]]
+name = "BL"
+bits = ["A1", "A0"]
+codes = { "00" = "BL8 fixed", "01" = "BC4 or BL8 on the fly", "10" = "BC4 fixed", "11" = "RES" }
+
+[[mr.field]]
+name = "RBT"
+bits = ["A3"]
+codes = { "0" = "nibble sequential", "1" = "interleave" }
+
+[[mr.field]]
+name = "CL"
+bits = ["A6", "A5", "A4", "A2"]
+codes = { "0000" = "RES", "0010" = "5", "0100" = "6", "0110" = "7", "1000" = "8", "1010" = "9", "1100" = "10", "1110" = "11 (optional for DDR3-1600)", "0001" = "12", "0011" = "13", "0101" = "14", "0111" = "RES (reserved for 15)", "1001" = "RES (reserved for 16)", "1011" = "RES", "1101" = "RES", "1111" = "RES" }
+
+[[mr.field]]
+name = "TM"
+bits = ["A7"]
+codes = { "0" = "normal", "1" = "test (manufacturer only; no function specified)" }
+
+[[mr.field]]
+name = "DLL_reset"
+bits = ["A8"]
+codes = { "0" = "no", "1" = "yes (self-clearing)" }
+
+[[mr.field]]
+name = "WR"
+bits = ["A11", "A10", "A9"]
+codes = { "000" = "16", "001" = "5", "010" = "6", "011" = "7", "100" = "8", "101" = "10", "110" = "12", "111" = "14" }
+
+[[mr.field]]
+name = "PPD"
+bits = ["A12"]
+codes = { "0" = "slow exit (DLL off during precharge power-down)", "1" = "fast exit (DLL on)" }
+
+[[mr]]
+name = "MR1"
+ba = "001"
+src = "JESD79-3F 3.4.3 Figure 10 (p.27)"
+rfu = ["BA2", "A15", "A14", "A13", "A10", "A8"]
+
+[[mr.field]]
+name = "DLL_enable"
+bits = ["A0"]
+codes = { "0" = "enable", "1" = "disable" }
+
+[[mr.field]]
+name = "DIC"
+bits = ["A5", "A1"]
+codes = { "00" = "RZQ/6", "01" = "RZQ/7", "10" = "RES", "11" = "RES" }
+
+[[mr.field]]
+name = "Rtt_Nom"
+bits = ["A9", "A6", "A2"]
+codes = { "000" = "disabled", "001" = "RZQ/4", "010" = "RZQ/2", "011" = "RZQ/6", "100" = "RZQ/12 (note *4)", "101" = "RZQ/8 (note *4)", "110" = "RES", "111" = "RES" }
+
+[[mr.field]]
+name = "AL"
+bits = ["A4", "A3"]
+codes = { "00" = "0 (disabled)", "01" = "CL-1", "10" = "CL-2", "11" = "RES" }
+
+[[mr.field]]
+name = "WL_enable"
+bits = ["A7"]
+codes = { "0" = "disabled", "1" = "write leveling enabled" }
+
+[[mr.field]]
+name = "TDQS"
+bits = ["A11"]
+codes = { "0" = "disabled (DM function)", "1" = "enabled (x8 only; must be 0 on x4 and x16)" }
+
+[[mr.field]]
+name = "Qoff"
+bits = ["A12"]
+codes = { "0" = "output buffer enabled", "1" = "output buffer disabled" }
+
+[[mr]]
+name = "MR2"
+ba = "010"
+src = "JESD79-3F 3.4.4 Figure 11 (p.30)"
+rfu = ["BA2", "A15", "A14", "A13", "A11", "A8"]
+
+[[mr.field]]
+name = "PASR"
+bits = ["A2", "A1", "A0"]
+codes = { "000" = "full array", "001" = "half array (BA 000-011)", "010" = "quarter array (BA 000-001)", "011" = "1/8 array (BA 000)", "100" = "3/4 array (BA 010-111)", "101" = "half array (BA 100-111)", "110" = "quarter array (BA 110-111)", "111" = "1/8 array (BA 111)" }
+
+[[mr.field]]
+name = "CWL"
+bits = ["A5", "A4", "A3"]
+codes = { "000" = "5 (tCK(avg) >= 2.5 ns)", "001" = "6 (2.5 > tCK >= 1.875)", "010" = "7 (1.875 > tCK >= 1.5)", "011" = "8 (1.5 > tCK >= 1.25)", "100" = "9 (1.25 > tCK >= 1.07)", "101" = "10 (1.07 > tCK >= 0.935)", "110" = "11 (0.935 > tCK >= 0.833)", "111" = "12 (0.833 > tCK >= 0.75)" }
+
+[[mr.field]]
+name = "ASR"
+bits = ["A6"]
+codes = { "0" = "manual self-refresh reference (SRT)", "1" = "auto self-refresh enabled (optional)" }
+
+[[mr.field]]
+name = "SRT"
+bits = ["A7"]
+codes = { "0" = "normal operating temperature range", "1" = "extended (optional) range" }
+
+[[mr.field]]
+name = "Rtt_WR"
+bits = ["A10", "A9"]
+codes = { "00" = "dynamic ODT off", "01" = "RZQ/4", "10" = "RZQ/2", "11" = "RES" }
+
+[[mr]]
+name = "MR3"
+ba = "011"
+src = "JESD79-3F 3.4.5 Figure 12 (p.32)"
+rfu = ["BA2", "A15", "A14", "A13", "A12", "A11", "A10", "A9", "A8", "A7", "A6", "A5", "A4", "A3"]
+
+[[mr.field]]
+name = "MPR_loc"
+bits = ["A1", "A0"]
+codes = { "00" = "predefined pattern", "01" = "RFU", "10" = "RFU", "11" = "RFU" }
+
+[[mr.field]]
+name = "MPR"
+bits = ["A2"]
+codes = { "0" = "normal operation (MPR_loc ignored)", "1" = "dataflow from MPR" }
+
+# Table 3: burst order; Table 5: TDQS; MPR pattern (Table 13): MPR location 0 = 0,1,0,1,0,1,0,1 (burst order bit 0 first)
+[mpr]
+predefined_pattern = [0, 1, 0, 1, 0, 1, 0, 1]
+src = "JESD79-3F 4.10.2 Table 13 (p.50)"

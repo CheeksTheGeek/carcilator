@@ -1,0 +1,36 @@
+negative controller NEG=1 tRCD: reported exactly tRCD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRCD violated at 9160859 ps (cycle 7329) by RDS8 to BA0: ACT to RD: 10 nCK after the reference (
+negative controller NEG=2 tRP: reported exactly tRP (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRP violated at 9202109 ps (cycle 7362) by ACT to BA0: PRE to ACT: 10 nCK after the reference (nee
+negative controller NEG=3 tRAS: reported exactly tRAS (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRAS violated at 9182109 ps (cycle 7346) by PRE to BA0: ACT to PRE: 27 nCK after the reference (
+negative controller NEG=4 tRRD: reported exactly tRRD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRRD violated at 9154609 ps (cycle 7324) by ACT to BA1: ACT to ACT: 5 nCK after the reference (n
+negative controller NEG=5 tFAW: reported exactly tFAW (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tFAW violated at 9187109 ps (cycle 7350) by ACT to BA4: fifth ACT in tFAW: 31 nCK after the refe
+negative controller NEG=6 tCCD: reported exactly tCCD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tCCD violated at 9165859 ps (cycle 7333) by RDS8 to BA0: RD to RD: 3 nCK after the reference (ne
+negative controller NEG=7 tWTR: reported exactly tWTR (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tWTR violated at 9183359 ps (cycle 7347) by RDS8 to BA0: end of write data to RD: 5 nCK after th
+negative controller NEG=8 tWR: reported exactly tWR (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tWR violated at 9190859 ps (cycle 7353) by PRE to BA0: end of write data to PRE: 11 nCK after the 
+negative controller NEG=9 tRTP: reported exactly tRTP (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRTP violated at 9189609 ps (cycle 7352) by PRE to BA0: RD to PRE: 5 nCK after the reference (ne
+negative controller NEG=10 tRFC: reported exactly tRFC (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRFC violated at 9307109 ps (cycle 7446) by ACT: command inside tRFC: 127 nCK after the referen
+negative controller NEG=11 tMRD: reported exactly tMRD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tMRD violated at 9152109 ps (cycle 7322) by MRS: MRS to MRS: 3 nCK after the reference (need 4)
+negative controller NEG=12 tMOD: reported exactly tMOD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tMOD violated at 9162109 ps (cycle 7330) by ACT: MRS to non-MRS command: 11 nCK after the refer
+negative controller NEG=13 tXS: reported exactly tXS (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tXS violated at 9329609 ps (cycle 7464) by ACT: command after SRX: 135 nCK after the reference (n
+negative controller NEG=14 tXP: reported exactly tXP (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tXP violated at 9164609 ps (cycle 7332) by ACT: command after PDX: 4 nCK after the reference (nee
+negative controller NEG=15 tZQCS: reported exactly tZQCS (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tZQCS violated at 9227109 ps (cycle 7382) by ACT: ACT inside ZQ calibration [JESD79-3F §5.5.
+negative controller NEG=16 ODTH: reported exactly ODTH (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 ODTH violated at 9152109 ps (cycle 7322): ODT registered low 1 nCK before the minimum high time
+negative controller NEG=17 tDLLK: reported exactly tDLLK (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tDLLK violated at 9787109 ps (cycle 7830) by RDS8: RD 1 nCK before the DLL is locked [JESD79-
+negative controller NEG=18 tDAL: reported exactly tDAL (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tDAL violated at 9204609 ps (cycle 7364) by ACT to BA0: end of write data to ACT after WRA: 22 
+negative controller NEG=19 tWLMRD: reported exactly tWLMRD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tWLMRD violated at 9211514 ps (cycle 7369): first DQS rising edge 48155 ps after the write-
+negative controller NEG=20 tCKESR: reported exactly tCKESR (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tCKESR violated at 9153359 ps (cycle 7323) by SRX: self refresh for 5000 ps < tCKESR 6250 p
+negative controller NEG=21 tPD: reported exactly tPD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tPD violated at 9152109 ps (cycle 7322) by SRX: CKE low for 3 nCK < tPD(min) 4 nCK [JESD79-3F §4
+negative controller NEG=22 tRDPDEN: reported exactly tRDPDEN (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRDPDEN violated at 9180859 ps (cycle 7345) by PDE: RD to PDE: 15 nCK after the reference
+x8 DDR3-1600K standard 3L: DDR3: PASS (1516 reads (10556 beats) checked, 1484 writes, 18 refreshes, 10 power-downs, 6 self refreshes, 365 BC4, 731 auto precharges, 1 WL, 2 MPR, 1530 checks); DDR3 VIOL
+x8 DDR3-1066F standard 3L: DDR3: PASS (1516 reads (10556 beats) checked, 1484 writes, 18 refreshes, 10 power-downs, 6 self refreshes, 365 BC4, 731 auto precharges, 1 WL, 2 MPR, 1530 checks); DDR3 VIOL
+x16 DDR3-1600K standard 3U: DDR3: PASS (1516 reads (10556 beats) checked, 1484 writes, 18 refreshes, 10 power-downs, 6 self refreshes, 365 BC4, 731 auto precharges, 1 WL, 2 MPR, 3059 checks); DDR3 VIO
+x8 DDR3-800D standard 3U: DDR3: PASS (1516 reads (10556 beats) checked, 1484 writes, 24 refreshes, 10 power-downs, 6 self refreshes, 365 BC4, 731 auto precharges, 1 WL, 2 MPR, 1530 checks); DDR3 VIOLA
+negative controller standard 3L NEG=1 tRCD: reported exactly tRCD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRCD violated at 9160859 ps (cycle 7329) by RDS8 to BA0: ACT to RD: 10 nCK after the
+negative controller standard 3L NEG=5 tFAW: reported exactly tFAW (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tFAW violated at 9187109 ps (cycle 7350) by ACT to BA4: fifth ACT in tFAW: 31 nCK af
+negative controller standard 3L NEG=10 tRFC: reported exactly tRFC (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRFC violated at 9307109 ps (cycle 7446) by ACT: command inside tRFC: 127 nCK after
+negative controller standard 3L NEG=13 tXS: reported exactly tXS (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tXS violated at 9329609 ps (cycle 7464) by ACT: command after SRX: 135 nCK after the 
+negative controller standard 3L NEG=16 ODTH: reported exactly ODTH (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 ODTH violated at 9152109 ps (cycle 7322): ODT registered low 1 nCK before the minim
+negative controller standard 3U NEG=1 tRCD: reported exactly tRCD (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRCD violated at 9160859 ps (cycle 7329) by RDS8 to BA0: ACT to RD: 10 nCK after the
+negative controller standard 3U NEG=5 tFAW: reported exactly tFAW (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tFAW violated at 9187109 ps (cycle 7350) by ACT to BA4: fifth ACT in tFAW: 31 nCK af
+negative controller standard 3U NEG=10 tRFC: reported exactly tRFC (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tRFC violated at 9307109 ps (cycle 7446) by ACT: command inside tRFC: 127 nCK after
+negative controller standard 3U NEG=13 tXS: reported exactly tXS (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 tXS violated at 9329609 ps (cycle 7464) by ACT: command after SRX: 135 nCK after the 
+negative controller standard 3U NEG=16 ODTH: reported exactly ODTH (device): DDR3 VIOLATION [tb.g_x16.dut.core] DDR3 ODTH violated at 9152109 ps (cycle 7322): ODT registered low 1 nCK before the minim

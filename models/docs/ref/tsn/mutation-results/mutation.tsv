@@ -1,0 +1,165 @@
+A1.minor	lim:A1.minor:+1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults gptp::a8_the_ninety_percent_and_the_thirty_percent_edges gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A1.minor	lim:A1.minor:-1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults gptp::a8_the_ninety_percent_and_the_thirty_percent_edges gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A12.max	lim:A12.max:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A12.max	lim:A12.max:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A14.tol	lim:A14.tol:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A14.tol	lim:A14.tol:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A15.ppt	lim:A15.ppt:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A15.ppt	lim:A15.ppt:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A16.faults	lim:A16.faults:+1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults catalogue::catalogue_matches_the_rule_enums 
+A16.faults	lim:A16.faults:-1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults catalogue::catalogue_matches_the_rule_enums 
+A16.lost	lim:A16.lost:+1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults catalogue::catalogue_matches_the_rule_enums 
+A16.lost	lim:A16.lost:-1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults catalogue::catalogue_matches_the_rule_enums 
+A16.thresh_ns	lim:A16.thresh_ns:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A16.thresh_ns	lim:A16.thresh_ns:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A17.err	lim:A17.err:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A17.err	lim:A17.err:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A18.frac	lim:A18.frac:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A18.frac	lim:A18.frac:-1	killed	catalogue::catalogue_matches_the_rule_enums 
+A18.mean	lim:A18.mean:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A18.mean	lim:A18.mean:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A18.meanlo	lim:A18.meanlo:+1	killed	catalogue::catalogue_matches_the_rule_enums 
+A18.meanlo	lim:A18.meanlo:-1	killed	catalogue::catalogue_matches_the_rule_enums 
+A8.frac	lim:A8.frac:+1	killed	gptp::a8_the_ninety_percent_and_the_thirty_percent_edges gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.frac	lim:A8.frac:-1	killed	gptp::a8_the_ninety_percent_and_the_thirty_percent_edges catalogue::catalogue_matches_the_rule_enums 
+A8.hi	lim:A8.hi:+1	killed	gptp::a8_the_ninety_percent_and_the_thirty_percent_edges catalogue::catalogue_matches_the_rule_enums 
+A8.hi	lim:A8.hi:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.lo	lim:A8.lo:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.lo	lim:A8.lo:-1	killed	gptp::a8_the_ninety_percent_and_the_thirty_percent_edges catalogue::catalogue_matches_the_rule_enums 
+A8.mean	lim:A8.mean:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.mean	lim:A8.mean:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.meanlo	lim:A8.meanlo:+1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A8.meanlo	lim:A8.meanlo:-1	killed	catalogue::catalogue_matches_the_rule_enums 
+A9.min	lim:A9.min:+1	killed	gptp::a16_allowed_lost_responses_and_allowed_faults gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+A9.min	lim:A9.min:-1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+B1.on	lim:B1.on:+1	killed	bmca::b1_vector_order catalogue::catalogue_matches_the_rule_enums 
+B1.on	lim:B1.on:-1	killed	bmca::b1_vector_order catalogue::catalogue_matches_the_rule_enums 
+B2.steps	lim:B2.steps:+1	killed	bmca::b2_announce_fields catalogue::catalogue_matches_the_rule_enums 
+B2.steps	lim:B2.steps:-1	killed	bmca::b2_announce_fields catalogue::catalogue_matches_the_rule_enums 
+B3.steps	lim:B3.steps:+1	killed	bmca::b3_b4_selection_and_states catalogue::catalogue_matches_the_rule_enums 
+B3.steps	lim:B3.steps:-1	killed	bmca::b3_b4_selection_and_states catalogue::catalogue_matches_the_rule_enums 
+B5.max	lim:B5.max:+1	killed	bmca::b5_announce_receipt_timeout catalogue::catalogue_matches_the_rule_enums 
+B5.max	lim:B5.max:-1	killed	bmca::b5_announce_receipt_timeout catalogue::catalogue_matches_the_rule_enums 
+B5.min	lim:B5.min:+1	killed	bmca::b5_announce_receipt_timeout catalogue::catalogue_matches_the_rule_enums 
+B5.min	lim:B5.min:-1	killed	bmca::b5_announce_receipt_timeout catalogue::catalogue_matches_the_rule_enums 
+C1.credit_min	lim:C1.credit_min:+1	killed	port::every_case_reports_exactly_its_rule bridge::e1_sr_priorities_are_for_streams bridge::e2_tspec bridge::e3_per_stream_shaper catalogue::catalogue_matches_the_rule_enums config::the_credit_threshold_is_exactly_zero 
+C1.credit_min	lim:C1.credit_min:-1	killed	catalogue::catalogue_matches_the_rule_enums config::the_credit_threshold_is_exactly_zero 
+C2.idle_max	lim:C2.idle_max:+1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C2.idle_max	lim:C2.idle_max:-1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C3.send_delta	lim:C3.send_delta:+1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C3.send_delta	lim:C3.send_delta:-1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C5.reservable	lim:C5.reservable:+1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C5.reservable	lim:C5.reservable:-1	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+C6.rate	lim:C6.rate:+1	killed	catalogue::catalogue_matches_the_rule_enums config::c6_one_unit_over_the_rate 
+C6.rate	lim:C6.rate:-1	killed	catalogue::catalogue_matches_the_rule_enums config::c6_one_unit_over_the_rate config::gated_idle_slope 
+E2.size	lim:E2.size:+1	killed	bridge::e2_tspec catalogue::catalogue_matches_the_rule_enums 
+E2.size	lim:E2.size:-1	killed	bridge::e1_sr_priorities_are_for_streams bridge::e2_tspec bridge::e3_per_stream_shaper catalogue::catalogue_matches_the_rule_enums 
+E4.slope	lim:E4.slope:+1	killed	bridge::e4_class_slope_is_the_sum catalogue::catalogue_matches_the_rule_enums 
+E4.slope	lim:E4.slope:-1	killed	bridge::e4_class_slope_is_the_sum catalogue::catalogue_matches_the_rule_enums 
+F2.max	lim:F2.max:+1	killed	psfp::f1_maximum_sdu psfp::f8_counters catalogue::catalogue_matches_the_rule_enums 
+F2.max	lim:F2.max:-1	killed	psfp::f1_maximum_sdu psfp::f3_octets_left psfp::f4_permanent_discarding catalogue::catalogue_matches_the_rule_enums 
+F6.len	lim:F6.len:+1	killed	psfp::f6_flow_meter catalogue::catalogue_matches_the_rule_enums 
+F6.len	lim:F6.len:-1	killed	psfp::f6_flow_meter catalogue::catalogue_matches_the_rule_enums 
+G2.close	lim:G2.close:+1	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit catalogue::catalogue_matches_the_rule_enums 
+G2.close	lim:G2.close:-1	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit catalogue::catalogue_matches_the_rule_enums 
+G3.max_sdu	lim:G3.max_sdu:+1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+G3.max_sdu	lim:G3.max_sdu:-1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+G6.min_cycle_ps	lim:G6.min_cycle_ps:+1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+G6.min_cycle_ps	lim:G6.min_cycle_ps:-1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+G7.list_max	lim:G7.list_max:+1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+G7.list_max	lim:G7.list_max:-1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+G8.interval_max_ps	lim:G8.interval_max_ps:+1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+G8.interval_max_ps	lim:G8.interval_max_ps:-1	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+P2.start	lim:P2.start:+1	killed	preempt::p2_hold catalogue::catalogue_matches_the_rule_enums 
+P2.start	lim:P2.start:-1	killed	preempt::p2_hold catalogue::catalogue_matches_the_rule_enums 
+P3.lat	lim:P3.lat:+1	killed	preempt::p3_release catalogue::catalogue_matches_the_rule_enums 
+P3.lat	lim:P3.lat:-1	killed	preempt::p3_release catalogue::catalogue_matches_the_rule_enums 
+P4.delay	lim:P4.delay:+1	killed	preempt::p4_express_delay catalogue::catalogue_matches_the_rule_enums 
+P4.delay	lim:P4.delay:-1	killed	preempt::p4_express_delay catalogue::catalogue_matches_the_rule_enums 
+P5.hold	lim:P5.hold:+1	killed	preempt::p5_advance catalogue::catalogue_matches_the_rule_enums 
+P5.hold	lim:P5.hold:-1	killed	preempt::p5_advance catalogue::catalogue_matches_the_rule_enums 
+P5.release	lim:P5.release:+1	killed	preempt::p5_advance catalogue::catalogue_matches_the_rule_enums 
+P5.release	lim:P5.release:-1	killed	preempt::p5_advance catalogue::catalogue_matches_the_rule_enums 
+S2.lat	lim:S2.lat:+1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+S2.lat	lim:S2.lat:-1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A1	off:TSN-A1	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A10	off:TSN-A10	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A11	off:TSN-A11	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A12	off:TSN-A12	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A13	off:TSN-A13	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A14	off:TSN-A14	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A15	off:TSN-A15	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A16	off:TSN-A16	killed	gptp::a16_allowed_lost_responses_and_allowed_faults gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A17	off:TSN-A17	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A18	off:TSN-A18	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A2	off:TSN-A2	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A3	off:TSN-A3	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A4	off:TSN-A4	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A5	off:TSN-A5	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A6	off:TSN-A6	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A7	off:TSN-A7	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A8	off:TSN-A8	killed	gptp::a8_the_ninety_percent_and_the_thirty_percent_edges gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-A9	off:TSN-A9	killed	gptp::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-B1	off:TSN-B1	killed	bmca::b1_vector_order catalogue::catalogue_matches_the_rule_enums 
+TSN-B2	off:TSN-B2	killed	bmca::b2_announce_fields catalogue::catalogue_matches_the_rule_enums 
+TSN-B3	off:TSN-B3	killed	bmca::b3_b4_selection_and_states catalogue::catalogue_matches_the_rule_enums 
+TSN-B4	off:TSN-B4	killed	bmca::b3_b4_selection_and_states catalogue::catalogue_matches_the_rule_enums 
+TSN-B5	off:TSN-B5	killed	bmca::b5_announce_receipt_timeout catalogue::catalogue_matches_the_rule_enums 
+TSN-BR1	off:TSN-BR1	killed	bridge::br1_ipv_selects_the_queue_br2_priority_is_kept catalogue::catalogue_matches_the_rule_enums 
+TSN-BR2	off:TSN-BR2	killed	bridge::br1_ipv_selects_the_queue_br2_priority_is_kept catalogue::catalogue_matches_the_rule_enums 
+TSN-C1	off:TSN-C1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-C2	off:TSN-C2	killed	bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+TSN-C3	off:TSN-C3	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+TSN-C4	off:TSN-C4	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+TSN-C5	off:TSN-C5	killed	catalogue::catalogue_matches_the_rule_enums config::cbs_config_rules 
+TSN-C6	off:TSN-C6	killed	bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums config::c6_one_unit_over_the_rate config::gated_idle_slope 
+TSN-C7	off:TSN-C7	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-E1	off:TSN-E1	killed	bridge::e1_sr_priorities_are_for_streams catalogue::catalogue_matches_the_rule_enums 
+TSN-E2	off:TSN-E2	killed	bridge::e2_tspec catalogue::catalogue_matches_the_rule_enums 
+TSN-E3	off:TSN-E3	killed	bridge::e3_per_stream_shaper catalogue::catalogue_matches_the_rule_enums 
+TSN-E4	off:TSN-E4	killed	bridge::e4_class_slope_is_the_sum catalogue::catalogue_matches_the_rule_enums 
+TSN-F1	off:TSN-F1	killed	psfp::f1_maximum_sdu catalogue::catalogue_matches_the_rule_enums 
+TSN-F2	off:TSN-F2	killed	psfp::f2_gate_closed psfp::f7_unjustified_discard_and_unmatched catalogue::catalogue_matches_the_rule_enums 
+TSN-F3	off:TSN-F3	killed	psfp::f3_octets_left psfp::f4_permanent_discarding catalogue::catalogue_matches_the_rule_enums 
+TSN-F4	off:TSN-F4	killed	psfp::f4_permanent_discarding catalogue::catalogue_matches_the_rule_enums 
+TSN-F5	off:TSN-F5	killed	psfp::f5_ipv catalogue::catalogue_matches_the_rule_enums 
+TSN-F6	off:TSN-F6	killed	psfp::f6_flow_meter catalogue::catalogue_matches_the_rule_enums 
+TSN-F7	off:TSN-F7	killed	psfp::f7_unjustified_discard_and_unmatched catalogue::catalogue_matches_the_rule_enums 
+TSN-F8	off:TSN-F8	killed	psfp::f8_counters catalogue::catalogue_matches_the_rule_enums 
+TSN-G1	off:TSN-G1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-G10	off:TSN-G10	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-G2	off:TSN-G2	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit port::overrun_counter_boundary catalogue::catalogue_matches_the_rule_enums 
+TSN-G3	off:TSN-G3	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-G4	off:TSN-G4	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-G5	off:TSN-G5	killed	port::every_case_reports_exactly_its_rule port::overrun_counter_boundary catalogue::catalogue_matches_the_rule_enums 
+TSN-G6	off:TSN-G6	killed	bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+TSN-G7	off:TSN-G7	killed	bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+TSN-G8	off:TSN-G8	killed	catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+TSN-G9	off:TSN-G9	killed	bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums config::gate_list_rules 
+TSN-P1	off:TSN-P1	killed	preempt::p1_status_table catalogue::catalogue_matches_the_rule_enums 
+TSN-P2	off:TSN-P2	killed	preempt::p2_hold catalogue::catalogue_matches_the_rule_enums 
+TSN-P3	off:TSN-P3	killed	preempt::p3_release catalogue::catalogue_matches_the_rule_enums 
+TSN-P4	off:TSN-P4	killed	preempt::p4_express_delay catalogue::catalogue_matches_the_rule_enums 
+TSN-P5	off:TSN-P5	killed	preempt::p5_advance catalogue::catalogue_matches_the_rule_enums 
+TSN-S1	off:TSN-S1	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-S2	off:TSN-S2	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-S3	off:TSN-S3	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-S4	off:TSN-S4	killed	port::every_case_reports_exactly_its_rule catalogue::catalogue_matches_the_rule_enums 
+TSN-U1	off:TSN-U1	killed	catalogue::catalogue_matches_the_rule_enums config::the_pin_rule_reports 
+TSN-V1	off:TSN-V1	killed	vlan::v1_the_pcp_of_a_tag catalogue::catalogue_matches_the_rule_enums 
+TSN-V2	off:TSN-V2	killed	vlan::v2_decoding_matches_table_6_3 catalogue::catalogue_matches_the_rule_enums 
+TSN-V3	off:TSN-V3	killed	vlan::v3_constraints_on_a_modified_table catalogue::catalogue_matches_the_rule_enums 
+TSN-V4	off:TSN-V4	killed	vlan::v4_regeneration catalogue::catalogue_matches_the_rule_enums 
+TSN-V5	off:TSN-V5	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums 
+V1.pcp	lim:V1.pcp:+1	killed	vlan::v1_the_pcp_of_a_tag catalogue::catalogue_matches_the_rule_enums 
+V1.pcp	lim:V1.pcp:-1	killed	vlan::v1_the_pcp_of_a_tag catalogue::catalogue_matches_the_rule_enums 
+V2.prio	lim:V2.prio:+1	killed	vlan::v2_decoding_matches_table_6_3 catalogue::catalogue_matches_the_rule_enums 
+V2.prio	lim:V2.prio:-1	killed	vlan::v2_decoding_matches_table_6_3 catalogue::catalogue_matches_the_rule_enums 
+V3.a	lim:V3.a:+1	killed	vlan::v3_constraints_on_a_modified_table catalogue::catalogue_matches_the_rule_enums 
+V3.a	lim:V3.a:-1	killed	vlan::v3_constraints_on_a_modified_table catalogue::catalogue_matches_the_rule_enums 
+V3.c	lim:V3.c:+1	killed	vlan::v3_constraints_on_a_modified_table catalogue::catalogue_matches_the_rule_enums 
+V3.c	lim:V3.c:-1	killed	vlan::v3_constraints_on_a_modified_table catalogue::catalogue_matches_the_rule_enums 
+V4.regen	lim:V4.regen:+1	killed	vlan::v4_regeneration catalogue::catalogue_matches_the_rule_enums 
+V4.regen	lim:V4.regen:-1	killed	vlan::v4_regeneration catalogue::catalogue_matches_the_rule_enums 
+V5.tc	lim:V5.tc:+1	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums 
+V5.tc	lim:V5.tc:-1	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration catalogue::catalogue_matches_the_rule_enums 

@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "lpddr5"
+description = "JESD209-5C LPDDR5/LPDDR5X SDRAM device model at the pins: event-driven pin interface, WCK clocking, bank architectures, mode registers with FSP, refresh/RFM, training, and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/lpddr5/mutate.sh): offsets one named limit of the checker by +-1 nCK when
+# LPDDR5_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

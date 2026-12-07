@@ -1,0 +1,4963 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-3F for internal use; the specification itself is not reproduced.
+#
+# DDR3 speed bins, JESD79-3F section 12.3 (Tables 62-67) and 12.3.1 notes (p.165). Page numbers are the printed 'Page N' header (PDF page index = N + 14).
+#  [[bin]]: one per speed bin; tAA/tRCD/tRP/tRC/tRAS in ns (tAA min, max 20 ns); *_optional_ns = the lower value in parentheses (notes 5, 11, 14).
+#  [[cl_row]]: one per (bin, CL, CWL) cell of the tCK(avg) matrix: tck_min_ns inclusive, tck_max_ns EXCLUSIVE ('<x'; the 3.3 ns CL5/CL6 bound is inclusive: max_incl);
+#  reserved = true is a cell printed 'Reserved' (note 4: not allowed); optional = true is a cell printed '(Optional)' (note 5).
+unresolved = [
+  "Tables 62-67: the page renderings were used for the Reserved/Optional placement; the text extraction wraps the '(Optional)' marker onto a separate line below the row it belongs to.",
+  "DDR3-1866L 'Supported CL Settings' prints '6, 7, 8, 9, 10, 11, 12, (13)' followed by a wrapped line '(7),(9),(11)': CL 7/9/11 are both listed plain and parenthesised. The per-row cells (CL=7 CWL=6, CL=9 CWL=7, CL=11 CWL=8 with no '(Optional)' marker) are used for tCK; the list is recorded as printed (supported_cl_as_printed).",
+  "DDR3-1333H (9-9-9) 'Supported CL Settings' prints '5, 6, 8, (7), 9, (10)'; DDR3-1600K prints '5, 6, (7), 8, (9), 10, 11'. Recorded as printed; CL=7 / CL=9 rows carry the '(Optional)' marker in the CL tables.",
+  "MR0 Figure 9 lists CL codes up to 16 ('Reserved for 15', 'Reserved for 16'); the speed-bin tables stop at CL=14 (DDR3-2133N). The model rejects CL 15/16 as reserved.",
+  "DDR3-800 tCK(avg) rows: note 12 says DDR3-800 AC timing applies if the DRAM operates below 800 MT/s; the model accepts tCK(avg) up to the printed 3.3 ns maximum only.",
+  "tCK(avg) valid bin values 3.0 / 2.5 / 1.875 / 1.5 / 1.25 / 1.07 / 0.938 ns (note 2) are rounded: 1.07 ns and 0.938 ns are printed as such (JEDEC nominal 1.0714 / 0.9375); the model takes tCK(avg) in ps from the user and checks it against the printed band.",
+  "tAA/tRCD/tRP/tRC at DDR3-2133 (10.285, 11.22, ...) are multiples of 0.935 ns while the printed tCK(avg) minimum is 0.938 ns; recorded as printed.",
+  "No speed-bin table lists DLL-off CL/CWL (only CL=6 / CWL=6 are required, 4.5 p.37); no tAA row applies in DLL-off mode.",
+]
+
+[meta]
+source = "JESD79-3F section 12.3 Tables 62-67 and 12.3.1 notes"
+conditions = "VDDQ = VDD = 1.5 V +/- 0.075 V; TOPER; values are the DLL on case"
+bins_present = ["DDR3-800D", "DDR3-800E", "DDR3-1066E", "DDR3-1066F", "DDR3-1066G", "DDR3-1333F", "DDR3-1333G", "DDR3-1333H", "DDR3-1333J", "DDR3-1600G", "DDR3-1600H", "DDR3-1600J", "DDR3-1600K", "DDR3-1866J", "DDR3-1866K", "DDR3-1866L", "DDR3-1866M", "DDR3-2133K", "DDR3-2133L", "DDR3-2133M", "DDR3-2133N"]
+tck_values_valid_ns = [3.0, 2.5, 1.875, 1.5, 1.25, 1.07, 0.938]
+tAA_max_ns = 20
+tRAS_max = "9 * tREFI"
+
+[[bin]]
+name = "DDR3-800D"
+grade = "DDR3-800"
+cl_nrcd_nrp = "5-5-5"
+tAA_ns = 12.5
+tRCD_ns = 12.5
+tRP_ns = 12.5
+tRC_ns = 50
+tRAS_ns = 37.5
+optional_bin = false
+supported_cl_as_printed = "5, 6"
+supported_cwl = "5"
+src = "JESD79-3F 12.3 Table 62 (p.157)"
+
+[[bin]]
+name = "DDR3-800E"
+grade = "DDR3-800"
+cl_nrcd_nrp = "6-6-6"
+tAA_ns = 15
+tRCD_ns = 15
+tRP_ns = 15
+tRC_ns = 52.5
+tRAS_ns = 37.5
+optional_bin = false
+supported_cl_as_printed = "5, 6"
+supported_cwl = "5"
+src = "JESD79-3F 12.3 Table 62 (p.157)"
+
+[[bin]]
+name = "DDR3-1066E"
+grade = "DDR3-1066"
+cl_nrcd_nrp = "6-6-6"
+tAA_ns = 11.25
+tRCD_ns = 11.25
+tRP_ns = 11.25
+tRC_ns = 48.75
+tRAS_ns = 37.5
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8"
+supported_cwl = "5, 6"
+src = "JESD79-3F 12.3 Table 63 (p.158)"
+
+[[bin]]
+name = "DDR3-1066F"
+grade = "DDR3-1066"
+cl_nrcd_nrp = "7-7-7"
+tAA_ns = 13.125
+tRCD_ns = 13.125
+tRP_ns = 13.125
+tRC_ns = 50.625
+tRAS_ns = 37.5
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8"
+supported_cwl = "5, 6"
+src = "JESD79-3F 12.3 Table 63 (p.158)"
+
+[[bin]]
+name = "DDR3-1066G"
+grade = "DDR3-1066"
+cl_nrcd_nrp = "8-8-8"
+tAA_ns = 15
+tRCD_ns = 15
+tRP_ns = 15
+tRC_ns = 52.5
+tRAS_ns = 37.5
+optional_bin = false
+supported_cl_as_printed = "5, 6, 8"
+supported_cwl = "5, 6"
+src = "JESD79-3F 12.3 Table 63 (p.158)"
+
+[[bin]]
+name = "DDR3-1333F"
+grade = "DDR3-1333"
+cl_nrcd_nrp = "7-7-7"
+tAA_ns = 10.5
+tRCD_ns = 10.5
+tRP_ns = 10.5
+tRC_ns = 46.5
+tRAS_ns = 36
+optional_bin = true
+supported_cl_as_printed = "5, 6, 7, 8, 9, (10)"
+supported_cwl = "5, 6, 7"
+src = "JESD79-3F 12.3 Table 64 (p.159)"
+
+[[bin]]
+name = "DDR3-1333G"
+grade = "DDR3-1333"
+cl_nrcd_nrp = "8-8-8"
+tAA_ns = 12
+tRCD_ns = 12
+tRP_ns = 12
+tRC_ns = 48
+tRAS_ns = 36
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, (10)"
+supported_cwl = "5, 6, 7"
+src = "JESD79-3F 12.3 Table 64 (p.159)"
+
+[[bin]]
+name = "DDR3-1333H"
+grade = "DDR3-1333"
+cl_nrcd_nrp = "9-9-9"
+tAA_ns = 13.5
+tRCD_ns = 13.5
+tRP_ns = 13.5
+tRC_ns = 49.5
+tRAS_ns = 36
+tAA_optional_ns = 13.125
+tRCD_optional_ns = 13.125
+tRP_optional_ns = 13.125
+tRC_optional_ns = 49.125
+optional_bin = false
+supported_cl_as_printed = "5, 6, 8, (7), 9, (10)"
+supported_cwl = "5, 6, 7"
+src = "JESD79-3F 12.3 Table 64 (p.159)"
+
+[[bin]]
+name = "DDR3-1333J"
+grade = "DDR3-1333"
+cl_nrcd_nrp = "10-10-10"
+tAA_ns = 15
+tRCD_ns = 15
+tRP_ns = 15
+tRC_ns = 51
+tRAS_ns = 36
+optional_bin = true
+supported_cl_as_printed = "5, 6, 8, 10"
+supported_cwl = "5, 6, 7"
+src = "JESD79-3F 12.3 Table 64 (p.159)"
+
+[[bin]]
+name = "DDR3-1600G"
+grade = "DDR3-1600"
+cl_nrcd_nrp = "8-8-8"
+tAA_ns = 10
+tRCD_ns = 10
+tRP_ns = 10
+tRC_ns = 45
+tRAS_ns = 35
+optional_bin = true
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, (11)"
+supported_cwl = "5, 6, 7, 8"
+src = "JESD79-3F 12.3 Table 65 (p.160)"
+
+[[bin]]
+name = "DDR3-1600H"
+grade = "DDR3-1600"
+cl_nrcd_nrp = "9-9-9"
+tAA_ns = 11.25
+tRCD_ns = 11.25
+tRP_ns = 11.25
+tRC_ns = 46.25
+tRAS_ns = 35
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, (11)"
+supported_cwl = "5, 6, 7, 8"
+src = "JESD79-3F 12.3 Table 65 (p.160)"
+
+[[bin]]
+name = "DDR3-1600J"
+grade = "DDR3-1600"
+cl_nrcd_nrp = "10-10-10"
+tAA_ns = 12.5
+tRCD_ns = 12.5
+tRP_ns = 12.5
+tRC_ns = 47.5
+tRAS_ns = 35
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, (11)"
+supported_cwl = "5, 6, 7, 8"
+src = "JESD79-3F 12.3 Table 65 (p.160)"
+
+[[bin]]
+name = "DDR3-1600K"
+grade = "DDR3-1600"
+cl_nrcd_nrp = "11-11-11"
+tAA_ns = 13.75
+tRCD_ns = 13.75
+tRP_ns = 13.75
+tRC_ns = 48.75
+tRAS_ns = 35
+tAA_optional_ns = 13.125
+tRCD_optional_ns = 13.125
+tRP_optional_ns = 13.125
+tRC_optional_ns = 48.125
+optional_bin = false
+supported_cl_as_printed = "5, 6, (7), 8, (9), 10, 11"
+supported_cwl = "5, 6, 7, 8"
+src = "JESD79-3F 12.3 Table 65 (p.160)"
+
+[[bin]]
+name = "DDR3-1866J"
+grade = "DDR3-1866"
+cl_nrcd_nrp = "10-10-10"
+tAA_ns = 10.7
+tRCD_ns = 10.7
+tRP_ns = 10.7
+tRC_ns = 44.7
+tRAS_ns = 34.0
+optional_bin = true
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, (13)"
+supported_cwl = "5, 6, 7, 8, 9"
+src = "JESD79-3F 12.3 Table 66 (p.162)"
+
+[[bin]]
+name = "DDR3-1866K"
+grade = "DDR3-1866"
+cl_nrcd_nrp = "11-11-11"
+tAA_ns = 11.77
+tRCD_ns = 11.77
+tRP_ns = 11.77
+tRC_ns = 45.77
+tRAS_ns = 34.0
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, (13)"
+supported_cwl = "5, 6, 7, 8, 9"
+src = "JESD79-3F 12.3 Table 66 (p.162)"
+
+[[bin]]
+name = "DDR3-1866L"
+grade = "DDR3-1866"
+cl_nrcd_nrp = "12-12-12"
+tAA_ns = 12.84
+tRCD_ns = 12.84
+tRP_ns = 12.84
+tRC_ns = 46.84
+tRAS_ns = 34.0
+optional_bin = false
+supported_cl_as_printed = "6, 7, 8, 9, 10, 11, 12, (13) (7),(9),(11)"
+supported_cwl = "5, 6, 7, 8, 9"
+src = "JESD79-3F 12.3 Table 66 (p.162)"
+
+[[bin]]
+name = "DDR3-1866M"
+grade = "DDR3-1866"
+cl_nrcd_nrp = "13-13-13"
+tAA_ns = 13.91
+tRCD_ns = 13.91
+tRP_ns = 13.91
+tRC_ns = 47.91
+tRAS_ns = 34.0
+tAA_optional_ns = 13.125
+tRCD_optional_ns = 13.125
+tRP_optional_ns = 13.125
+tRC_optional_ns = 47.125
+optional_bin = true
+supported_cl_as_printed = "6, 8, 10, 13"
+supported_cwl = "5, 6, 7, 8, 9"
+src = "JESD79-3F 12.3 Table 66 (p.162)"
+
+[[bin]]
+name = "DDR3-2133K"
+grade = "DDR3-2133"
+cl_nrcd_nrp = "11-11-11"
+tAA_ns = 10.285
+tRCD_ns = 10.285
+tRP_ns = 10.285
+tRC_ns = 43.285
+tRAS_ns = 33.0
+optional_bin = true
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, 13, (14)"
+supported_cwl = "5, 6, 7, 8, 9, 10"
+src = "JESD79-3F 12.3 Table 67 (p.163)"
+
+[[bin]]
+name = "DDR3-2133L"
+grade = "DDR3-2133"
+cl_nrcd_nrp = "12-12-12"
+tAA_ns = 11.22
+tRCD_ns = 11.22
+tRP_ns = 11.22
+tRC_ns = 44.22
+tRAS_ns = 33.0
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, 13, (14)"
+supported_cwl = "5, 6, 7, 8, 9, 10"
+src = "JESD79-3F 12.3 Table 67 (p.163)"
+
+[[bin]]
+name = "DDR3-2133M"
+grade = "DDR3-2133"
+cl_nrcd_nrp = "13-13-13"
+tAA_ns = 12.155
+tRCD_ns = 12.155
+tRP_ns = 12.155
+tRC_ns = 45.155
+tRAS_ns = 33.0
+optional_bin = false
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, 13, (14)"
+supported_cwl = "5, 6, 7, 8, 9, 10"
+src = "JESD79-3F 12.3 Table 67 (p.163)"
+
+[[bin]]
+name = "DDR3-2133N"
+grade = "DDR3-2133"
+cl_nrcd_nrp = "14-14-14"
+tAA_ns = 13.09
+tRCD_ns = 13.09
+tRP_ns = 13.09
+tRC_ns = 46.09
+tRAS_ns = 33.0
+optional_bin = true
+supported_cl_as_printed = "5, 6, 7, 8, 9, 10, 11, 12, 13, 14"
+supported_cwl = "5, 6, 7, 8, 9, 10"
+src = "JESD79-3F 12.3 Table 67 (p.163)"
+
+[[cl_row]]
+bin = "DDR3-800D"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 12, 13]
+
+[[cl_row]]
+bin = "DDR3-800D"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 12, 13]
+
+[[cl_row]]
+bin = "DDR3-800E"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 12, 13]
+
+[[cl_row]]
+bin = "DDR3-800E"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 12, 13]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066E"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066F"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 7
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1066G"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 6]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 7
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333F"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+optional = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333G"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+optional = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+optional = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333H"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+optional = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 7
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 9
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1333J"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 7]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 7
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 8
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 9
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600G"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+optional = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 9
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600H"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+optional = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600J"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+optional = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 5
+cwl = 5
+tck_min_ns = 3.0
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+optional = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+optional = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 10
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1600K"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 8]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 9
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 11
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866J"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 11
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866K"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 5
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 10
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 11
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866L"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 5
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 10
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+optional = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 11
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 12
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-1866M"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 9]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 5
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 6
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 7
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 8
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 9
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 10
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 11
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 12
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 13
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133K"
+cl = 14
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+optional = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 5
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 6
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 7
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 8
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 9
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 10
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 11
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 12
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 13
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133L"
+cl = 14
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+optional = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 5
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 6
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 7
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 8
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 9
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 10
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 11
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 12
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 13
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133M"
+cl = 14
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+optional = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 5
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 5
+tck_min_ns = 2.5
+tck_max_ns = 3.3
+max_incl = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 6
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 7
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 6
+tck_min_ns = 1.875
+tck_max_ns = 2.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 8
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 9
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 7
+tck_min_ns = 1.5
+tck_max_ns = 1.875
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 10
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 8
+tck_min_ns = 1.25
+tck_max_ns = 1.5
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 11
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 12
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 9
+tck_min_ns = 1.07
+tck_max_ns = 1.25
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 13
+cwl = 10
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 5
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 6
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 7
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 8
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 9
+reserved = true
+notes = [1, 2, 3, 4, 10]
+
+[[cl_row]]
+bin = "DDR3-2133N"
+cl = 14
+cwl = 10
+tck_min_ns = 0.938
+tck_max_ns = 1.07
+notes = [1, 2, 3, 4, 10]
+

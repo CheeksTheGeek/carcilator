@@ -1,0 +1,1262 @@
+tRCD	core:trcd:+1	killed	chk::chk_every_core_rule 
+tRCD	core:trcd:-1	killed	chk::chk_every_core_rule 
+tRP	core:trp:+1	killed	chk::chk_every_core_rule 
+tRP	core:trp:-1	killed	chk::chk_every_core_rule 
+tRAS	core:tras:+1	killed	chk::chk_every_core_rule 
+tRAS	core:tras:-1	killed	chk::chk_every_core_rule 
+tRAS(max)	core:tras_max:+1	killed	chk::chk_every_core_rule 
+tRAS(max)	core:tras_max:-1	killed	chk::chk_every_core_rule 
+tRC	core:trc:+1	killed	chk::chk_every_core_rule 
+tRC	core:trc:-1	killed	chk::chk_every_core_rule 
+tRCD	rule:tRCD:+1	na	
+tRCD	rule:tRCD:-1	na	
+tRP	rule:tRP:+1	killed	chk::chk_every_core_rule 
+tRP	rule:tRP:-1	killed	chk::chk_every_core_rule 
+tRAS	rule:tRAS:+1	killed	chk::chk_every_core_rule 
+tRAS	rule:tRAS:-1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:+1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:-1	killed	chk::chk_every_core_rule 
+tRRD_S	rule:tRRD_S:+1	killed	chk::chk_every_core_rule 
+tRRD_S	rule:tRRD_S:-1	killed	chk::chk_every_core_rule 
+tRRD_L	rule:tRRD_L:+1	killed	chk::chk_every_core_rule 
+tRRD_L	rule:tRRD_L:-1	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:+1	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:-1	killed	chk::chk_every_core_rule 
+tCCD_S	rule:tCCD_S:+1	killed	chk::chk_every_core_rule 
+tCCD_S	rule:tCCD_S:-1	killed	chk::chk_every_core_rule 
+tCCD_L	rule:tCCD_L:+1	killed	chk::chk_every_core_rule 
+tCCD_L	rule:tCCD_L:-1	killed	chk::chk_every_core_rule 
+tWTR_S	rule:tWTR_S:+1	killed	chk::chk_every_core_rule 
+tWTR_S	rule:tWTR_S:-1	killed	chk::chk_every_core_rule 
+tWTR_L	rule:tWTR_L:+1	killed	chk::chk_every_core_rule 
+tWTR_L	rule:tWTR_L:-1	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:+1	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:-1	killed	chk::chk_every_core_rule 
+tRTP	rule:tRTP:+1	killed	chk::chk_every_core_rule 
+tRTP	rule:tRTP:-1	killed	chk::chk_every_core_rule 
+tWR	rule:tWR:+1	killed	chk::chk_every_core_rule 
+tWR	rule:tWR:-1	killed	chk::chk_every_core_rule 
+tDAL	rule:tDAL:+1	killed	chk::chk_every_core_rule 
+tDAL	rule:tDAL:-1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:+1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:-1	killed	chk::chk_every_core_rule 
+tMOD	rule:tMOD:+1	killed	chk::chk_every_core_rule 
+tMOD	rule:tMOD:-1	killed	chk::chk_every_core_rule 
+tRFC	rule:tRFC:+1	survived	
+tRFC	rule:tRFC:-1	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:+1	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:-1	killed	chk::chk_every_core_rule 
+tACTPDEN	rule:tACTPDEN:+1	killed	chk::chk_every_core_rule 
+tACTPDEN	rule:tACTPDEN:-1	killed	chk::chk_every_core_rule 
+tPRPDEN	rule:tPRPDEN:+1	killed	chk::chk_every_core_rule 
+tPRPDEN	rule:tPRPDEN:-1	killed	chk::chk_every_core_rule 
+tREFPDEN	rule:tREFPDEN:+1	killed	chk::chk_every_core_rule 
+tREFPDEN	rule:tREFPDEN:-1	killed	chk::chk_every_core_rule 
+tMRSPDEN	rule:tMRSPDEN:+1	killed	chk::chk_every_core_rule 
+tMRSPDEN	rule:tMRSPDEN:-1	killed	chk::chk_every_core_rule 
+tRDPDEN	rule:tRDPDEN:+1	killed	chk::chk_every_core_rule 
+tRDPDEN	rule:tRDPDEN:-1	killed	chk::chk_every_core_rule 
+tWRPDEN	rule:tWRPDEN:+1	killed	chk::chk_every_core_rule 
+tWRPDEN	rule:tWRPDEN:-1	killed	chk::chk_every_core_rule 
+tWRAPDEN	rule:tWRAPDEN:+1	killed	chk::chk_every_core_rule 
+tWRAPDEN	rule:tWRAPDEN:-1	killed	chk::chk_every_core_rule 
+tWRPBC4DEN	rule:tWRPBC4DEN:+1	killed	chk::chk_every_core_rule 
+tWRPBC4DEN	rule:tWRPBC4DEN:-1	killed	chk::chk_every_core_rule 
+tWRAPBC4DEN	rule:tWRAPBC4DEN:+1	killed	chk::chk_every_core_rule 
+tWRAPBC4DEN	rule:tWRAPBC4DEN:-1	killed	chk::chk_every_core_rule 
+tRRD_S	param:tRRD_S:min:+1	killed	chk::chk_every_core_rule 
+tRRD_S	param:tRRD_S:min:-1	killed	chk::chk_every_core_rule 
+tRRD_S	param:tRRD_S:max:+1	na	
+tRRD_S	param:tRRD_S:max:-1	na	
+tRRD_L	param:tRRD_L:min:+1	killed	chk::chk_every_core_rule 
+tRRD_L	param:tRRD_L:min:-1	killed	chk::chk_every_core_rule 
+tRRD_L	param:tRRD_L:max:+1	na	
+tRRD_L	param:tRRD_L:max:-1	na	
+tFAW	param:tFAW:min:+1	killed	chk::chk_every_core_rule 
+tFAW	param:tFAW:min:-1	killed	chk::chk_every_core_rule 
+tFAW	param:tFAW:max:+1	na	
+tFAW	param:tFAW:max:-1	na	
+tCCD_S	param:tCCD_S:min:+1	killed	chk::chk_every_core_rule 
+tCCD_S	param:tCCD_S:min:-1	killed	chk::chk_every_core_rule 
+tCCD_S	param:tCCD_S:max:+1	na	
+tCCD_S	param:tCCD_S:max:-1	na	
+tCCD_L	param:tCCD_L:min:+1	killed	chk::chk_every_core_rule 
+tCCD_L	param:tCCD_L:min:-1	killed	chk::chk_every_core_rule 
+tCCD_L	param:tCCD_L:max:+1	na	
+tCCD_L	param:tCCD_L:max:-1	na	
+MR(tCCD_L)	param:tCCD_L:min:+1	killed	chk::chk_every_core_rule 
+MR(tCCD_L)	param:tCCD_L:min:-1	killed	chk::chk_every_core_rule 
+MR(tCCD_L)	param:tCCD_L:max:+1	na	
+MR(tCCD_L)	param:tCCD_L:max:-1	na	
+tWTR_S	param:tWTR_S:min:+1	killed	chk::chk_every_core_rule 
+tWTR_S	param:tWTR_S:min:-1	killed	chk::chk_every_core_rule 
+tWTR_S	param:tWTR_S:max:+1	na	
+tWTR_S	param:tWTR_S:max:-1	na	
+tWTR_L	param:tWTR_L:min:+1	killed	chk::chk_every_core_rule 
+tWTR_L	param:tWTR_L:min:-1	killed	chk::chk_every_core_rule 
+tWTR_L	param:tWTR_L:max:+1	na	
+tWTR_L	param:tWTR_L:max:-1	na	
+tRTP	param:tRTP:min:+1	killed	chk::chk_every_core_rule 
+tRTP	param:tRTP:min:-1	killed	chk::chk_every_core_rule 
+tRTP	param:tRTP:max:+1	na	
+tRTP	param:tRTP:max:-1	na	
+tWR	param:tWR:min:+1	killed	chk::chk_every_core_rule 
+tWR	param:tWR:min:-1	killed	chk::chk_every_core_rule 
+tWR	param:tWR:max:+1	na	
+tWR	param:tWR:max:-1	na	
+MR(WR)	param:tWR:min:+1	killed	chk::chk_every_core_rule 
+MR(WR)	param:tWR:min:-1	killed	chk::chk_every_core_rule 
+MR(WR)	param:tWR:max:+1	na	
+MR(WR)	param:tWR:max:-1	na	
+tDAL	param:tDAL(min):min:+1	survived	
+tDAL	param:tDAL(min):min:-1	survived	
+tDAL	param:tDAL(min):max:+1	na	
+tDAL	param:tDAL(min):max:-1	na	
+tMRD	param:tMRD:min:+1	killed	chk::chk_every_core_rule 
+tMRD	param:tMRD:min:-1	killed	chk::chk_every_core_rule 
+tMRD	param:tMRD:max:+1	na	
+tMRD	param:tMRD:max:-1	na	
+tMOD	param:tMOD:min:+1	killed	chk::chk_every_core_rule 
+tMOD	param:tMOD:min:-1	killed	chk::chk_every_core_rule 
+tMOD	param:tMOD:max:+1	na	
+tMOD	param:tMOD:max:-1	na	
+tRFC	param:tRFC1(min):min:+1	killed	chk::chk_every_core_rule 
+tRFC	param:tRFC1(min):min:-1	killed	chk::chk_every_core_rule 
+tRFC	param:tRFC1(min):max:+1	na	
+tRFC	param:tRFC1(min):max:-1	na	
+tRFC	param:tRFC2(min):min:+1	killed	chk::chk_every_core_rule 
+tRFC	param:tRFC2(min):min:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tRFC	param:tRFC2(min):max:+1	na	
+tRFC	param:tRFC2(min):max:-1	na	
+tRFC	param:tRFC4(min):min:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tRFC	param:tRFC4(min):min:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tRFC	param:tRFC4(min):max:+1	na	
+tRFC	param:tRFC4(min):max:-1	na	
+tXS	param:tXS:min:+1	killed	chk::chk_every_core_rule 
+tXS	param:tXS:min:-1	killed	chk::chk_every_core_rule 
+tXS	param:tXS:max:+1	na	
+tXS	param:tXS:max:-1	na	
+tXS_FAST	param:tXS_FAST(min):min:+1	killed	chk::chk_every_core_rule 
+tXS_FAST	param:tXS_FAST(min):min:-1	killed	chk::chk_every_core_rule 
+tXS_FAST	param:tXS_FAST(min):max:+1	na	
+tXS_FAST	param:tXS_FAST(min):max:-1	na	
+tXS_ABORT	param:tXS_ABORT(min):min:+1	killed	chk::chk_every_core_rule 
+tXS_ABORT	param:tXS_ABORT(min):min:-1	killed	chk::chk_every_core_rule 
+tXS_ABORT	param:tXS_ABORT(min):max:+1	na	
+tXS_ABORT	param:tXS_ABORT(min):max:-1	na	
+tXSDLL	param:tXSDLL:min:+1	killed	chk::chk_every_core_rule 
+tXSDLL	param:tXSDLL:min:-1	killed	chk::chk_every_core_rule 
+tXSDLL	param:tXSDLL:max:+1	na	
+tXSDLL	param:tXSDLL:max:-1	na	
+tCKESR	param:tCKESR:min:+1	killed	chk::chk_every_core_rule 
+tCKESR	param:tCKESR:min:-1	killed	chk::chk_every_core_rule 
+tCKESR	param:tCKESR:max:+1	na	
+tCKESR	param:tCKESR:max:-1	na	
+tCKSRE	param:tCKSRE:min:+1	killed	chk::chk_every_core_rule 
+tCKSRE	param:tCKSRE:min:-1	killed	chk::chk_every_core_rule 
+tCKSRE	param:tCKSRE:max:+1	na	
+tCKSRE	param:tCKSRE:max:-1	na	
+tCKSRX	param:tCKSRX:min:+1	killed	chk::chk_every_core_rule 
+tCKSRX	param:tCKSRX:min:-1	killed	chk::chk_every_core_rule 
+tCKSRX	param:tCKSRX:max:+1	na	
+tCKSRX	param:tCKSRX:max:-1	na	
+tCKE	param:tCKE:min:+1	killed	chk::chk_every_core_rule 
+tCKE	param:tCKE:min:-1	killed	chk::chk_every_core_rule 
+tCKE	param:tCKE:max:+1	na	
+tCKE	param:tCKE:max:-1	na	
+tPD	param:tPD:min:+1	killed	chk::chk_every_core_rule 
+tPD	param:tPD:min:-1	killed	chk::chk_every_core_rule 
+tPD	param:tPD:max:+1	survived	
+tPD	param:tPD:max:-1	survived	
+tXP	param:tXP:min:+1	killed	chk::chk_every_core_rule 
+tXP	param:tXP:min:-1	killed	chk::chk_every_core_rule 
+tXP	param:tXP:max:+1	na	
+tXP	param:tXP:max:-1	na	
+tCPDED	param:tCPDED:min:+1	killed	chk::chk_every_core_rule 
+tCPDED	param:tCPDED:min:-1	killed	chk::chk_every_core_rule 
+tCPDED	param:tCPDED:max:+1	na	
+tCPDED	param:tCPDED:max:-1	na	
+tACTPDEN	param:tACTPDEN:min:+1	killed	chk::chk_every_core_rule 
+tACTPDEN	param:tACTPDEN:min:-1	killed	chk::chk_every_core_rule 
+tACTPDEN	param:tACTPDEN:max:+1	na	
+tACTPDEN	param:tACTPDEN:max:-1	na	
+tPRPDEN	param:tPRPDEN:min:+1	killed	chk::chk_every_core_rule 
+tPRPDEN	param:tPRPDEN:min:-1	killed	chk::chk_every_core_rule 
+tPRPDEN	param:tPRPDEN:max:+1	na	
+tPRPDEN	param:tPRPDEN:max:-1	na	
+tREFPDEN	param:tREFPDEN:min:+1	killed	chk::chk_every_core_rule 
+tREFPDEN	param:tREFPDEN:min:-1	killed	chk::chk_every_core_rule 
+tREFPDEN	param:tREFPDEN:max:+1	na	
+tREFPDEN	param:tREFPDEN:max:-1	na	
+tMRSPDEN	param:tMRSPDEN:min:+1	killed	chk::chk_every_core_rule 
+tMRSPDEN	param:tMRSPDEN:min:-1	killed	chk::chk_every_core_rule 
+tMRSPDEN	param:tMRSPDEN:max:+1	na	
+tMRSPDEN	param:tMRSPDEN:max:-1	na	
+tRDPDEN	param:tRDPDEN:min:+1	killed	chk::chk_every_core_rule 
+tRDPDEN	param:tRDPDEN:min:-1	killed	chk::chk_every_core_rule 
+tRDPDEN	param:tRDPDEN:max:+1	na	
+tRDPDEN	param:tRDPDEN:max:-1	na	
+tWRPDEN	param:tWRPDEN:min:+1	killed	chk::chk_every_core_rule 
+tWRPDEN	param:tWRPDEN:min:-1	killed	chk::chk_every_core_rule 
+tWRPDEN	param:tWRPDEN:max:+1	na	
+tWRPDEN	param:tWRPDEN:max:-1	na	
+tWRAPDEN	param:tWRAPDEN:min:+1	killed	chk::chk_every_core_rule 
+tWRAPDEN	param:tWRAPDEN:min:-1	killed	chk::chk_every_core_rule 
+tWRAPDEN	param:tWRAPDEN:max:+1	na	
+tWRAPDEN	param:tWRAPDEN:max:-1	na	
+tWRPBC4DEN	param:tWRPBC4DEN:min:+1	killed	chk::chk_every_core_rule 
+tWRPBC4DEN	param:tWRPBC4DEN:min:-1	killed	chk::chk_every_core_rule 
+tWRPBC4DEN	param:tWRPBC4DEN:max:+1	na	
+tWRPBC4DEN	param:tWRPBC4DEN:max:-1	na	
+tWRAPBC4DEN	param:tWRAPBC4DEN:min:+1	killed	chk::chk_every_core_rule 
+tWRAPBC4DEN	param:tWRAPBC4DEN:min:-1	killed	chk::chk_every_core_rule 
+tWRAPBC4DEN	param:tWRAPBC4DEN:max:+1	na	
+tWRAPBC4DEN	param:tWRAPBC4DEN:max:-1	na	
+tZQinit	param:tZQinit:min:+1	killed	chk::chk_every_core_rule 
+tZQinit	param:tZQinit:min:-1	killed	chk::chk_every_core_rule 
+tZQinit	param:tZQinit:max:+1	na	
+tZQinit	param:tZQinit:max:-1	na	
+tZQoper	param:tZQoper:min:+1	killed	chk::chk_every_core_rule 
+tZQoper	param:tZQoper:min:-1	killed	chk::chk_every_core_rule 
+tZQoper	param:tZQoper:max:+1	na	
+tZQoper	param:tZQoper:max:-1	na	
+tZQCS	param:tZQCS:min:+1	killed	chk::chk_every_core_rule 
+tZQCS	param:tZQCS:min:-1	killed	chk::chk_every_core_rule 
+tZQCS	param:tZQCS:max:+1	na	
+tZQCS	param:tZQCS:max:-1	na	
+tDLLK	param:tDLLK:min:+1	killed	chk::chk_every_core_rule 
+tDLLK	param:tDLLK:min:-1	killed	chk::chk_every_core_rule 
+tDLLK	param:tDLLK:max:+1	na	
+tDLLK	param:tDLLK:max:-1	na	
+tXPR	param:tXPR:min:+1	killed	chk::chk_every_core_rule 
+tXPR	param:tXPR:min:-1	killed	chk::chk_every_core_rule 
+tXPR	param:tXPR:max:+1	na	
+tXPR	param:tXPR:max:-1	na	
+tCK(abs)	param:tJIT(per)_tot:min:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+tCK(abs)	param:tJIT(per)_tot:min:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+tCK(abs)	param:tJIT(per)_tot:max:+1	killed	chk::chk_every_core_rule 
+tCK(abs)	param:tJIT(per)_tot:max:-1	killed	chk::chk_every_core_rule 
+tCH(abs)	param:tCH(abs):min:+1	killed	chk::chk_every_core_rule 
+tCH(abs)	param:tCH(abs):min:-1	killed	chk::chk_every_core_rule 
+tCH(abs)	param:tCH(abs):max:+1	na	
+tCH(abs)	param:tCH(abs):max:-1	na	
+tCL(abs)	param:tCL(abs):min:+1	killed	chk::chk_every_core_rule 
+tCL(abs)	param:tCL(abs):min:-1	killed	chk::chk_every_core_rule 
+tCL(abs)	param:tCL(abs):max:+1	na	
+tCL(abs)	param:tCL(abs):max:-1	na	
+tIS	param:tIS(Vref):min:+1	killed	chk::chk_every_core_rule 
+tIS	param:tIS(Vref):min:-1	killed	chk::chk_every_core_rule 
+tIS	param:tIS(Vref):max:+1	na	
+tIS	param:tIS(Vref):max:-1	na	
+tIH	param:tIH(Vref):min:+1	killed	chk::chk_every_core_rule 
+tIH	param:tIH(Vref):min:-1	killed	chk::chk_every_core_rule 
+tIH	param:tIH(Vref):max:+1	na	
+tIH	param:tIH(Vref):max:-1	na	
+tIPW	param:tIPW:min:+1	killed	chk::chk_every_core_rule 
+tIPW	param:tIPW:min:-1	killed	chk::chk_every_core_rule 
+tIPW	param:tIPW:max:+1	na	
+tIPW	param:tIPW:max:-1	na	
+tDQSS	param:tDQSS:min:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tDQSS	param:tDQSS:min:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tDQSS	param:tDQSS:max:+1	killed	chk::chk_every_core_rule 
+tDQSS	param:tDQSS:max:-1	killed	chk::chk_every_core_rule 
+tDQSS	param:tDQSS2:min:+1	survived	
+tDQSS	param:tDQSS2:min:-1	survived	
+tDQSS	param:tDQSS2:max:+1	survived	
+tDQSS	param:tDQSS2:max:-1	survived	
+tDSS	param:tDSS:min:+1	killed	chk_boundary::tdss_and_tdsh_limits_under_the_tdqss_shadow 
+tDSS	param:tDSS:min:-1	killed	chk::chk_every_core_rule 
+tDSS	param:tDSS:max:+1	na	
+tDSS	param:tDSS:max:-1	na	
+tDSH	param:tDSH:min:+1	killed	chk_boundary::tdss_and_tdsh_limits_under_the_tdqss_shadow 
+tDSH	param:tDSH:min:-1	killed	chk::chk_every_core_rule 
+tDSH	param:tDSH:max:+1	na	
+tDSH	param:tDSH:max:-1	na	
+tDQSH	param:tDQSH:min:+1	killed	f_chk::feature_chk_every_rule chk_boundary::write_dqs_pulse_minimums 
+tDQSH	param:tDQSH:min:-1	killed	f_chk::feature_chk_every_rule chk_boundary::write_dqs_pulse_minimums 
+tDQSH	param:tDQSH:max:+1	killed	chk::chk_every_core_rule 
+tDQSH	param:tDQSH:max:-1	killed	chk::chk_every_core_rule 
+tDQSL	param:tDQSL:min:+1	killed	f_chk::feature_chk_every_rule chk_boundary::write_dqs_pulse_minimums 
+tDQSL	param:tDQSL:min:-1	killed	f_chk::feature_chk_every_rule chk_boundary::write_dqs_pulse_minimums 
+tDQSL	param:tDQSL:max:+1	killed	chk::chk_every_core_rule 
+tDQSL	param:tDQSL:max:-1	killed	chk::chk_every_core_rule 
+tWPRE	param:tWPRE:min:+1	killed	chk::chk_every_core_rule 
+tWPRE	param:tWPRE:min:-1	killed	chk::chk_every_core_rule 
+tWPRE	param:tWPRE:max:+1	na	
+tWPRE	param:tWPRE:max:-1	na	
+tWPRE	param:tWPRE2:min:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tWPRE	param:tWPRE2:min:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tWPRE	param:tWPRE2:max:+1	na	
+tWPRE	param:tWPRE2:max:-1	na	
+tWPST	param:tWPST:min:+1	killed	chk::chk_every_core_rule 
+tWPST	param:tWPST:min:-1	killed	chk::chk_every_core_rule 
+tWPST	param:tWPST:max:+1	na	
+tWPST	param:tWPST:max:-1	na	
+PL	param:PL:min:+1	killed	f_chk::feature_chk_every_rule f_chk_boundary::pl_extensions_begin_at_the_core_limits f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+PL	param:PL:min:-1	killed-stage2	f_parity::mode_register_rules 
+PL	param:PL:max:+1	na	
+PL	param:PL:max:-1	na	
+TdIVW	param:TdIVW:min:+1	na	
+TdIVW	param:TdIVW:min:-1	na	
+TdIVW	param:TdIVW:max:+1	killed	chk::chk_every_core_rule 
+TdIVW	param:TdIVW:max:-1	killed-stage2	f_eye::rx_mask_hold_side_at_the_limit_and_one_ps_inside f_eye::rx_mask_setup_side_at_the_limit_and_one_ps_inside 
+TdIPW	param:TdIPW:min:+1	killed	chk::chk_every_core_rule 
+TdIPW	param:TdIPW:min:-1	killed	chk::chk_every_core_rule 
+TdIPW	param:TdIPW:max:+1	na	
+TdIPW	param:TdIPW:max:-1	na	
+tDQS2DQ	param:tDQS2DQ:min:+1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQS2DQ	param:tDQS2DQ:min:-1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQS2DQ	param:tDQS2DQ:max:+1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQS2DQ	param:tDQS2DQ:max:-1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQ2DQ	param:tDQ2DQ:min:+1	na	
+tDQ2DQ	param:tDQ2DQ:min:-1	na	
+tDQ2DQ	param:tDQ2DQ:max:+1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQ2DQ	param:tDQ2DQ:max:-1	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+tDQSQ	param:tDQSQ:min:+1	na	
+tDQSQ	param:tDQSQ:min:-1	na	
+tDQSQ	param:tDQSQ:max:+1	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+tDQSQ	param:tDQSQ:max:-1	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+tQH	param:tQH:min:+1	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+tQH	param:tQH:min:-1	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+tQH	param:tQH:max:+1	na	
+tQH	param:tQH:max:-1	na	
+tPD(max)	lit:tPD_max:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tPD(max)	lit:tPD_max:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tREFI(postpone)	lit:tREFI_postpone:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tREFI(postpone)	lit:tREFI_postpone:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tREFI(burst)	lit:tREFI_burst:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tREFI(burst)	lit:tREFI_burst:-1	killed	chk::chk_every_core_rule 
+tREFI(burst)	lit:tREFI_burst_win:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tREFI(burst)	lit:tREFI_burst_win:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+refresh pull-in clamp	lit:refresh_floor:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+refresh pull-in clamp	lit:refresh_floor:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tCCD(2tCK preamble)	lit:tCCD_pre2:+1	killed	chk::chk_every_core_rule 
+tCCD(2tCK preamble)	lit:tCCD_pre2:-1	killed	chk::chk_every_core_rule 
+INIT(no reset)	lit:init.reset_power_up:+1	killed	chk::chk_every_core_rule 
+INIT(no reset)	lit:init.reset_power_up:-1	killed	chk::chk_every_core_rule 
+INIT(RESET_n pulse)	lit:init.reset_pulse:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+INIT(RESET_n pulse)	lit:init.reset_pulse:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+INIT(CKE low before RESET_n)	lit:init.cke_low_before_reset:+1	killed	chk::chk_every_core_rule 
+INIT(CKE low before RESET_n)	lit:init.cke_low_before_reset:-1	killed	chk::chk_every_core_rule 
+INIT(RESET_n to CKE)	lit:init.reset_to_cke:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+INIT(RESET_n to CKE)	lit:init.reset_to_cke:-1	killed	chk::chk_every_core_rule 
+INIT(clock stable)	lit:init.clock_cycles:+1	killed-stage2	feat_dll_freq::reset_with_a_slow_dll_off_clock_needs_five_stable_clocks 
+INIT(clock stable)	lit:init.clock_cycles:-1	killed-stage2	feat_dll_freq::reset_with_a_slow_dll_off_clock_needs_five_stable_clocks 
+INIT(clock stable)	lit:init.clock_ps:+1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+INIT(clock stable)	lit:init.clock_ps:-1	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+tVREFDQE	lit:tVREFDQE:+1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+tVREFDQE	lit:tVREFDQE:-1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+tVREFDQX	lit:tVREFDQX:+1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+tVREFDQX	lit:tVREFDQX:-1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+Vref_time	lit:Vref_time:+1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+Vref_time	lit:Vref_time:-1	killed	f_chk_boundary::vrefdq_150ns_limits_to_the_ps f_chk_boundary::vrefdq_150ns_limits_to_the_ps_under_eval_stress 
+Rx mask VdIVW	lit:eye_vdivw_mv:+1	killed	chk::chk_every_core_rule 
+Rx mask VdIVW	lit:eye_vdivw_mv:-1	killed-stage2	f_eye::rx_mask_hold_side_at_the_limit_and_one_ps_inside f_eye::rx_mask_setup_side_at_the_limit_and_one_ps_inside 
+Rx mask slew	lit:eye_slew:+1	survived	
+Rx mask slew	lit:eye_slew:-1	survived	
+tCT_Enable	lit:tCT_Enable:+1	killed-stage2	feat_ct::chk_ct_rules feat_ct::ct_exit_needs_a_reset feat_ct::ct_mode_drives_the_outputs_combinationally_and_tristates_with_cs_n_high 
+tCT_Enable	lit:tCT_Enable:-1	killed-stage2	feat_ct::chk_ct_rules 
+tMPX_LH	lit:tMPX_LH.min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_entry_and_exit 
+tMPX_LH	lit:tMPX_LH.min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPX_LH	lit:tMPX_LH.max_slack:+1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPX_LH	lit:tMPX_LH.max_slack:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPX_HH	lit:tMPX_HH:+1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPX_HH	lit:tMPX_HH:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tPGM	lit:tPGM:+1	killed-stage2	feat_ppr::chk_ppr_rules feat_ppr::hppr_figure_185_option_accepts_200_ms feat_ppr::hppr_persists_across_reset feat_ppr::hppr_survives_reset_and_a_second_repair_of_the_bank_group_is_ignored feat_ppr::hppr_wr_case_uses_table_102_tpgm_and_loses_all_data feat_ppr::hppr_wra_repairs_the_row_and_keeps_other_data feat_ppr::mr0_must_be_reprogrammed_after_ppr feat_ppr::not_selected_dram_is_not_repaired feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::unknown_dq_pattern_is_reported 
+tPGM	lit:tPGM:-1	killed-stage2	feat_ppr::hppr_figure_185_option_accepts_200_ms 
+tPGM_Exit	lit:tPGM_Exit:+1	killed-stage2	feat_ppr::chk_ppr_rules feat_ppr::hppr_persists_across_reset feat_ppr::hppr_survives_reset_and_a_second_repair_of_the_bank_group_is_ignored feat_ppr::hppr_wra_repairs_the_row_and_keeps_other_data feat_ppr::mr0_must_be_reprogrammed_after_ppr feat_ppr::not_selected_dram_is_not_repaired feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::unknown_dq_pattern_is_reported 
+tPGM_Exit	lit:tPGM_Exit:-1	killed-stage2	feat_ppr::ppr_exit_and_post_limits_to_the_ps 
+tPGMPST	lit:tPGMPST:+1	killed-stage2	feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+tPGMPST	lit:tPGMPST:-1	killed-stage2	feat_ppr::ppr_exit_and_post_limits_to_the_ps 
+PPR(sequence) tREFI/4	lit:ppr.trefi4:+1	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart 
+PPR(sequence) tREFI/4	lit:ppr.trefi4:-1	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart 
+CK(frequency change) tCKSRX	lit:freq.tcksrx:+1	killed-stage2	feat_dll_freq::frequency_change_needs_tcksrx_of_stable_clock 
+CK(frequency change) tCKSRX	lit:freq.tcksrx:-1	killed-stage2	feat_dll_freq::frequency_change_needs_tcksrx_of_stable_clock 
+tGEAR_setup	lit:tGEAR_setup:+1	killed-stage2	feat_retime_parity::parity_is_checked_on_even_edges_in_gear_down_only feat_gear::chk_gear_down_rules feat_gear::gear_down_2n_to_1n_by_mrs_is_reported feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read feat_gear::gear_down_entry_and_2n_operation feat_gear::gear_down_exit_by_self_refresh_and_reentry feat_gear::gear_down_initialization feat_gear::gear_down_only_des_before_the_sync_pulse feat_gear::gear_down_samples_every_second_edge feat_gear::sync_pulse_two_clocks_before_tsync_gear_is_reported 
+tGEAR_setup	lit:tGEAR_setup:-1	killed-stage2	feat_gear::chk_gear_down_rules 
+tGEAR_hold	lit:tGEAR_hold:+1	killed-stage2	feat_retime_parity::parity_is_checked_on_even_edges_in_gear_down_only feat_gear::chk_gear_down_rules feat_gear::gear_down_2n_to_1n_by_mrs_is_reported feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read feat_gear::gear_down_entry_and_2n_operation feat_gear::gear_down_exit_by_self_refresh_and_reentry feat_gear::gear_down_initialization feat_gear::gear_down_only_des_before_the_sync_pulse feat_gear::gear_down_samples_every_second_edge feat_gear::sync_pulse_two_clocks_before_tsync_gear_is_reported 
+tGEAR_hold	lit:tGEAR_hold:-1	killed-stage2	feat_gear::chk_gear_down_rules 
+tSYNC_GEAR	lit:tSYNC_GEAR:+1	killed-stage2	feat_retime_parity::parity_is_checked_on_even_edges_in_gear_down_only feat_gear::chk_gear_down_rules feat_gear::gear_down_2n_to_1n_by_mrs_is_reported feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read feat_gear::gear_down_entry_and_2n_operation feat_gear::gear_down_exit_by_self_refresh_and_reentry feat_gear::gear_down_initialization feat_gear::gear_down_samples_every_second_edge feat_gear::sync_pulse_two_clocks_before_tsync_gear_is_reported 
+tSYNC_GEAR	lit:tSYNC_GEAR:-1	survived	
+tCMD_GEAR	lit:tCMD_GEAR:+1	killed-stage2	feat_retime_parity::parity_is_checked_on_even_edges_in_gear_down_only feat_gear::chk_gear_down_rules feat_gear::gear_down_2n_to_1n_by_mrs_is_reported feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read feat_gear::gear_down_entry_and_2n_operation feat_gear::gear_down_exit_by_self_refresh_and_reentry feat_gear::gear_down_initialization 
+tCMD_GEAR	lit:tCMD_GEAR:-1	survived	
+tXPR_GEAR	lit:tXPR_GEAR:+1	killed-stage2	feat_gear::chk_gear_down_rules feat_gear::gear_down_initialization 
+tXPR_GEAR	lit:tXPR_GEAR:-1	killed-stage2	feat_gear::chk_gear_down_rules 
+tXS_GEAR	lit:tXS_GEAR:+1	killed-stage2	feat_gear::chk_gear_down_rules feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read 
+tXS_GEAR	lit:tXS_GEAR:-1	killed-stage2	feat_gear::chk_gear_down_rules 
+tMOD_tCAL	lit:tMOD_tCAL:+1	killed-stage2	feat_cal_gear::chk_cal_rules 
+tMOD_tCAL	lit:tMOD_tCAL:-1	killed-stage2	feat_cal_gear::cal_mrs_with_cal_on_needs_tmod_plus_tcal feat_cal_gear::chk_cal_rules 
+tMRD_tCAL	lit:tMRD_tCAL:+1	killed-stage2	feat_cal_gear::chk_cal_rules 
+tMRD_tCAL	lit:tMRD_tCAL:-1	killed-stage2	feat_cal_gear::chk_cal_rules 
+ODTH	lit:ODTH4:+1	killed	f_chk::feature_chk_every_rule 
+ODTH	lit:ODTH4:-1	killed	f_chk::feature_chk_every_rule 
+ODTH	lit:ODTH8:+1	killed	f_chk_boundary::odth8_after_a_bl8_write 
+ODTH	lit:ODTH8:-1	killed	f_chk_boundary::odth8_after_a_bl8_write 
+ODT(MRS)	lit:odt_mrs.low:+1	killed	f_chk::feature_chk_every_rule 
+ODT(MRS)	lit:odt_mrs.low:-1	killed	f_chk::feature_chk_every_rule 
+ODT(power-down)	lit:tANPD:+1	killed	f_chk_boundary::odt_pd_window_is_wl_minus_1 
+ODT(power-down)	lit:tANPD:-1	killed	f_chk::feature_chk_every_rule f_chk_boundary::odt_pd_window_is_wl_minus_1 
+tPAR_UNKNOWN	param:tPAR_UNKNOWN:min:+1	na	
+tPAR_UNKNOWN	param:tPAR_UNKNOWN:min:-1	na	
+tPAR_UNKNOWN	param:tPAR_UNKNOWN:max:+1	survived	
+tPAR_UNKNOWN	param:tPAR_UNKNOWN:max:-1	survived	
+tPAR_ALERT_ON	param:tPAR_ALERT_ON:min:+1	na	
+tPAR_ALERT_ON	param:tPAR_ALERT_ON:min:-1	na	
+tPAR_ALERT_ON	param:tPAR_ALERT_ON:max:+1	survived	
+tPAR_ALERT_ON	param:tPAR_ALERT_ON:max:-1	survived	
+tPAR_ALERT_PW	param:tPAR_ALERT_PW:min:+1	survived	
+tPAR_ALERT_PW	param:tPAR_ALERT_PW:min:-1	survived	
+tPAR_ALERT_PW	param:tPAR_ALERT_PW:max:+1	survived	
+tPAR_ALERT_PW	param:tPAR_ALERT_PW:max:-1	survived	
+tPAR_ALERT_RSP	param:tPAR_ALERT_RSP:min:+1	na	
+tPAR_ALERT_RSP	param:tPAR_ALERT_RSP:min:-1	na	
+tPAR_ALERT_RSP	param:tPAR_ALERT_RSP:max:+1	survived	
+tPAR_ALERT_RSP	param:tPAR_ALERT_RSP:max:-1	killed	f_chk::feature_chk_every_rule 
+tCKESR_PAR	param:tCKESR_PAR:min:+1	killed	f_chk::feature_chk_every_rule 
+tCKESR_PAR	param:tCKESR_PAR:min:-1	killed	f_chk::feature_chk_every_rule 
+tCKESR_PAR	param:tCKESR_PAR:max:+1	na	
+tCKESR_PAR	param:tCKESR_PAR:max:-1	na	
+tCKSRE_PAR	param:tCKSRE_PAR:min:+1	killed	f_chk::feature_chk_every_rule 
+tCKSRE_PAR	param:tCKSRE_PAR:min:-1	killed	f_chk::feature_chk_every_rule 
+tCKSRE_PAR	param:tCKSRE_PAR:max:+1	na	
+tCKSRE_PAR	param:tCKSRE_PAR:max:-1	na	
+tCRC_ALERT	param:tCRC_ALERT:min:+1	survived	
+tCRC_ALERT	param:tCRC_ALERT:min:-1	survived	
+tCRC_ALERT	param:tCRC_ALERT:max:+1	survived	
+tCRC_ALERT	param:tCRC_ALERT:max:-1	survived	
+tCRC_ALERT_PW	param:tCRC_ALERT_PW:min:+1	survived	
+tCRC_ALERT_PW	param:tCRC_ALERT_PW:min:-1	survived	
+tCRC_ALERT_PW	param:tCRC_ALERT_PW:max:+1	survived	
+tCRC_ALERT_PW	param:tCRC_ALERT_PW:max:-1	survived	
+tWR_CRC_DM	param:tWR_CRC_DM:min:+1	killed	f_chk::feature_chk_every_rule 
+tWR_CRC_DM	param:tWR_CRC_DM:min:-1	killed	f_chk::feature_chk_every_rule 
+tWR_CRC_DM	param:tWR_CRC_DM:max:+1	na	
+tWR_CRC_DM	param:tWR_CRC_DM:max:-1	na	
+tWTR_S_CRC_DM	param:tWTR_S_CRC_DM:min:+1	killed	f_chk::feature_chk_every_rule 
+tWTR_S_CRC_DM	param:tWTR_S_CRC_DM:min:-1	killed	f_chk::feature_chk_every_rule 
+tWTR_S_CRC_DM	param:tWTR_S_CRC_DM:max:+1	na	
+tWTR_S_CRC_DM	param:tWTR_S_CRC_DM:max:-1	na	
+tWTR_L_CRC_DM	param:tWTR_L_CRC_DM:min:+1	killed	f_chk::feature_chk_every_rule 
+tWTR_L_CRC_DM	param:tWTR_L_CRC_DM:min:-1	killed	f_chk::feature_chk_every_rule 
+tWTR_L_CRC_DM	param:tWTR_L_CRC_DM:max:+1	na	
+tWTR_L_CRC_DM	param:tWTR_L_CRC_DM:max:-1	na	
+tWLMRD	param:tWLMRD:min:+1	killed	f_chk::feature_chk_every_rule 
+tWLMRD	param:tWLMRD:min:-1	killed	f_chk::feature_chk_every_rule 
+tWLMRD	param:tWLMRD:max:+1	na	
+tWLMRD	param:tWLMRD:max:-1	na	
+tWLDQSEN	param:tWLDQSEN:min:+1	killed	f_chk::feature_chk_every_rule 
+tWLDQSEN	param:tWLDQSEN:min:-1	killed	f_chk::feature_chk_every_rule 
+tWLDQSEN	param:tWLDQSEN:max:+1	na	
+tWLDQSEN	param:tWLDQSEN:max:-1	na	
+tWLS	param:tWLS:min:+1	killed	f_chk::feature_chk_every_rule 
+tWLS	param:tWLS:min:-1	killed	f_chk::feature_chk_every_rule 
+tWLS	param:tWLS:max:+1	na	
+tWLS	param:tWLS:max:-1	na	
+tWLH	param:tWLH:min:+1	killed	f_chk::feature_chk_every_rule 
+tWLH	param:tWLH:min:-1	killed	f_chk::feature_chk_every_rule 
+tWLH	param:tWLH:max:+1	na	
+tWLH	param:tWLH:max:-1	na	
+tWLO	param:tWLO:min:+1	survived	
+tWLO	param:tWLO:min:-1	survived	
+tWLO	param:tWLO:max:+1	survived	
+tWLO	param:tWLO:max:-1	survived	
+tWLOE	param:tWLOE:min:+1	survived	
+tWLOE	param:tWLOE:min:-1	survived	
+tWLOE	param:tWLOE:max:+1	survived	
+tWLOE	param:tWLOE:max:-1	survived	
+tMPRR	param:tMPRR:min:+1	killed	f_chk::feature_chk_every_rule f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+tMPRR	param:tMPRR:min:-1	killed	f_chk::feature_chk_every_rule f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+tMPRR	param:tMPRR:max:+1	na	
+tMPRR	param:tMPRR:max:-1	na	
+tWR_MPR	param:tWR_MPR:min:+1	killed	f_chk::feature_chk_every_rule 
+tWR_MPR	param:tWR_MPR:min:-1	killed	f_chk::feature_chk_every_rule 
+tWR_MPR	param:tWR_MPR:max:+1	na	
+tWR_MPR	param:tWR_MPR:max:-1	na	
+tMRD_PDA	param:tMRD_PDA:min:+1	survived	
+tMRD_PDA	param:tMRD_PDA:min:-1	survived	
+tMRD_PDA	param:tMRD_PDA:max:+1	na	
+tMRD_PDA	param:tMRD_PDA:max:-1	na	
+tMOD_PDA	param:tMOD_PDA:min:+1	killed	f_chk::feature_chk_every_rule 
+tMOD_PDA	param:tMOD_PDA:min:-1	killed	f_chk::feature_chk_every_rule 
+tMOD_PDA	param:tMOD_PDA:max:+1	na	
+tMOD_PDA	param:tMOD_PDA:max:-1	na	
+tPDA_S	param:tPDA_S:min:+1	killed	f_chk::feature_chk_every_rule 
+tPDA_S	param:tPDA_S:min:-1	killed	f_chk::feature_chk_every_rule 
+tPDA_S	param:tPDA_S:max:+1	na	
+tPDA_S	param:tPDA_S:max:-1	na	
+tPDA_H	param:tPDA_H:min:+1	killed	f_chk::feature_chk_every_rule 
+tPDA_H	param:tPDA_H:min:-1	killed	f_chk::feature_chk_every_rule 
+tPDA_H	param:tPDA_H:max:+1	na	
+tPDA_H	param:tPDA_H:max:-1	na	
+tCAL	param:tCAL:min:+1	killed-stage2	feat_cal_gear::cal_back_to_back_pulses feat_cal_gear::cal_command_needs_its_cs_pulse feat_cal_gear::cal_disable_returns_to_plain_timing feat_cal_gear::cal_mrs_with_cal_on_needs_tmod_plus_tcal feat_cal_gear::cal_power_down_entry_exit feat_cal_gear::cal_samples_command_after_cs feat_cal_gear::cal_self_refresh_entry_exit feat_cal_gear::chk_cal_rules feat_retime_parity::parity_is_checked_on_the_command_cs_n_delayed_by_cal 
+tCAL	param:tCAL:min:-1	killed-stage2	feat_cal_gear::chk_cal_rules 
+tCAL	param:tCAL:max:+1	na	
+tCAL	param:tCAL:max:-1	na	
+tMRD_tCAL	param:tMRD_tCAL:min:+1	survived	
+tMRD_tCAL	param:tMRD_tCAL:min:-1	survived	
+tMRD_tCAL	param:tMRD_tCAL:max:+1	na	
+tMRD_tCAL	param:tMRD_tCAL:max:-1	na	
+tMOD_tCAL	param:tMOD_tCAL:min:+1	survived	
+tMOD_tCAL	param:tMOD_tCAL:min:-1	survived	
+tMOD_tCAL	param:tMOD_tCAL:max:+1	na	
+tMOD_tCAL	param:tMOD_tCAL:max:-1	na	
+tMPED	param:tMPED:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPED	param:tMPED:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPED	param:tMPED:max:+1	na	
+tMPED	param:tMPED:max:-1	na	
+tCKMPE	param:tCKMPE:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tCKMPE	param:tCKMPE:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tCKMPE	param:tCKMPE:max:+1	na	
+tCKMPE	param:tCKMPE:max:-1	na	
+tCKMPX	param:tCKMPX:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps feat_mpsm::mpsm_entry_and_exit 
+tCKMPX	param:tCKMPX:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+tCKMPX	param:tCKMPX:max:+1	na	
+tCKMPX	param:tCKMPX:max:-1	na	
+tXMP	param:tXMP:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_entry_and_exit 
+tXMP	param:tXMP:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tXMP	param:tXMP:max:+1	na	
+tXMP	param:tXMP:max:-1	na	
+tXMPDLL	param:tXMPDLL:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tXMPDLL	param:tXMPDLL:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tXMPDLL	param:tXMPDLL:max:+1	na	
+tXMPDLL	param:tXMPDLL:max:-1	na	
+tMPX_S	param:tMPX_S:min:+1	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_entry_and_exit 
+tMPX_S	param:tMPX_S:min:-1	killed-stage2	feat_mpsm::chk_mpsm_rules 
+tMPX_S	param:tMPX_S:max:+1	na	
+tMPX_S	param:tMPX_S:max:-1	na	
+tXPR_GEAR	param:tXPR_GEAR:min:+1	na	
+tXPR_GEAR	param:tXPR_GEAR:min:-1	na	
+tXPR_GEAR	param:tXPR_GEAR:max:+1	na	
+tXPR_GEAR	param:tXPR_GEAR:max:-1	na	
+tXS_GEAR	param:tXS_GEAR:min:+1	na	
+tXS_GEAR	param:tXS_GEAR:min:-1	na	
+tXS_GEAR	param:tXS_GEAR:max:+1	na	
+tXS_GEAR	param:tXS_GEAR:max:-1	na	
+tSYNC_GEAR	param:tSYNC_GEAR:min:+1	na	
+tSYNC_GEAR	param:tSYNC_GEAR:min:-1	na	
+tSYNC_GEAR	param:tSYNC_GEAR:max:+1	na	
+tSYNC_GEAR	param:tSYNC_GEAR:max:-1	na	
+tCMD_GEAR	param:tCMD_GEAR:min:+1	na	
+tCMD_GEAR	param:tCMD_GEAR:min:-1	na	
+tCMD_GEAR	param:tCMD_GEAR:max:+1	na	
+tCMD_GEAR	param:tCMD_GEAR:max:-1	na	
+tGEAR_setup	param:tGEAR_setup:min:+1	na	
+tGEAR_setup	param:tGEAR_setup:min:-1	na	
+tGEAR_setup	param:tGEAR_setup:max:+1	na	
+tGEAR_setup	param:tGEAR_setup:max:-1	na	
+tGEAR_hold	param:tGEAR_hold:min:+1	na	
+tGEAR_hold	param:tGEAR_hold:min:-1	na	
+tGEAR_hold	param:tGEAR_hold:max:+1	na	
+tGEAR_hold	param:tGEAR_hold:max:-1	na	
+tAONAS	param:tAONAS:min:+1	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+tAONAS	param:tAONAS:min:-1	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+tAONAS	param:tAONAS:max:+1	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas f_wl::dqs_must_wait_for_taonas_when_the_dll_is_off 
+tAONAS	param:tAONAS:max:-1	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas f_wl::dqs_must_wait_for_taonas_when_the_dll_is_off 
+tAOFAS	param:tAOFAS:min:+1	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+tAOFAS	param:tAOFAS:min:-1	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+tAOFAS	param:tAOFAS:max:+1	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+tAOFAS	param:tAOFAS:max:-1	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+tADC	param:tADC:min:+1	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+tADC	param:tADC:min:-1	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+tADC	param:tADC:max:+1	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window f_wl::dqs_must_wait_for_the_termination_when_odt_is_used 
+tADC	param:tADC:max:-1	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window f_wl::dqs_must_wait_for_the_termination_when_odt_is_used 
+tCK(DLL_OFF)	param:tCK(DLL_OFF):min:+1	killed-stage2	feat_dll_freq::chk_dll_rules feat_dll_freq::dll_off_only_supports_cl_10_and_cwl_9 feat_dll_freq::dll_off_switch_and_read_latency feat_dll_freq::reset_with_a_slow_dll_off_clock_needs_five_stable_clocks 
+tCK(DLL_OFF)	param:tCK(DLL_OFF):min:-1	killed-stage2	feat_dll_freq::chk_dll_rules 
+tCK(DLL_OFF)	param:tCK(DLL_OFF):max:+1	killed-stage2	feat_dll_freq::dll_off_clock_period_max_is_pinned 
+tCK(DLL_OFF)	param:tCK(DLL_OFF):max:-1	killed-stage2	feat_dll_freq::dll_off_clock_period_max_is_pinned 
+tSDO	param:tSDO:min:+1	na	
+tSDO	param:tSDO:min:-1	na	
+tSDO	param:tSDO:max:+1	na	
+tSDO	param:tSDO:max:-1	na	
+tVREFDQE	param:tVREFDQE:min:+1	na	
+tVREFDQE	param:tVREFDQE:min:-1	na	
+tVREFDQE	param:tVREFDQE:max:+1	na	
+tVREFDQE	param:tVREFDQE:max:-1	na	
+tVREFDQX	param:tVREFDQX:min:+1	na	
+tVREFDQX	param:tVREFDQX:min:-1	na	
+tVREFDQX	param:tVREFDQX:max:+1	na	
+tVREFDQX	param:tVREFDQX:max:-1	na	
+Vref_time	param:Vref_time:min:+1	na	
+Vref_time	param:Vref_time:min:-1	na	
+Vref_time	param:Vref_time:max:+1	na	
+Vref_time	param:Vref_time:max:-1	na	
+tMPX_HH	param:tMPX_HH:min:+1	na	
+tMPX_HH	param:tMPX_HH:min:-1	na	
+tMPX_HH	param:tMPX_HH:max:+1	na	
+tMPX_HH	param:tMPX_HH:max:-1	na	
+tMPX_LH	param:tMPX_LH:min:+1	na	
+tMPX_LH	param:tMPX_LH:min:-1	na	
+tMPX_LH	param:tMPX_LH:max:+1	na	
+tMPX_LH	param:tMPX_LH:max:-1	na	
+tPGM	param:tPGM:min:+1	na	
+tPGM	param:tPGM:min:-1	na	
+tPGM	param:tPGM:max:+1	na	
+tPGM	param:tPGM:max:-1	na	
+tPGM_Exit	param:tPGM_Exit:min:+1	na	
+tPGM_Exit	param:tPGM_Exit:min:-1	na	
+tPGM_Exit	param:tPGM_Exit:max:+1	na	
+tPGM_Exit	param:tPGM_Exit:max:-1	na	
+tPGMPST	param:tPGMPST:min:+1	na	
+tPGMPST	param:tPGMPST:min:-1	na	
+tPGMPST	param:tPGMPST:max:+1	na	
+tPGMPST	param:tPGMPST:max:-1	na	
+tCT_Enable	param:tCT_Enable:min:+1	na	
+tCT_Enable	param:tCT_Enable:min:-1	na	
+tCT_Enable	param:tCT_Enable:max:+1	na	
+tCT_Enable	param:tCT_Enable:max:-1	na	
+tCT_Valid	param:tCT_Valid:min:+1	na	
+tCT_Valid	param:tCT_Valid:min:-1	na	
+tCT_Valid	param:tCT_Valid:max:+1	na	
+tCT_Valid	param:tCT_Valid:max:-1	na	
+tCT_IS	param:tCT_IS:min:+1	na	
+tCT_IS	param:tCT_IS:min:-1	na	
+tCT_IS	param:tCT_IS:max:+1	na	
+tCT_IS	param:tCT_IS:max:-1	na	
+use ca_parity.rs	param:PL:min:+1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule f_chk_boundary::pl_extensions_begin_at_the_core_limits f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:PL:min:-1@features/ca_parity.rs	killed-stage2	f_parity::mode_register_rules 
+use ca_parity.rs	param:PL:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:PL:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKESR:min:+1@features/ca_parity.rs	killed	f_chk_boundary::pl_extensions_begin_at_the_core_limits 
+use ca_parity.rs	param:tCKESR:min:-1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tCKESR:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKESR:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKESR_PAR:min:+1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tCKESR_PAR:min:-1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tCKESR_PAR:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKESR_PAR:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKSRE:min:+1@features/ca_parity.rs	killed	f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:tCKSRE:min:-1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tCKSRE:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKSRE:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKSRE_PAR:min:+1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tCKSRE_PAR:min:-1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tCKSRE_PAR:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tCKSRE_PAR:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tJIT(per)_tot:min:+1@features/ca_parity.rs	killed	f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:tJIT(per)_tot:min:-1@features/ca_parity.rs	killed	f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:tJIT(per)_tot:max:+1@features/ca_parity.rs	killed	f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:tJIT(per)_tot:max:-1@features/ca_parity.rs	killed	f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+use ca_parity.rs	param:tMOD:min:+1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tMOD:min:-1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tMOD:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tMOD:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tMRD:min:+1@features/ca_parity.rs	killed	f_chk_boundary::pl_extensions_begin_at_the_core_limits 
+use ca_parity.rs	param:tMRD:min:-1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tMRD:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tMRD:max:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tPAR_ALERT_PW:min:+1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tPAR_ALERT_PW:min:-1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tPAR_ALERT_PW:max:+1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tPAR_ALERT_PW:max:-1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tPAR_ALERT_RSP:min:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tPAR_ALERT_RSP:min:-1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tPAR_ALERT_RSP:max:+1@features/ca_parity.rs	survived	
+use ca_parity.rs	param:tPAR_ALERT_RSP:max:-1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tXP:min:+1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tXP:min:-1@features/ca_parity.rs	killed	f_chk::feature_chk_every_rule 
+use ca_parity.rs	param:tXP:max:+1@features/ca_parity.rs	na	
+use ca_parity.rs	param:tXP:max:-1@features/ca_parity.rs	na	
+use cal.rs	param:tCAL:min:+1@features/cal.rs	killed-stage2	feat_cal_gear::cal_back_to_back_pulses feat_cal_gear::cal_command_needs_its_cs_pulse feat_cal_gear::cal_disable_returns_to_plain_timing feat_cal_gear::cal_mrs_with_cal_on_needs_tmod_plus_tcal feat_cal_gear::cal_power_down_entry_exit feat_cal_gear::cal_samples_command_after_cs feat_cal_gear::cal_self_refresh_entry_exit feat_cal_gear::chk_cal_rules feat_retime_parity::parity_is_checked_on_the_command_cs_n_delayed_by_cal 
+use cal.rs	param:tCAL:min:-1@features/cal.rs	killed-stage2	feat_cal_gear::chk_cal_rules 
+use cal.rs	param:tCAL:max:+1@features/cal.rs	na	
+use cal.rs	param:tCAL:max:-1@features/cal.rs	na	
+use cal.rs	param:tMOD:min:+1@features/cal.rs	killed-stage2	feat_cal_gear::chk_cal_rules 
+use cal.rs	param:tMOD:min:-1@features/cal.rs	killed-stage2	feat_cal_gear::cal_mrs_with_cal_on_needs_tmod_plus_tcal feat_cal_gear::chk_cal_rules 
+use cal.rs	param:tMOD:max:+1@features/cal.rs	na	
+use cal.rs	param:tMOD:max:-1@features/cal.rs	na	
+use cal.rs	param:tMOD_tCAL:min:+1@features/cal.rs	survived	
+use cal.rs	param:tMOD_tCAL:min:-1@features/cal.rs	survived	
+use cal.rs	param:tMOD_tCAL:max:+1@features/cal.rs	na	
+use cal.rs	param:tMOD_tCAL:max:-1@features/cal.rs	na	
+use cal.rs	param:tMRD_tCAL:min:+1@features/cal.rs	survived	
+use cal.rs	param:tMRD_tCAL:min:-1@features/cal.rs	survived	
+use cal.rs	param:tMRD_tCAL:max:+1@features/cal.rs	na	
+use cal.rs	param:tMRD_tCAL:max:-1@features/cal.rs	na	
+use crc.rs	param:tCCD_S:min:+1@features/crc.rs	killed-stage2	f_crc::crc_burst_is_five_clocks_on_the_bus 
+use crc.rs	param:tCCD_S:min:-1@features/crc.rs	survived	
+use crc.rs	param:tCCD_S:max:+1@features/crc.rs	na	
+use crc.rs	param:tCCD_S:max:-1@features/crc.rs	na	
+use crc.rs	param:tCRC_ALERT:min:+1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT:min:-1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT:max:+1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT:max:-1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT_PW:min:+1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT_PW:min:-1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT_PW:max:+1@features/crc.rs	survived	
+use crc.rs	param:tCRC_ALERT_PW:max:-1@features/crc.rs	survived	
+use crc.rs	param:tWR_CRC_DM:min:+1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWR_CRC_DM:min:-1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWR_CRC_DM:max:+1@features/crc.rs	na	
+use crc.rs	param:tWR_CRC_DM:max:-1@features/crc.rs	na	
+use crc.rs	param:tWTR_L_CRC_DM:min:+1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWTR_L_CRC_DM:min:-1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWTR_L_CRC_DM:max:+1@features/crc.rs	na	
+use crc.rs	param:tWTR_L_CRC_DM:max:-1@features/crc.rs	na	
+use crc.rs	param:tWTR_S_CRC_DM:min:+1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWTR_S_CRC_DM:min:-1@features/crc.rs	killed	f_chk::feature_chk_every_rule 
+use crc.rs	param:tWTR_S_CRC_DM:max:+1@features/crc.rs	na	
+use crc.rs	param:tWTR_S_CRC_DM:max:-1@features/crc.rs	na	
+use dll.rs	param:tCK(DLL_OFF):min:+1@features/dll.rs	killed-stage2	feat_dll_freq::chk_dll_rules feat_dll_freq::dll_off_only_supports_cl_10_and_cwl_9 feat_dll_freq::dll_off_switch_and_read_latency feat_dll_freq::reset_with_a_slow_dll_off_clock_needs_five_stable_clocks 
+use dll.rs	param:tCK(DLL_OFF):min:-1@features/dll.rs	killed-stage2	feat_dll_freq::chk_dll_rules 
+use dll.rs	param:tCK(DLL_OFF):max:+1@features/dll.rs	killed-stage2	feat_dll_freq::dll_off_clock_period_max_is_pinned 
+use dll.rs	param:tCK(DLL_OFF):max:-1@features/dll.rs	killed-stage2	feat_dll_freq::dll_off_clock_period_max_is_pinned 
+use dll.rs	param:tDLLK:min:+1@features/dll.rs	killed-stage2	feat_dll_freq::power_down_entry_after_the_dll_reset_waits_tdllk 
+use dll.rs	param:tDLLK:min:-1@features/dll.rs	killed-stage2	feat_dll_freq::power_down_entry_after_the_dll_reset_waits_tdllk 
+use dll.rs	param:tDLLK:max:+1@features/dll.rs	na	
+use dll.rs	param:tDLLK:max:-1@features/dll.rs	na	
+use freq_change.rs	param:tCCD_L:min:+1@features/freq_change.rs	killed-stage2	feat_dll_freq::chk_freq_change_rules feat_dll_freq::dll_off_switch_and_read_latency feat_dll_freq::frequency_change_in_self_refresh_re_resolves_the_timings feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+use freq_change.rs	param:tCCD_L:min:-1@features/freq_change.rs	killed-stage2	feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+use freq_change.rs	param:tCCD_L:max:+1@features/freq_change.rs	na	
+use freq_change.rs	param:tCCD_L:max:-1@features/freq_change.rs	na	
+use freq_change.rs	param:tJIT(per)_tot:min:+1@features/freq_change.rs	survived	
+use freq_change.rs	param:tJIT(per)_tot:min:-1@features/freq_change.rs	survived	
+use freq_change.rs	param:tJIT(per)_tot:max:+1@features/freq_change.rs	survived	
+use freq_change.rs	param:tJIT(per)_tot:max:-1@features/freq_change.rs	survived	
+use freq_change.rs	param:tRTP:min:+1@features/freq_change.rs	killed-stage2	feat_dll_freq::chk_freq_change_rules feat_dll_freq::frequency_change_in_self_refresh_re_resolves_the_timings feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+use freq_change.rs	param:tRTP:min:-1@features/freq_change.rs	survived	
+use freq_change.rs	param:tRTP:max:+1@features/freq_change.rs	na	
+use freq_change.rs	param:tRTP:max:-1@features/freq_change.rs	na	
+use freq_change.rs	param:tWR:min:+1@features/freq_change.rs	killed-stage2	feat_dll_freq::chk_freq_change_rules feat_dll_freq::frequency_change_in_self_refresh_re_resolves_the_timings feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+use freq_change.rs	param:tWR:min:-1@features/freq_change.rs	survived	
+use freq_change.rs	param:tWR:max:+1@features/freq_change.rs	na	
+use freq_change.rs	param:tWR:max:-1@features/freq_change.rs	na	
+use gear_down.rs	param:tCMD_GEAR:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tCMD_GEAR:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tCMD_GEAR:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tCMD_GEAR:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tDLLK:min:+1@features/gear_down.rs	killed-stage2	feat_gear::gear_down_after_self_refresh_waits_tdllk_before_a_read 
+use gear_down.rs	param:tDLLK:min:-1@features/gear_down.rs	survived	
+use gear_down.rs	param:tDLLK:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tDLLK:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_hold:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_hold:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_hold:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_hold:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_setup:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_setup:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_setup:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tGEAR_setup:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tMOD:min:+1@features/gear_down.rs	survived	
+use gear_down.rs	param:tMOD:min:-1@features/gear_down.rs	survived	
+use gear_down.rs	param:tMOD:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tMOD:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tSYNC_GEAR:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tSYNC_GEAR:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tSYNC_GEAR:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tSYNC_GEAR:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR:min:+1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXPR:min:-1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXPR:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR_GEAR:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR_GEAR:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR_GEAR:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXPR_GEAR:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS:min:+1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXS:min:-1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXS:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS:max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_ABORT(min):min:+1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXS_ABORT(min):min:-1@features/gear_down.rs	survived	
+use gear_down.rs	param:tXS_ABORT(min):max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_ABORT(min):max:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_GEAR:min:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_GEAR:min:-1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_GEAR:max:+1@features/gear_down.rs	na	
+use gear_down.rs	param:tXS_GEAR:max:-1@features/gear_down.rs	na	
+use mpr.rs	param:tCCD_L:min:+1@features/mpr.rs	killed	f_chk::feature_chk_every_rule 
+use mpr.rs	param:tCCD_L:min:-1@features/mpr.rs	killed	f_chk::feature_chk_every_rule 
+use mpr.rs	param:tCCD_L:max:+1@features/mpr.rs	na	
+use mpr.rs	param:tCCD_L:max:-1@features/mpr.rs	na	
+use mpr.rs	param:tMPRR:min:+1@features/mpr.rs	killed	f_chk::feature_chk_every_rule f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+use mpr.rs	param:tMPRR:min:-1@features/mpr.rs	killed	f_chk::feature_chk_every_rule f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+use mpr.rs	param:tMPRR:max:+1@features/mpr.rs	na	
+use mpr.rs	param:tMPRR:max:-1@features/mpr.rs	na	
+use mpr.rs	param:tWR_MPR:min:+1@features/mpr.rs	killed	f_chk::feature_chk_every_rule 
+use mpr.rs	param:tWR_MPR:min:-1@features/mpr.rs	killed	f_chk::feature_chk_every_rule 
+use mpr.rs	param:tWR_MPR:max:+1@features/mpr.rs	na	
+use mpr.rs	param:tWR_MPR:max:-1@features/mpr.rs	na	
+use mpsm.rs	param:tCKMPE:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tCKMPE:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tCKMPE:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tCKMPE:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tCKMPX:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps feat_mpsm::mpsm_entry_and_exit 
+use mpsm.rs	param:tCKMPX:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+use mpsm.rs	param:tCKMPX:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tCKMPX:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tJIT(per)_tot:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+use mpsm.rs	param:tJIT(per)_tot:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+use mpsm.rs	param:tJIT(per)_tot:max:+1@features/mpsm.rs	killed-stage2	feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+use mpsm.rs	param:tJIT(per)_tot:max:-1@features/mpsm.rs	killed-stage2	feat_mpsm::mpsm_clock_stability_follows_the_tck_abs_limits_to_the_ps 
+use mpsm.rs	param:tMPED:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tMPED:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tMPED:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tMPED:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tMPX_S:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_entry_and_exit 
+use mpsm.rs	param:tMPX_S:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tMPX_S:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tMPX_S:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tXMP:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules feat_mpsm::mpsm_can_retain_data_by_option feat_mpsm::mpsm_entry_and_exit 
+use mpsm.rs	param:tXMP:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tXMP:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tXMP:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tXMPDLL:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tXMPDLL:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tXMPDLL:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tXMPDLL:max:-1@features/mpsm.rs	na	
+use mpsm.rs	param:tXP:min:+1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tXP:min:-1@features/mpsm.rs	killed-stage2	feat_mpsm::chk_mpsm_rules 
+use mpsm.rs	param:tXP:max:+1@features/mpsm.rs	na	
+use mpsm.rs	param:tXP:max:-1@features/mpsm.rs	na	
+use odt.rs	param:tADC:min:+1@features/odt.rs	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+use odt.rs	param:tADC:min:-1@features/odt.rs	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+use odt.rs	param:tADC:max:+1@features/odt.rs	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+use odt.rs	param:tADC:max:-1@features/odt.rs	killed-stage2	f_odt::synchronous_latencies_and_the_tadc_window 
+use odt.rs	param:tAOFAS:min:+1@features/odt.rs	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+use odt.rs	param:tAOFAS:min:-1@features/odt.rs	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+use odt.rs	param:tAOFAS:max:+1@features/odt.rs	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+use odt.rs	param:tAOFAS:max:-1@features/odt.rs	killed-stage2	f_odt::asynchronous_odt_with_the_dll_off 
+use odt.rs	param:tAONAS:min:+1@features/odt.rs	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+use odt.rs	param:tAONAS:min:-1@features/odt.rs	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+use odt.rs	param:tAONAS:max:+1@features/odt.rs	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+use odt.rs	param:tAONAS:max:-1@features/odt.rs	killed-stage2	f_odt::asynchronous_turn_on_from_hi_z_uses_taonas 
+use odt.rs	param:tCPDED:min:+1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tCPDED:min:-1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tCPDED:max:+1@features/odt.rs	na	
+use odt.rs	param:tCPDED:max:-1@features/odt.rs	na	
+use odt.rs	param:tMOD:min:+1@features/odt.rs	killed	f_chk::feature_chk_every_rule f_chk_boundary::odt_high_waits_tmod_after_an_rtt_nom_mrs f_chk_boundary::write_leveling_odt_counts_from_tmod_to_the_ps 
+use odt.rs	param:tMOD:min:-1@features/odt.rs	killed	f_chk::feature_chk_every_rule f_chk_boundary::odt_high_waits_tmod_after_an_rtt_nom_mrs 
+use odt.rs	param:tMOD:max:+1@features/odt.rs	na	
+use odt.rs	param:tMOD:max:-1@features/odt.rs	na	
+use odt.rs	param:tXP:min:+1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tXP:min:-1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tXP:max:+1@features/odt.rs	na	
+use odt.rs	param:tXP:max:-1@features/odt.rs	na	
+use odt.rs	param:tXSDLL:min:+1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tXSDLL:min:-1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tXSDLL:max:+1@features/odt.rs	na	
+use odt.rs	param:tXSDLL:max:-1@features/odt.rs	na	
+use odt.rs	param:tZQCS:min:+1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tZQCS:min:-1@features/odt.rs	killed	f_chk::feature_chk_every_rule 
+use odt.rs	param:tZQCS:max:+1@features/odt.rs	na	
+use odt.rs	param:tZQCS:max:-1@features/odt.rs	na	
+use odt.rs	param:tZQinit:min:+1@features/odt.rs	killed	f_chk_boundary::odt_is_low_during_zqcl_calibration 
+use odt.rs	param:tZQinit:min:-1@features/odt.rs	killed	f_chk_boundary::odt_is_low_during_zqcl_calibration 
+use odt.rs	param:tZQinit:max:+1@features/odt.rs	na	
+use odt.rs	param:tZQinit:max:-1@features/odt.rs	na	
+use odt.rs	param:tZQoper:min:+1@features/odt.rs	killed	f_chk_boundary::odt_is_low_during_zqcl_calibration 
+use odt.rs	param:tZQoper:min:-1@features/odt.rs	killed	f_chk_boundary::odt_is_low_during_zqcl_calibration 
+use odt.rs	param:tZQoper:max:+1@features/odt.rs	na	
+use odt.rs	param:tZQoper:max:-1@features/odt.rs	na	
+use pda.rs	param:tMOD:min:+1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tMOD:min:-1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tMOD:max:+1@features/pda.rs	na	
+use pda.rs	param:tMOD:max:-1@features/pda.rs	na	
+use pda.rs	param:tMOD_PDA:min:+1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tMOD_PDA:min:-1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tMOD_PDA:max:+1@features/pda.rs	na	
+use pda.rs	param:tMOD_PDA:max:-1@features/pda.rs	na	
+use pda.rs	param:tMRD_PDA:min:+1@features/pda.rs	survived	
+use pda.rs	param:tMRD_PDA:min:-1@features/pda.rs	survived	
+use pda.rs	param:tMRD_PDA:max:+1@features/pda.rs	na	
+use pda.rs	param:tMRD_PDA:max:-1@features/pda.rs	na	
+use pda.rs	param:tPDA_H:min:+1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tPDA_H:min:-1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tPDA_H:max:+1@features/pda.rs	na	
+use pda.rs	param:tPDA_H:max:-1@features/pda.rs	na	
+use pda.rs	param:tPDA_S:min:+1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tPDA_S:min:-1@features/pda.rs	killed	f_chk::feature_chk_every_rule 
+use pda.rs	param:tPDA_S:max:+1@features/pda.rs	na	
+use pda.rs	param:tPDA_S:max:-1@features/pda.rs	na	
+use ppr.rs	param:tMOD:min:+1@features/ppr.rs	killed-stage2	feat_ppr::chk_ppr_rules feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::hppr_persists_across_reset feat_ppr::hppr_survives_reset_and_a_second_repair_of_the_bank_group_is_ignored feat_ppr::hppr_wr_case_uses_table_102_tpgm_and_loses_all_data feat_ppr::hppr_wra_repairs_the_row_and_keeps_other_data feat_ppr::mr0_must_be_reprogrammed_after_ppr feat_ppr::not_selected_dram_is_not_repaired feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr feat_ppr::unknown_dq_pattern_is_reported 
+use ppr.rs	param:tMOD:min:-1@features/ppr.rs	killed-stage2	feat_ppr::guard_keys_are_spaced_by_tmod feat_ppr::ppr_exit_and_post_limits_to_the_ps 
+use ppr.rs	param:tMOD:max:+1@features/ppr.rs	na	
+use ppr.rs	param:tMOD:max:-1@features/ppr.rs	na	
+use ppr.rs	param:tREFI1:min:+1@features/ppr.rs	survived	
+use ppr.rs	param:tREFI1:min:-1@features/ppr.rs	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart 
+use ppr.rs	param:tREFI1:max:+1@features/ppr.rs	na	
+use ppr.rs	param:tREFI1:max:-1@features/ppr.rs	na	
+use ppr.rs	param:tWR:min:+1@features/ppr.rs	killed-stage2	feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::hppr_refs_are_trefi_over_4_apart feat_ppr::hppr_wra_ref_rules_and_wr_case_forbids_refresh feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+use ppr.rs	param:tWR:min:-1@features/ppr.rs	killed-stage2	feat_ppr::hppr_wra_ref_rules_and_wr_case_forbids_refresh feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+use ppr.rs	param:tWR:max:+1@features/ppr.rs	na	
+use ppr.rs	param:tWR:max:-1@features/ppr.rs	na	
+use read_preamble_training.rs	param:tMOD:min:+1@features/read_preamble_training.rs	survived	
+use read_preamble_training.rs	param:tMOD:min:-1@features/read_preamble_training.rs	survived	
+use read_preamble_training.rs	param:tMOD:max:+1@features/read_preamble_training.rs	na	
+use read_preamble_training.rs	param:tMOD:max:-1@features/read_preamble_training.rs	na	
+use write_leveling.rs	param:tADC:min:+1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tADC:min:-1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tADC:max:+1@features/write_leveling.rs	killed-stage2	f_wl::dqs_must_wait_for_the_termination_when_odt_is_used 
+use write_leveling.rs	param:tADC:max:-1@features/write_leveling.rs	killed-stage2	f_wl::dqs_must_wait_for_the_termination_when_odt_is_used 
+use write_leveling.rs	param:tAONAS:min:+1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tAONAS:min:-1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tAONAS:max:+1@features/write_leveling.rs	killed-stage2	f_wl::dqs_must_wait_for_taonas_when_the_dll_is_off 
+use write_leveling.rs	param:tAONAS:max:-1@features/write_leveling.rs	killed-stage2	f_wl::dqs_must_wait_for_taonas_when_the_dll_is_off 
+use write_leveling.rs	param:tDQSH:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tDQSH:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tDQSH:max:+1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tDQSH:max:-1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tDQSL:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tDQSL:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tDQSL:max:+1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tDQSL:max:-1@features/write_leveling.rs	survived	
+use write_leveling.rs	param:tMOD:min:+1@features/write_leveling.rs	killed	f_chk_boundary::write_leveling_odt_counts_from_tmod_to_the_ps 
+use write_leveling.rs	param:tMOD:min:-1@features/write_leveling.rs	killed	f_chk_boundary::write_leveling_odt_counts_from_tmod_to_the_ps 
+use write_leveling.rs	param:tMOD:max:+1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tMOD:max:-1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLDQSEN:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLDQSEN:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLDQSEN:max:+1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLDQSEN:max:-1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLH:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLH:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLH:max:+1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLH:max:-1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLMRD:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLMRD:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLMRD:max:+1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLMRD:max:-1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLS:min:+1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLS:min:-1@features/write_leveling.rs	killed	f_chk::feature_chk_every_rule 
+use write_leveling.rs	param:tWLS:max:+1@features/write_leveling.rs	na	
+use write_leveling.rs	param:tWLS:max:-1@features/write_leveling.rs	na	
+site device.rs:1237	param:TdIPW:min:+1@device.rs:1237	killed	chk::chk_every_core_rule 
+site device.rs:1237	param:TdIPW:min:-1@device.rs:1237	killed	chk::chk_every_core_rule 
+site device.rs:1237	param:TdIPW:max:+1@device.rs:1237	na	
+site device.rs:1237	param:TdIPW:max:-1@device.rs:1237	na	
+site device.rs:1236	param:TdIVW:min:+1@device.rs:1236	na	
+site device.rs:1236	param:TdIVW:min:-1@device.rs:1236	na	
+site device.rs:1236	param:TdIVW:max:+1@device.rs:1236	killed	chk::chk_every_core_rule 
+site device.rs:1236	param:TdIVW:max:-1@device.rs:1236	killed-stage2	f_eye::rx_mask_hold_side_at_the_limit_and_one_ps_inside f_eye::rx_mask_setup_side_at_the_limit_and_one_ps_inside 
+site device.rs:2188	param:tCCD_L:min:+1@device.rs:2188	killed	chk::chk_every_core_rule 
+site device.rs:2188	param:tCCD_L:min:-1@device.rs:2188	killed	chk::chk_every_core_rule 
+site device.rs:2188	param:tCCD_L:max:+1@device.rs:2188	na	
+site device.rs:2188	param:tCCD_L:max:-1@device.rs:2188	na	
+site device.rs:2870	param:tCCD_L:min:+1@device.rs:2870	killed	chk::chk_every_core_rule 
+site device.rs:2870	param:tCCD_L:min:-1@device.rs:2870	killed	chk::chk_every_core_rule 
+site device.rs:2870	param:tCCD_L:max:+1@device.rs:2870	na	
+site device.rs:2870	param:tCCD_L:max:-1@device.rs:2870	na	
+site device.rs:2187	param:tCCD_S:min:+1@device.rs:2187	killed	chk::chk_every_core_rule 
+site device.rs:2187	param:tCCD_S:min:-1@device.rs:2187	killed	chk::chk_every_core_rule 
+site device.rs:2187	param:tCCD_S:max:+1@device.rs:2187	na	
+site device.rs:2187	param:tCCD_S:max:-1@device.rs:2187	na	
+site device.rs:1572	param:tCH(abs):min:+1@device.rs:1572	killed	chk::chk_every_core_rule 
+site device.rs:1572	param:tCH(abs):min:-1@device.rs:1572	killed	chk::chk_every_core_rule 
+site device.rs:1572	param:tCH(abs):max:+1@device.rs:1572	na	
+site device.rs:1572	param:tCH(abs):max:-1@device.rs:1572	na	
+site device.rs:2994	param:tCKE:min:+1@device.rs:2994	killed	chk::chk_every_core_rule 
+site device.rs:2994	param:tCKE:min:-1@device.rs:2994	killed	chk::chk_every_core_rule 
+site device.rs:2994	param:tCKE:max:+1@device.rs:2994	na	
+site device.rs:2994	param:tCKE:max:-1@device.rs:2994	na	
+site device.rs:3065	param:tCKESR:min:+1@device.rs:3065	killed	chk::chk_every_core_rule 
+site device.rs:3065	param:tCKESR:min:-1@device.rs:3065	killed	chk::chk_every_core_rule 
+site device.rs:3065	param:tCKESR:max:+1@device.rs:3065	na	
+site device.rs:3065	param:tCKESR:max:-1@device.rs:3065	na	
+site device.rs:1489	param:tCKSRE:min:+1@device.rs:1489	killed	chk::chk_every_core_rule 
+site device.rs:1489	param:tCKSRE:min:-1@device.rs:1489	killed	chk::chk_every_core_rule 
+site device.rs:1489	param:tCKSRE:max:+1@device.rs:1489	na	
+site device.rs:1489	param:tCKSRE:max:-1@device.rs:1489	na	
+site device.rs:3074	param:tCKSRX:min:+1@device.rs:3074	killed	chk::chk_every_core_rule 
+site device.rs:3074	param:tCKSRX:min:-1@device.rs:3074	killed	chk::chk_every_core_rule 
+site device.rs:3074	param:tCKSRX:max:+1@device.rs:3074	na	
+site device.rs:3074	param:tCKSRX:max:-1@device.rs:3074	na	
+site device.rs:1481	param:tCL(abs):min:+1@device.rs:1481	killed	chk::chk_every_core_rule 
+site device.rs:1481	param:tCL(abs):min:-1@device.rs:1481	killed	chk::chk_every_core_rule 
+site device.rs:1481	param:tCL(abs):max:+1@device.rs:1481	na	
+site device.rs:1481	param:tCL(abs):max:-1@device.rs:1481	na	
+site device.rs:1777	param:tCPDED:min:+1@device.rs:1777	killed	chk::chk_every_core_rule 
+site device.rs:1777	param:tCPDED:min:-1@device.rs:1777	killed	chk::chk_every_core_rule 
+site device.rs:1777	param:tCPDED:max:+1@device.rs:1777	na	
+site device.rs:1777	param:tCPDED:max:-1@device.rs:1777	na	
+site device.rs:2741	param:tDLLK:min:+1@device.rs:2741	killed	chk::chk_every_core_rule 
+site device.rs:2741	param:tDLLK:min:-1@device.rs:2741	killed	chk::chk_every_core_rule 
+site device.rs:2741	param:tDLLK:max:+1@device.rs:2741	na	
+site device.rs:2741	param:tDLLK:max:-1@device.rs:2741	na	
+site device.rs:1156	param:tDQ2DQ:min:+1@device.rs:1156	na	
+site device.rs:1156	param:tDQ2DQ:min:-1@device.rs:1156	na	
+site device.rs:1156	param:tDQ2DQ:max:+1@device.rs:1156	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:1156	param:tDQ2DQ:max:-1@device.rs:1156	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:1155	param:tDQS2DQ:min:+1@device.rs:1155	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:1155	param:tDQS2DQ:min:-1@device.rs:1155	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:1155	param:tDQS2DQ:max:+1@device.rs:1155	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:1155	param:tDQS2DQ:max:-1@device.rs:1155	killed-stage2	f_eye::tdqs2dq_and_tdq2dq_limits_of_the_configuration 
+site device.rs:3268	param:tDQSH:min:+1@device.rs:3268	killed	chk_boundary::write_dqs_pulse_minimums 
+site device.rs:3268	param:tDQSH:min:-1@device.rs:3268	killed	chk_boundary::write_dqs_pulse_minimums 
+site device.rs:3268	param:tDQSH:max:+1@device.rs:3268	killed	chk::chk_every_core_rule 
+site device.rs:3268	param:tDQSH:max:-1@device.rs:3268	killed	chk::chk_every_core_rule 
+site device.rs:3269	param:tDQSL:min:+1@device.rs:3269	killed	chk_boundary::write_dqs_pulse_minimums 
+site device.rs:3269	param:tDQSL:min:-1@device.rs:3269	killed	chk_boundary::write_dqs_pulse_minimums 
+site device.rs:3269	param:tDQSL:max:+1@device.rs:3269	killed	chk::chk_every_core_rule 
+site device.rs:3269	param:tDQSL:max:-1@device.rs:3269	killed	chk::chk_every_core_rule 
+site device.rs:1157	param:tDQSQ:min:+1@device.rs:1157	na	
+site device.rs:1157	param:tDQSQ:min:-1@device.rs:1157	na	
+site device.rs:1157	param:tDQSQ:max:+1@device.rs:1157	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+site device.rs:1157	param:tDQSQ:max:-1@device.rs:1157	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+site device.rs:3264	param:tDQSS:min:+1@device.rs:3264	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:3264	param:tDQSS:min:-1@device.rs:3264	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:3264	param:tDQSS:max:+1@device.rs:3264	killed	chk::chk_every_core_rule 
+site device.rs:3264	param:tDQSS:max:-1@device.rs:3264	killed	chk::chk_every_core_rule 
+site device.rs:3261	param:tDQSS2:min:+1@device.rs:3261	survived	
+site device.rs:3261	param:tDQSS2:min:-1@device.rs:3261	survived	
+site device.rs:3261	param:tDQSS2:max:+1@device.rs:3261	survived	
+site device.rs:3261	param:tDQSS2:max:-1@device.rs:3261	survived	
+site device.rs:3262	param:tDQSS2:min:+1@device.rs:3262	survived	
+site device.rs:3262	param:tDQSS2:min:-1@device.rs:3262	survived	
+site device.rs:3262	param:tDQSS2:max:+1@device.rs:3262	survived	
+site device.rs:3262	param:tDQSS2:max:-1@device.rs:3262	survived	
+site device.rs:3267	param:tDSH:min:+1@device.rs:3267	killed	chk_boundary::tdss_and_tdsh_limits_under_the_tdqss_shadow 
+site device.rs:3267	param:tDSH:min:-1@device.rs:3267	killed	chk::chk_every_core_rule 
+site device.rs:3267	param:tDSH:max:+1@device.rs:3267	na	
+site device.rs:3267	param:tDSH:max:-1@device.rs:3267	na	
+site device.rs:3266	param:tDSS:min:+1@device.rs:3266	killed	chk_boundary::tdss_and_tdsh_limits_under_the_tdqss_shadow 
+site device.rs:3266	param:tDSS:min:-1@device.rs:3266	killed	chk::chk_every_core_rule 
+site device.rs:3266	param:tDSS:max:+1@device.rs:3266	na	
+site device.rs:3266	param:tDSS:max:-1@device.rs:3266	na	
+site device.rs:2131	param:tFAW:min:+1@device.rs:2131	killed	chk::chk_every_core_rule 
+site device.rs:2131	param:tFAW:min:-1@device.rs:2131	killed	chk::chk_every_core_rule 
+site device.rs:2131	param:tFAW:max:+1@device.rs:2131	na	
+site device.rs:2131	param:tFAW:max:-1@device.rs:2131	na	
+site device.rs:1071	param:tIH(Vref):min:+1@device.rs:1071	killed	chk::chk_every_core_rule 
+site device.rs:1071	param:tIH(Vref):min:-1@device.rs:1071	killed	chk::chk_every_core_rule 
+site device.rs:1071	param:tIH(Vref):max:+1@device.rs:1071	na	
+site device.rs:1071	param:tIH(Vref):max:-1@device.rs:1071	na	
+site device.rs:1072	param:tIPW:min:+1@device.rs:1072	killed	chk::chk_every_core_rule 
+site device.rs:1072	param:tIPW:min:-1@device.rs:1072	killed	chk::chk_every_core_rule 
+site device.rs:1072	param:tIPW:max:+1@device.rs:1072	na	
+site device.rs:1072	param:tIPW:max:-1@device.rs:1072	na	
+site device.rs:1625	param:tIS(Vref):min:+1@device.rs:1625	killed	chk::chk_every_core_rule 
+site device.rs:1625	param:tIS(Vref):min:-1@device.rs:1625	killed	chk::chk_every_core_rule 
+site device.rs:1625	param:tIS(Vref):max:+1@device.rs:1625	na	
+site device.rs:1625	param:tIS(Vref):max:-1@device.rs:1625	na	
+site device.rs:1409	param:tJIT(per)_tot:min:+1@device.rs:1409	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1409	param:tJIT(per)_tot:min:-1@device.rs:1409	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1409	param:tJIT(per)_tot:max:+1@device.rs:1409	killed	chk::chk_every_core_rule 
+site device.rs:1409	param:tJIT(per)_tot:max:-1@device.rs:1409	killed	chk::chk_every_core_rule 
+site device.rs:2004	param:tMOD:min:+1@device.rs:2004	killed	chk::chk_every_core_rule 
+site device.rs:2004	param:tMOD:min:-1@device.rs:2004	killed	chk::chk_every_core_rule 
+site device.rs:2004	param:tMOD:max:+1@device.rs:2004	na	
+site device.rs:2004	param:tMOD:max:-1@device.rs:2004	na	
+site device.rs:2663	param:tMRD:min:+1@device.rs:2663	killed	chk::chk_every_core_rule 
+site device.rs:2663	param:tMRD:min:-1@device.rs:2663	killed	chk::chk_every_core_rule 
+site device.rs:2663	param:tMRD:max:+1@device.rs:2663	na	
+site device.rs:2663	param:tMRD:max:-1@device.rs:2663	na	
+site device.rs:3038	param:tPD:min:+1@device.rs:3038	killed	chk::chk_every_core_rule 
+site device.rs:3038	param:tPD:min:-1@device.rs:3038	killed	chk::chk_every_core_rule 
+site device.rs:3038	param:tPD:max:+1@device.rs:3038	survived	
+site device.rs:3038	param:tPD:max:-1@device.rs:3038	survived	
+site device.rs:1158	param:tQH:min:+1@device.rs:1158	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+site device.rs:1158	param:tQH:min:-1@device.rs:1158	killed-stage2	f_eye::tdqsq_and_tqh_limits_of_the_read_skews 
+site device.rs:1158	param:tQH:max:+1@device.rs:1158	na	
+site device.rs:1158	param:tQH:max:-1@device.rs:1158	na	
+site device.rs:1716	param:tREFI1:min:+1@device.rs:1716	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1716	param:tREFI1:min:-1@device.rs:1716	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1716	param:tREFI1:max:+1@device.rs:1716	na	
+site device.rs:1716	param:tREFI1:max:-1@device.rs:1716	na	
+site device.rs:1754	param:tREFI1:min:+1@device.rs:1754	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1754	param:tREFI1:min:-1@device.rs:1754	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:1754	param:tREFI1:max:+1@device.rs:1754	na	
+site device.rs:1754	param:tREFI1:max:-1@device.rs:1754	na	
+site device.rs:2589	param:tREFI1:min:+1@device.rs:2589	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:2589	param:tREFI1:min:-1@device.rs:2589	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:2589	param:tREFI1:max:+1@device.rs:2589	na	
+site device.rs:2589	param:tREFI1:max:-1@device.rs:2589	na	
+site device.rs:2609	param:tREFI1:min:+1@device.rs:2609	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:2609	param:tREFI1:min:-1@device.rs:2609	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:2609	param:tREFI1:max:+1@device.rs:2609	na	
+site device.rs:2609	param:tREFI1:max:-1@device.rs:2609	na	
+site device.rs:2109	param:tRRD_L:min:+1@device.rs:2109	killed	chk::chk_every_core_rule 
+site device.rs:2109	param:tRRD_L:min:-1@device.rs:2109	killed	chk::chk_every_core_rule 
+site device.rs:2109	param:tRRD_L:max:+1@device.rs:2109	na	
+site device.rs:2109	param:tRRD_L:max:-1@device.rs:2109	na	
+site device.rs:2108	param:tRRD_S:min:+1@device.rs:2108	killed	chk::chk_every_core_rule 
+site device.rs:2108	param:tRRD_S:min:-1@device.rs:2108	killed	chk::chk_every_core_rule 
+site device.rs:2108	param:tRRD_S:max:+1@device.rs:2108	na	
+site device.rs:2108	param:tRRD_S:max:-1@device.rs:2108	na	
+site device.rs:2535	param:tRTP:min:+1@device.rs:2535	killed	chk::chk_every_core_rule 
+site device.rs:2535	param:tRTP:min:-1@device.rs:2535	killed	chk::chk_every_core_rule 
+site device.rs:2535	param:tRTP:max:+1@device.rs:2535	na	
+site device.rs:2535	param:tRTP:max:-1@device.rs:2535	na	
+site device.rs:2801	param:tRTP:min:+1@device.rs:2801	killed	chk::chk_every_core_rule 
+site device.rs:2801	param:tRTP:min:-1@device.rs:2801	survived	
+site device.rs:2801	param:tRTP:max:+1@device.rs:2801	na	
+site device.rs:2801	param:tRTP:max:-1@device.rs:2801	na	
+site device.rs:3234	param:tWPRE:min:+1@device.rs:3234	killed	chk::chk_every_core_rule 
+site device.rs:3234	param:tWPRE:min:-1@device.rs:3234	killed	chk::chk_every_core_rule 
+site device.rs:3234	param:tWPRE:max:+1@device.rs:3234	na	
+site device.rs:3234	param:tWPRE:max:-1@device.rs:3234	na	
+site device.rs:3232	param:tWPRE2:min:+1@device.rs:3232	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:3232	param:tWPRE2:min:-1@device.rs:3232	killed	chk_boundary::core_boundary_pairs chk_boundary::core_boundary_pairs_under_eval_stress 
+site device.rs:3232	param:tWPRE2:max:+1@device.rs:3232	na	
+site device.rs:3232	param:tWPRE2:max:-1@device.rs:3232	na	
+site device.rs:3117	param:tWPST:min:+1@device.rs:3117	killed	chk::chk_every_core_rule 
+site device.rs:3117	param:tWPST:min:-1@device.rs:3117	killed	chk::chk_every_core_rule 
+site device.rs:3117	param:tWPST:max:+1@device.rs:3117	na	
+site device.rs:3117	param:tWPST:max:-1@device.rs:3117	na	
+site device.rs:2547	param:tWR:min:+1@device.rs:2547	killed	chk::chk_every_core_rule 
+site device.rs:2547	param:tWR:min:-1@device.rs:2547	killed	chk::chk_every_core_rule 
+site device.rs:2547	param:tWR:max:+1@device.rs:2547	na	
+site device.rs:2547	param:tWR:max:-1@device.rs:2547	na	
+site device.rs:2797	param:tWR:min:+1@device.rs:2797	killed	chk::chk_every_core_rule 
+site device.rs:2797	param:tWR:min:-1@device.rs:2797	survived	
+site device.rs:2797	param:tWR:max:+1@device.rs:2797	na	
+site device.rs:2797	param:tWR:max:-1@device.rs:2797	na	
+site device.rs:2501	param:tWR_CRC_DM:min:+1@device.rs:2501	killed-stage2	f_init_order::twr_crc_dm_bounds_the_internal_precharge_of_wra 
+site device.rs:2501	param:tWR_CRC_DM:min:-1@device.rs:2501	killed-stage2	f_init_order::twr_crc_dm_bounds_the_internal_precharge_of_wra 
+site device.rs:2501	param:tWR_CRC_DM:max:+1@device.rs:2501	na	
+site device.rs:2501	param:tWR_CRC_DM:max:-1@device.rs:2501	na	
+site device.rs:2244	param:tWTR_L:min:+1@device.rs:2244	killed	chk::chk_every_core_rule 
+site device.rs:2244	param:tWTR_L:min:-1@device.rs:2244	killed	chk::chk_every_core_rule 
+site device.rs:2244	param:tWTR_L:max:+1@device.rs:2244	na	
+site device.rs:2244	param:tWTR_L:max:-1@device.rs:2244	na	
+site device.rs:2246	param:tWTR_S:min:+1@device.rs:2246	killed	chk::chk_every_core_rule 
+site device.rs:2246	param:tWTR_S:min:-1@device.rs:2246	killed	chk::chk_every_core_rule 
+site device.rs:2246	param:tWTR_S:max:+1@device.rs:2246	na	
+site device.rs:2246	param:tWTR_S:max:-1@device.rs:2246	na	
+site device.rs:2069	param:tXP:min:+1@device.rs:2069	killed	chk::chk_every_core_rule 
+site device.rs:2069	param:tXP:min:-1@device.rs:2069	killed	chk::chk_every_core_rule 
+site device.rs:2069	param:tXP:max:+1@device.rs:2069	na	
+site device.rs:2069	param:tXP:max:-1@device.rs:2069	na	
+site device.rs:1920	param:tXPR:min:+1@device.rs:1920	killed	chk::chk_every_core_rule 
+site device.rs:1920	param:tXPR:min:-1@device.rs:1920	killed	chk::chk_every_core_rule 
+site device.rs:1920	param:tXPR:max:+1@device.rs:1920	na	
+site device.rs:1920	param:tXPR:max:-1@device.rs:1920	na	
+site device.rs:2016	param:tXS:min:+1@device.rs:2016	killed	chk::chk_every_core_rule 
+site device.rs:2016	param:tXS:min:-1@device.rs:2016	killed	chk::chk_every_core_rule 
+site device.rs:2016	param:tXS:max:+1@device.rs:2016	na	
+site device.rs:2016	param:tXS:max:-1@device.rs:2016	na	
+site device.rs:2017	param:tXSDLL:min:+1@device.rs:2017	killed	chk::chk_every_core_rule 
+site device.rs:2017	param:tXSDLL:min:-1@device.rs:2017	killed	chk::chk_every_core_rule 
+site device.rs:2017	param:tXSDLL:max:+1@device.rs:2017	na	
+site device.rs:2017	param:tXSDLL:max:-1@device.rs:2017	na	
+site device.rs:2969	param:tXSDLL:min:+1@device.rs:2969	killed	chk_boundary::power_down_entry_waits_txsdll_after_srx 
+site device.rs:2969	param:tXSDLL:min:-1@device.rs:2969	killed	chk_boundary::power_down_entry_waits_txsdll_after_srx 
+site device.rs:2969	param:tXSDLL:max:+1@device.rs:2969	na	
+site device.rs:2969	param:tXSDLL:max:-1@device.rs:2969	na	
+site device.rs:3093	param:tXSDLL:min:+1@device.rs:3093	killed	chk::chk_every_core_rule 
+site device.rs:3093	param:tXSDLL:min:-1@device.rs:3093	survived	
+site device.rs:3093	param:tXSDLL:max:+1@device.rs:3093	na	
+site device.rs:3093	param:tXSDLL:max:-1@device.rs:3093	na	
+site device.rs:2019	param:tXS_ABORT(min):min:+1@device.rs:2019	killed	chk::chk_every_core_rule 
+site device.rs:2019	param:tXS_ABORT(min):min:-1@device.rs:2019	killed	chk::chk_every_core_rule 
+site device.rs:2019	param:tXS_ABORT(min):max:+1@device.rs:2019	na	
+site device.rs:2019	param:tXS_ABORT(min):max:-1@device.rs:2019	na	
+site device.rs:2018	param:tXS_FAST(min):min:+1@device.rs:2018	killed	chk::chk_every_core_rule 
+site device.rs:2018	param:tXS_FAST(min):min:-1@device.rs:2018	killed	chk::chk_every_core_rule 
+site device.rs:2018	param:tXS_FAST(min):max:+1@device.rs:2018	na	
+site device.rs:2018	param:tXS_FAST(min):max:-1@device.rs:2018	na	
+site device.rs:1734	param:tZQinit:min:+1@device.rs:1734	killed	chk::chk_every_core_rule 
+site device.rs:1734	param:tZQinit:min:-1@device.rs:1734	survived	
+site device.rs:1734	param:tZQinit:max:+1@device.rs:1734	na	
+site device.rs:1734	param:tZQinit:max:-1@device.rs:1734	na	
+site features/ca_parity.rs:454	param:PL:min:+1@features/ca_parity.rs:454	killed	f_chk::feature_chk_every_rule f_chk_boundary::pl_extensions_begin_at_the_core_limits f_chk_boundary::tcksre_par_uses_the_tck_abs_limits_to_the_ps 
+site features/ca_parity.rs:454	param:PL:min:-1@features/ca_parity.rs:454	killed-stage2	f_parity::mode_register_rules 
+site features/ca_parity.rs:454	param:PL:max:+1@features/ca_parity.rs:454	na	
+site features/ca_parity.rs:454	param:PL:max:-1@features/ca_parity.rs:454	na	
+site features/ca_parity.rs:461	param:PL:min:+1@features/ca_parity.rs:461	survived	
+site features/ca_parity.rs:461	param:PL:min:-1@features/ca_parity.rs:461	survived	
+site features/ca_parity.rs:461	param:PL:max:+1@features/ca_parity.rs:461	na	
+site features/ca_parity.rs:461	param:PL:max:-1@features/ca_parity.rs:461	na	
+site features/ca_parity.rs:258	param:tPAR_ALERT_PW:min:+1@features/ca_parity.rs:258	survived	
+site features/ca_parity.rs:258	param:tPAR_ALERT_PW:min:-1@features/ca_parity.rs:258	survived	
+site features/ca_parity.rs:258	param:tPAR_ALERT_PW:max:+1@features/ca_parity.rs:258	survived	
+site features/ca_parity.rs:258	param:tPAR_ALERT_PW:max:-1@features/ca_parity.rs:258	survived	
+site features/ca_parity.rs:259	param:tPAR_ALERT_PW:min:+1@features/ca_parity.rs:259	survived	
+site features/ca_parity.rs:259	param:tPAR_ALERT_PW:min:-1@features/ca_parity.rs:259	survived	
+site features/ca_parity.rs:259	param:tPAR_ALERT_PW:max:+1@features/ca_parity.rs:259	survived	
+site features/ca_parity.rs:259	param:tPAR_ALERT_PW:max:-1@features/ca_parity.rs:259	survived	
+site features/cal.rs:90	param:tCAL:min:+1@features/cal.rs:90	killed-stage2	feat_cal_gear::cal_back_to_back_pulses feat_cal_gear::cal_command_needs_its_cs_pulse feat_cal_gear::cal_disable_returns_to_plain_timing feat_cal_gear::cal_mrs_with_cal_on_needs_tmod_plus_tcal feat_cal_gear::cal_power_down_entry_exit feat_cal_gear::cal_samples_command_after_cs feat_cal_gear::cal_self_refresh_entry_exit feat_cal_gear::chk_cal_rules feat_retime_parity::parity_is_checked_on_the_command_cs_n_delayed_by_cal 
+site features/cal.rs:90	param:tCAL:min:-1@features/cal.rs:90	killed-stage2	feat_cal_gear::chk_cal_rules 
+site features/cal.rs:90	param:tCAL:max:+1@features/cal.rs:90	na	
+site features/cal.rs:90	param:tCAL:max:-1@features/cal.rs:90	na	
+site features/cal.rs:130	param:tCAL:min:+1@features/cal.rs:130	killed-stage2	feat_cal_gear::chk_cal_rules 
+site features/cal.rs:130	param:tCAL:min:-1@features/cal.rs:130	survived	
+site features/cal.rs:130	param:tCAL:max:+1@features/cal.rs:130	na	
+site features/cal.rs:130	param:tCAL:max:-1@features/cal.rs:130	na	
+site features/crc.rs:437	param:tCRC_ALERT_PW:min:+1@features/crc.rs:437	survived	
+site features/crc.rs:437	param:tCRC_ALERT_PW:min:-1@features/crc.rs:437	survived	
+site features/crc.rs:437	param:tCRC_ALERT_PW:max:+1@features/crc.rs:437	survived	
+site features/crc.rs:437	param:tCRC_ALERT_PW:max:-1@features/crc.rs:437	survived	
+site features/crc.rs:438	param:tCRC_ALERT_PW:min:+1@features/crc.rs:438	survived	
+site features/crc.rs:438	param:tCRC_ALERT_PW:min:-1@features/crc.rs:438	survived	
+site features/crc.rs:438	param:tCRC_ALERT_PW:max:+1@features/crc.rs:438	survived	
+site features/crc.rs:438	param:tCRC_ALERT_PW:max:-1@features/crc.rs:438	survived	
+site features/freq_change.rs:77	param:tCCD_L:min:+1@features/freq_change.rs:77	killed-stage2	feat_dll_freq::chk_freq_change_rules feat_dll_freq::dll_off_switch_and_read_latency feat_dll_freq::frequency_change_in_self_refresh_re_resolves_the_timings feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+site features/freq_change.rs:77	param:tCCD_L:min:-1@features/freq_change.rs:77	killed-stage2	feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+site features/freq_change.rs:77	param:tCCD_L:max:+1@features/freq_change.rs:77	na	
+site features/freq_change.rs:77	param:tCCD_L:max:-1@features/freq_change.rs:77	na	
+site features/freq_change.rs:79	param:tCCD_L:min:+1@features/freq_change.rs:79	survived	
+site features/freq_change.rs:79	param:tCCD_L:min:-1@features/freq_change.rs:79	survived	
+site features/freq_change.rs:79	param:tCCD_L:max:+1@features/freq_change.rs:79	na	
+site features/freq_change.rs:79	param:tCCD_L:max:-1@features/freq_change.rs:79	na	
+site features/freq_change.rs:72	param:tRTP:min:+1@features/freq_change.rs:72	killed-stage2	feat_dll_freq::chk_freq_change_rules feat_dll_freq::frequency_change_in_self_refresh_re_resolves_the_timings feat_dll_freq::frequency_change_pins_the_mr6_tccd_l_minimum 
+site features/freq_change.rs:72	param:tRTP:min:-1@features/freq_change.rs:72	survived	
+site features/freq_change.rs:72	param:tRTP:max:+1@features/freq_change.rs:72	na	
+site features/freq_change.rs:72	param:tRTP:max:-1@features/freq_change.rs:72	na	
+site features/freq_change.rs:73	param:tRTP:min:+1@features/freq_change.rs:73	survived	
+site features/freq_change.rs:73	param:tRTP:min:-1@features/freq_change.rs:73	survived	
+site features/freq_change.rs:73	param:tRTP:max:+1@features/freq_change.rs:73	na	
+site features/freq_change.rs:73	param:tRTP:max:-1@features/freq_change.rs:73	na	
+site features/gear_down.rs:341	param:tCMD_GEAR:min:+1@features/gear_down.rs:341	na	
+site features/gear_down.rs:341	param:tCMD_GEAR:min:-1@features/gear_down.rs:341	na	
+site features/gear_down.rs:341	param:tCMD_GEAR:max:+1@features/gear_down.rs:341	na	
+site features/gear_down.rs:341	param:tCMD_GEAR:max:-1@features/gear_down.rs:341	na	
+site features/gear_down.rs:486	param:tCMD_GEAR:min:+1@features/gear_down.rs:486	na	
+site features/gear_down.rs:486	param:tCMD_GEAR:min:-1@features/gear_down.rs:486	na	
+site features/gear_down.rs:486	param:tCMD_GEAR:max:+1@features/gear_down.rs:486	na	
+site features/gear_down.rs:486	param:tCMD_GEAR:max:-1@features/gear_down.rs:486	na	
+site features/gear_down.rs:341	param:tMOD:min:+1@features/gear_down.rs:341	survived	
+site features/gear_down.rs:341	param:tMOD:min:-1@features/gear_down.rs:341	survived	
+site features/gear_down.rs:341	param:tMOD:max:+1@features/gear_down.rs:341	na	
+site features/gear_down.rs:341	param:tMOD:max:-1@features/gear_down.rs:341	na	
+site features/gear_down.rs:486	param:tMOD:min:+1@features/gear_down.rs:486	survived	
+site features/gear_down.rs:486	param:tMOD:min:-1@features/gear_down.rs:486	survived	
+site features/gear_down.rs:486	param:tMOD:max:+1@features/gear_down.rs:486	na	
+site features/gear_down.rs:486	param:tMOD:max:-1@features/gear_down.rs:486	na	
+site features/mpr.rs:247	param:tMPRR:min:+1@features/mpr.rs:247	killed	f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+site features/mpr.rs:247	param:tMPRR:min:-1@features/mpr.rs:247	killed	f_chk_boundary::mpr_write_waits_tmprr_after_a_read_burst 
+site features/mpr.rs:247	param:tMPRR:max:+1@features/mpr.rs:247	na	
+site features/mpr.rs:247	param:tMPRR:max:-1@features/mpr.rs:247	na	
+site features/mpr.rs:275	param:tMPRR:min:+1@features/mpr.rs:275	killed	f_chk::feature_chk_every_rule 
+site features/mpr.rs:275	param:tMPRR:min:-1@features/mpr.rs:275	killed	f_chk::feature_chk_every_rule 
+site features/mpr.rs:275	param:tMPRR:max:+1@features/mpr.rs:275	na	
+site features/mpr.rs:275	param:tMPRR:max:-1@features/mpr.rs:275	na	
+site features/mpsm.rs:122	param:tCKMPE:min:+1@features/mpsm.rs:122	survived	
+site features/mpsm.rs:122	param:tCKMPE:min:-1@features/mpsm.rs:122	killed-stage2	feat_mpsm::chk_mpsm_rules 
+site features/mpsm.rs:122	param:tCKMPE:max:+1@features/mpsm.rs:122	na	
+site features/mpsm.rs:122	param:tCKMPE:max:-1@features/mpsm.rs:122	na	
+site features/mpsm.rs:185	param:tCKMPE:min:+1@features/mpsm.rs:185	killed-stage2	feat_mpsm::chk_mpsm_rules 
+site features/mpsm.rs:185	param:tCKMPE:min:-1@features/mpsm.rs:185	survived	
+site features/mpsm.rs:185	param:tCKMPE:max:+1@features/mpsm.rs:185	na	
+site features/mpsm.rs:185	param:tCKMPE:max:-1@features/mpsm.rs:185	na	
+site features/odt.rs:386	param:tMOD:min:+1@features/odt.rs:386	killed	f_chk_boundary::odt_high_waits_tmod_after_an_rtt_nom_mrs 
+site features/odt.rs:386	param:tMOD:min:-1@features/odt.rs:386	killed	f_chk_boundary::odt_high_waits_tmod_after_an_rtt_nom_mrs 
+site features/odt.rs:386	param:tMOD:max:+1@features/odt.rs:386	na	
+site features/odt.rs:386	param:tMOD:max:-1@features/odt.rs:386	na	
+site features/odt.rs:451	param:tMOD:min:+1@features/odt.rs:451	killed	f_chk::feature_chk_every_rule f_chk_boundary::write_leveling_odt_counts_from_tmod_to_the_ps 
+site features/odt.rs:451	param:tMOD:min:-1@features/odt.rs:451	killed	f_chk::feature_chk_every_rule 
+site features/odt.rs:451	param:tMOD:max:+1@features/odt.rs:451	na	
+site features/odt.rs:451	param:tMOD:max:-1@features/odt.rs:451	na	
+site features/ppr.rs:343	param:tMOD:min:+1@features/ppr.rs:343	killed-stage2	feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+site features/ppr.rs:343	param:tMOD:min:-1@features/ppr.rs:343	killed-stage2	feat_ppr::ppr_exit_and_post_limits_to_the_ps 
+site features/ppr.rs:343	param:tMOD:max:+1@features/ppr.rs:343	na	
+site features/ppr.rs:343	param:tMOD:max:-1@features/ppr.rs:343	na	
+site features/ppr.rs:510	param:tMOD:min:+1@features/ppr.rs:510	killed-stage2	feat_ppr::chk_ppr_rules feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::hppr_persists_across_reset feat_ppr::hppr_survives_reset_and_a_second_repair_of_the_bank_group_is_ignored feat_ppr::hppr_wr_case_uses_table_102_tpgm_and_loses_all_data feat_ppr::hppr_wra_repairs_the_row_and_keeps_other_data feat_ppr::mr0_must_be_reprogrammed_after_ppr feat_ppr::not_selected_dram_is_not_repaired feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr feat_ppr::unknown_dq_pattern_is_reported 
+site features/ppr.rs:510	param:tMOD:min:-1@features/ppr.rs:510	killed-stage2	feat_ppr::guard_keys_are_spaced_by_tmod 
+site features/ppr.rs:510	param:tMOD:max:+1@features/ppr.rs:510	na	
+site features/ppr.rs:510	param:tMOD:max:-1@features/ppr.rs:510	na	
+site features/ppr.rs:304	param:tREFI1:min:+1@features/ppr.rs:304	survived	
+site features/ppr.rs:304	param:tREFI1:min:-1@features/ppr.rs:304	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart 
+site features/ppr.rs:304	param:tREFI1:max:+1@features/ppr.rs:304	na	
+site features/ppr.rs:304	param:tREFI1:max:-1@features/ppr.rs:304	na	
+site features/ppr.rs:677	param:tREFI1:min:+1@features/ppr.rs:677	survived	
+site features/ppr.rs:677	param:tREFI1:min:-1@features/ppr.rs:677	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart 
+site features/ppr.rs:677	param:tREFI1:max:+1@features/ppr.rs:677	na	
+site features/ppr.rs:677	param:tREFI1:max:-1@features/ppr.rs:677	na	
+site features/ppr.rs:292	param:tWR:min:+1@features/ppr.rs:292	killed-stage2	feat_ppr::hppr_refs_are_trefi_over_4_apart feat_ppr::hppr_wra_ref_rules_and_wr_case_forbids_refresh 
+site features/ppr.rs:292	param:tWR:min:-1@features/ppr.rs:292	killed-stage2	feat_ppr::hppr_wra_ref_rules_and_wr_case_forbids_refresh 
+site features/ppr.rs:292	param:tWR:max:+1@features/ppr.rs:292	na	
+site features/ppr.rs:292	param:tWR:max:-1@features/ppr.rs:292	na	
+site features/ppr.rs:628	param:tWR:min:+1@features/ppr.rs:628	killed-stage2	feat_ppr::hppr_after_an_outstanding_sppr_is_reported_and_ignored feat_ppr::ppr_exit_and_post_limits_to_the_ps feat_ppr::sppr_repairs_one_row_and_loses_only_the_seed_and_associated_rows feat_ppr::sppr_second_repair_replaces_the_first_and_reset_clears_it feat_ppr::sppr_seed_only_option feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+site features/ppr.rs:628	param:tWR:min:-1@features/ppr.rs:628	killed-stage2	feat_ppr::sppr_tpgm_is_wl_plus_4_plus_twr 
+site features/ppr.rs:628	param:tWR:max:+1@features/ppr.rs:628	na	
+site features/ppr.rs:628	param:tWR:max:-1@features/ppr.rs:628	na	

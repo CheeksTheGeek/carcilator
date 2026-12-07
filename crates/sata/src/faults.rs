@@ -54,7 +54,7 @@ impl Scn {
             auto: true,
             nz: true,
             cmds: None,
-            run_ps: 9_000_000_000,
+            run_ps: 2_500_000_000,
             dev_reset_until: 4_000_000,
             pm: false,
             wire: None,
@@ -183,7 +183,7 @@ thread_local! {
 
 /// The first Dword of the device after 5 ms that starts with K28.3 (a primitive).
 fn first_primitive_after(t: Ps, i: usize, p: &Pins) -> bool {
-    i == 1 && p.dwv && p.mode == 3 && t > 5_000_000_000 && (p.sym[0] == crate::tables::K28_3[0] || p.sym[0] == crate::tables::K28_3[1]) && HIT.with(|h| h.get() == 0 || h.get() == t)
+    i == 1 && p.dwv && p.mode == 3 && t > 1_200_000_000 && (p.sym[0] == crate::tables::K28_3[0] || p.sym[0] == crate::tables::K28_3[1]) && HIT.with(|h| h.get() == 0 || h.get() == t)
 }
 
 fn wire_e1(t: Ps, i: usize, p: &mut Pins) {

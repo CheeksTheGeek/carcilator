@@ -89,6 +89,29 @@ fn pk2_negative_a_header_with_lng_zero() {
     assert_eq!(s.chk.violations[0].t, t);
 }
 
+#[test]
+fn pk2_limit_a_header_with_lng_17_starts_a_packet_and_one_with_lng_18_cannot() {
+    for (lng, bad) in [(17u128, false), (18, true)] {
+        let mut s = Sim::new(Rev::V2_1, 5, 10);
+        s.train();
+        s.run(50);
+        let t = s.t();
+        let before = s.chk.violations.len();
+        // RD16 (0x30) with the LNG field (bits 11:7) forced: the report of an impossible length is at the header beat, a possible one waits for the tail
+        s.chk.beat(t, H2C, 3, 0x30 | (lng << 7));
+        assert_eq!(s.chk.violations.len() > before, bad, "lng {lng}: {}", s.dump());
+    }
+}
+
+#[test]
+fn pk3_every_command_is_from_revision_1_or_2_and_the_2x_ones_do_not_fit_in_the_6_bit_cmd_of_1x() {
+    // backs the equivalence arguments of the `since` limits of the direction check in tools/hmc/mutation-explained.tsv
+    for c in cmd::CMDS {
+        assert!(c.since == 1 || c.since == 2, "{}", c.name);
+        assert!(c.since == 1 || c.code >= 0x40, "{} (since 2) must not be expressible in the 6-bit CMD of 1.x", c.name);
+    }
+}
+
 // ---------------------------------------------------------------- PK3
 #[test]
 fn pk3_negative_a_response_command_in_a_request() {

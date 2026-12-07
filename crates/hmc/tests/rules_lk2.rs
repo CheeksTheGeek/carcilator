@@ -114,3 +114,13 @@ fn lk4_picosecond_the_report_is_at_the_first_beat_after_the_stream() {
         }
     }
 }
+
+#[test]
+fn lk4_an_irtry_packet_with_neither_or_both_flags_is_reported_at_its_beat() {
+    for flag in [0u16, 3] {
+        let (mut s, t) = base_link();
+        feed_at(&mut s, H2C, t, &flow(cmd::IRTRY, 0, 0, 0, flag));
+        assert_eq!(s.ids(), ["HMC-LK4"], "flag {flag}: {}", s.dump());
+        assert_eq!(s.chk.violations[0].t, t);
+    }
+}

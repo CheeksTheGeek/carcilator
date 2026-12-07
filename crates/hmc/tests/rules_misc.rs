@@ -127,6 +127,17 @@ fn fc3_negative_too_few_and_too_many_tokens() {
 }
 
 #[test]
+fn fc3_one_token_beyond_each_limit_is_reported_14_and_1024() {
+    // the lower limit is max response FLITs + 6 = 15 and the upper one 1023 (Initialization, FC3): one token outside each is reported
+    for (tokens, name) in [(14u32, "one below"), (1024, "one above")] {
+        let mut s = Sim::with_cfg(Rev::V2_1, 4, 60, move |h, _| h.link.rx_tokens = tokens);
+        s.train();
+        s.run_to_violation(3000, 50);
+        assert_eq!(s.ids(), ["HMC-FC3"], "{name}: {}", s.dump());
+    }
+}
+
+#[test]
 fn fc3_at_limit_15_and_1023_tokens_are_legal() {
     for tokens in [15u32, 1023] {
         let mut s = Sim::with_cfg(Rev::V2_1, 4, 100, move |h, _| {
@@ -146,10 +157,13 @@ fn in1_limit_and_negative_32_null_flits_before_the_first_packet() {
         let mut c = chk();
         let t = train_dir(&mut c, H2C, n);
         let end = feed(&mut c, H2C, t, &tret(1, 1, 0));
+        // a second packet does not repeat the report
+        feed(&mut c, H2C, end, &tret(2, 2, 0));
         if ok {
             assert!(c.violations.is_empty(), "n={n}: {:?}", c.violations);
         } else {
             assert_eq!(c.ids(), ["HMC-IN1"], "n={n}");
+            assert_eq!(c.violations.len(), 1, "n={n}: {:?}", c.violations);
             assert_eq!(c.violations[0].t, end - CLK);
         }
     }
@@ -363,4 +377,115 @@ fn pw8_limit_and_picosecond_prbs_within_ttxd_after_txps_rises() {
             assert_eq!(c.violations[0].t, 2_000_000 + lag);
         }
     }
+}
+
+// ---------------------------------------------------------------- flow control at the beat grid (mutation triage, hmc5): open loop, first request, upper credit limit
+/// A trained link (the Sim's training sequence) with NULL FLITs in both directions and the cube's first packet, a TRET with `cube_rtc` tokens. Returns the checker and the
+/// next free time of the host direction and of the cube direction.
+fn both(open_loop: bool, rx_cap: [u32; 2], cube_rtc: u8) -> (Checker, u64, u64) {
+    let mut s = Sim::new(Rev::V2_1, 1, 0);
+    s.train();
+    s.chk.cfg.open_loop = open_loop;
+    s.chk.cfg.rx_cap = rx_cap;
+    let mut t = s.t();
+    for _ in 0..40 {
+        s.chk.beat(t, H2C, 3, 0);
+        s.chk.beat(t, C2H, 3, 0);
+        t += CLK;
+    }
+    let tc = feed(&mut s.chk, C2H, t, &tret(1, 1, cube_rtc));
+    (s.chk, t, tc)
+}
+
+fn rd16(seq: u8, frp: u16) -> Packet {
+    let mut p = Packet::new(Rev::V2_1, cmd::by_name("RD16").code);
+    p.set_cub(1);
+    p.set_tag(seq as u16);
+    p.set_seq(seq);
+    p.set_frp(frp);
+    p.seal();
+    p
+}
+
+fn error_response(seq: u8, frp: u16, cub: u8) -> Packet {
+    let mut p = Packet::new(Rev::V2_1, cmd::ERROR);
+    p.set_cub(cub);
+    p.set_tag(1);
+    p.set_seq(seq);
+    p.set_frp(frp);
+    p.seal();
+    p
+}
+
+#[test]
+fn fc2_open_loop_exempts_only_the_hosts_token_returns() {
+    // the host returns 64 + 64 + 1 tokens (RTC codes 7, 7, 1, Table 16) for the cube's responses against a buffer of 128 FLITs
+    for (open, d, want) in [(false, H2C, true), (true, H2C, false), (true, C2H, true)] {
+        let (mut c, mut th, mut tc) = both(open, [128, 128], 0);
+        for (i, r) in [7u8, 7, 1].into_iter().enumerate() {
+            if d == H2C {
+                th = feed(&mut c, H2C, th, &tret(i as u8 + 1, i as u16 + 1, r));
+            } else {
+                tc = feed(&mut c, C2H, tc, &tret(i as u8 + 2, i as u16 + 2, r));
+            }
+        }
+        assert_eq!(c.ids() == ["HMC-FC2"], want, "open_loop {open} direction {d}: {:?}", c.violations);
+        assert!(want || c.violations.is_empty(), "{:?}", c.violations);
+    }
+}
+
+#[test]
+fn fc3_the_first_request_is_judged_once_at_its_own_beat() {
+    // the host has returned 14 tokens (one below the 9 + 6 = 15 needed) when its first request arrives; a second request is not judged again
+    for (codes, bad) in [(&[4u8, 3, 2][..], true), (&[4, 3, 2, 1][..], false)] {
+        let rtc = codes.len();
+        let (mut c, mut th, _) = both(false, [128, 128], 100);
+        for (i, code) in codes.iter().enumerate() {
+            th = feed(&mut c, H2C, th, &tret(i as u8 + 1, i as u16 + 1, *code));
+        }
+        let t1 = th;
+        th = feed(&mut c, H2C, th, &rd16(rtc as u8 + 1, rtc as u16 + 1));
+        feed(&mut c, H2C, th, &rd16(rtc as u8 + 2, rtc as u16 + 2));
+        let fc3: Vec<u64> = c.violations.iter().filter(|v| v.rule.id() == "HMC-FC3").map(|v| v.t).collect();
+        assert_eq!(fc3, if bad { vec![t1] } else { vec![] }, "rtc {rtc}: {:?}", c.violations);
+    }
+}
+
+#[test]
+fn fc3_upper_limit_1023_tokens_is_judged_on_the_hosts_packets_to_the_beat() {
+    // 15 x 64 = 960 tokens returned (legal), the 16th TRET makes 1024 > 1023; the cube's buffer is large so FC2 stays silent
+    let (mut c, mut th, _) = both(false, [128, 4000], 0);
+    let mut at = vec![];
+    for i in 0..16u8 {
+        at.push(th);
+        th = feed(&mut c, H2C, th, &tret((i + 1) & 7, i as u16 + 1, 7));
+    }
+    let fc3: Vec<u64> = c.violations.iter().filter(|v| v.rule.id() == "HMC-FC3").map(|v| v.t).collect();
+    assert_eq!(fc3, vec![at[15]], "{:?}", c.violations);
+    assert_eq!(c.ids(), ["HMC-FC3"]);
+}
+
+#[test]
+fn fc1_open_loop_exempts_only_the_cubes_responses() {
+    // the cube sends an unsolicited ERROR response the host never granted tokens for
+    for open in [false, true] {
+        let (mut c, _, tc) = both(open, [128, 128], 0);
+        feed(&mut c, C2H, tc, &error_response(2, 2, 1));
+        if open {
+            assert!(c.violations.is_empty(), "{:?}", c.violations);
+        } else {
+            assert_eq!(c.ids(), ["HMC-FC1"], "{:?}", c.violations);
+        }
+    }
+    // the host's requests are never exempt: a request without any token is FC1 in an open loop link too
+    let (mut c, th, _) = both(true, [128, 128], 0);
+    feed(&mut c, H2C, th, &rd16(1, 1));
+    assert!(c.ids().contains(&"HMC-FC1"), "{:?}", c.violations);
+}
+
+#[test]
+fn pk6_an_error_response_of_another_cube_is_reported() {
+    let (mut c, _, tc) = both(true, [128, 128], 0);
+    feed(&mut c, C2H, tc, &error_response(2, 2, 2));
+    assert_eq!(c.ids(), ["HMC-PK6"], "{:?}", c.violations);
 }

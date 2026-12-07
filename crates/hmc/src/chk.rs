@@ -522,8 +522,6 @@ impl Checker {
         }
         let s = &mut self.s[d];
         let want_seq = (s.seq_prev + 1) & 7;
-        let lim_seq = lim("seq_modulo", 8) as u8;
-        let _ = lim_seq;
         if p.seq() != want_seq {
             let m = format!("SEQ {} expected {}", p.seq(), want_seq);
             self.s[d].seq_prev = p.seq();

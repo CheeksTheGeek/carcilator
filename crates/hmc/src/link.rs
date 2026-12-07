@@ -48,6 +48,8 @@ pub struct Quirks {
     pub no_clear_error: bool,
     /// change a reserved header bit of the first retransmitted packet (the CRC is recomputed)
     pub replay_alter: bool,
+    /// add this to the SEQ of the first retransmitted packet (mod 8, the CRC is recomputed); 0 = off
+    pub replay_seq_add: u8,
     /// send a new packet before the saved packets are retransmitted
     pub new_before_replay: bool,
 }
@@ -338,6 +340,11 @@ impl LinkEnd {
                     // a reserved header bit (RES[23]) changes: the packet differs from the original, nothing a receiver acts on
                     self.quirks.replay_alter = false;
                     p.hdr ^= 1 << 23;
+                    p.seal();
+                }
+                if self.quirks.replay_seq_add != 0 {
+                    p.set_seq(p.seq().wrapping_add(self.quirks.replay_seq_add) & 7);
+                    self.quirks.replay_seq_add = 0;
                     p.seal();
                 }
                 self.cur.extend(p.to_flits());

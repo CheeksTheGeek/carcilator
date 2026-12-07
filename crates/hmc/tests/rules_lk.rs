@@ -184,6 +184,19 @@ fn lk6_negative_a_retransmitted_packet_differs() {
 }
 
 #[test]
+fn lk6_negative_a_retransmitted_packet_with_another_sequence_number_is_a_replay_error_not_a_new_packet() {
+    // LK7 needs the packet to carry the NEXT new sequence number; any other SEQ on a retransmitted packet is LK6 (the SEQ add that lands on the next number is LK7)
+    let mut lk6 = 0;
+    for add in 1..8u8 {
+        let s = retry_run(|s| s.host.link.quirks.replay_seq_add = add);
+        if s.ids() == ["HMC-LK6"] {
+            lk6 += 1;
+        }
+    }
+    assert!(lk6 >= 3, "{lk6} of 7 offsets give exactly LK6");
+}
+
+#[test]
 fn lk7_negative_a_new_packet_before_the_retransmission_ends() {
     let mut s = Sim::new(Rev::V2_1, 3, 150);
     s.train();

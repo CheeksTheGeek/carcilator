@@ -210,8 +210,71 @@ fn f8_counters() {
     assert_eq!(c.log.ids(), vec!["TSN-F8"]);
 }
 
+/// Every rule's three cases, run again here as a table: (rule id, kind, ids the judge reports). `neg` is a gross violation, `limit` the last conforming case (nothing may be
+/// reported), `exact` the smallest violation (one octet, one picosecond, one counter, one priority beyond).
+fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let open = |p: &mut Psfp| {
+        p.gates[0] = StreamGate::new(0, 1_000_000_000, vec![SgOp { open: true, ipv: None, interval_ns: 1_000_000, octet_max: None }]);
+    };
+    let perm = |p: &mut Psfp| {
+        nometer(p);
+        p.gates[0].closed_due_invalid_rx_enable = true;
+    };
+    let a = |t: Ps| [fr(0, 78), fr(1000, 78), fr(t, 78)];
+    let mut v: Vec<(&'static str, &'static str, Vec<&'static str>)> = Vec::new();
+    let mut add = |id, kind, r| v.push((id, kind, r));
+    add("TSN-F1", "neg", run(none, &[fr(1000, 1500)], Some((0, pass))));
+    add("TSN-F1", "limit", run(none, &[fr(1000, 100)], Some((0, pass))));
+    add("TSN-F1", "exact", run(none, &[fr(1000, 101)], Some((0, pass))));
+    add("TSN-F2", "neg", run(none, &[fr(700_000, 50)], Some((0, pass))));
+    add("TSN-F2", "limit", run(none, &[fr(399_999, 50)], Some((0, pass))));
+    add("TSN-F2", "exact", run(none, &[fr(400_000, 50)], Some((0, pass))));
+    add("TSN-F3", "neg", run(nometer, &[fr(1000, 100), fr(2000, 100), fr(3000, 100)], Some((2, pass))));
+    add("TSN-F3", "limit", run(nometer, &[fr(1000, 100), fr(2000, 100)], Some((1, pass))));
+    add("TSN-F3", "exact", run(nometer, &[fr(1000, 100), fr(2000, 100), fr(3000, 1)], Some((2, pass))));
+    add("TSN-F4", "neg", run(perm, &[fr(500_000, 10), fr(1_001_000, 10)], Some((1, pass))));
+    add("TSN-F4", "limit", run(perm, &[fr(399_999, 10), fr(1_001_000, 10)], Some((1, pass))));
+    add("TSN-F4", "exact", run(perm, &[fr(400_000, 10), fr(1_001_000, 10)], Some((1, pass))));
+    add("TSN-F5", "neg", run(none, &[fr(1000, 50)], Some((0, no_ipv))));
+    add("TSN-F5", "limit", run(none, &[fr(1000, 50)], Some((0, |d| d))));
+    add("TSN-F5", "exact", run(none, &[fr(1000, 50)], Some((0, |_| Decision::Pass { ipv: Some(5), de: false }))));
+    add("TSN-F6", "neg", run(open, &a(5001), Some((2, pass0))));
+    add("TSN-F6", "limit", run(open, &a(800_000), Some((2, pass0))));
+    add("TSN-F6", "exact", run(open, &a(799_999), Some((2, pass0))));
+    add("TSN-F7", "neg", run(none, &[fr(1000, 50)], Some((0, drop_any))));
+    add("TSN-F7", "limit", run(none, &[fr(1000, 50)], Some((0, |d| d))));
+    add("TSN-F7", "exact", run(none, &[fr(399_999, 50)], Some((0, drop_any))));
+    let counters = |mutate: fn(&mut [u64; 6])| {
+        let mut chk = PsfpChecker::new(model(none));
+        let mut dut = model(none);
+        for f in [fr(1000, 50), fr(2000, 101), fr(500_000, 10)] {
+            let d = dut.frame(f.t, f.handle, f.prio, f.sdu, f.sdu + 22, false);
+            chk.frame(f.t, f.handle, f.prio, f.sdu, f.sdu + 22, false, d);
+        }
+        let f = &dut.filters[0];
+        let mut c = [f.matching, f.passing_sdu, f.not_passing_sdu, f.passing_frame, f.not_passing_frame, f.red];
+        mutate(&mut c);
+        chk.counters(0, 0, c);
+        chk.log.ids()
+    };
+    add("TSN-F8", "neg", counters(|c| *c = [0; 6]));
+    add("TSN-F8", "limit", counters(|_| {}));
+    add("TSN-F8", "exact", counters(|c| c[5] += 1));
+    v
+}
+
 #[test]
 fn coverage() {
-    // F1 .. F8 are exercised by the tests above
-    assert_eq!(PsfpRule::ALL.len(), 8);
+    // every rule of the catalogue has the three cases and the judge gives exactly the verdict that kind requires: nothing for the last conforming case, exactly the rule otherwise
+    let cs = cases();
+    for r in PsfpRule::ALL {
+        let id = r.id();
+        for kind in ["neg", "limit", "exact"] {
+            let hits: Vec<_> = cs.iter().filter(|c| c.0 == id && c.1 == kind).collect();
+            assert_eq!(hits.len(), 1, "{id} has {} {kind} cases", hits.len());
+            let want: Vec<&str> = if kind == "limit" { vec![] } else { vec![id] };
+            assert_eq!(hits[0].2, want, "{id} {kind}");
+        }
+    }
+    assert_eq!(cs.len(), 3 * PsfpRule::ALL.len(), "a case for a rule that is not in the catalogue");
 }

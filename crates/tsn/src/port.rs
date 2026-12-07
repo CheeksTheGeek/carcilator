@@ -244,8 +244,14 @@ impl PortChecker {
 
     /// A frame (`id`, priority `prio`, `len` octets DA .. FCS) starts at `t`.
     pub fn tx(&mut self, t: Ps, id: u32, prio: u8, len: u32) {
-        self.frames += 1;
         let obs_tc = self.tc_of(prio);
+        self.tx_in_class(t, id, prio, obs_tc, len);
+    }
+
+    /// A frame of wire priority `prio` starts at `t` and must come from the queue of class `obs_tc`: the class its priority maps to, or (a frame whose stream gate gave it an IPV,
+    /// 8.6.6) the class the ingress stage queued it in.
+    pub fn tx_in_class(&mut self, t: Ps, id: u32, prio: u8, obs_tc: usize, len: u32) {
+        self.frames += 1;
         let mut found: Option<(usize, usize)> = None;
         // S2: the earliest start the model allows, from the state when the line became free (the model is still at the previous start)
         let e0 = (0..8).filter_map(|tc| self.earliest_start(tc, self.line_free)).min();

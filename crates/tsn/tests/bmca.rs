@@ -143,8 +143,62 @@ fn b5_announce_receipt_timeout() {
     assert_eq!(announce_timeout_ps(3, -1), 1_500_000_000_000);
 }
 
+/// (rule id, kind, ids reported): `neg` a gross violation, `limit` the last conforming case, `exact` the smallest deviation (one step, one component unit, one announce interval).
+fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let me = sid(248, 248, 0xFE, 0x4E5D, 248, 7);
+    let gm = sid(100, 6, 0x20, 0x4E5D, 100, 1);
+    let ports = [port(Some(pv(gm, 0, 1, 1, 1))), port(None), port(Some(pv(sid(250, 248, 0xFE, 0x4E5D, 250, 9), 2, 9, 1, 3)))];
+    let (g, _, st) = decide(me, &ports);
+    // B1: a design that compares by a single component, and an order that is exact except for the last (receiving port) component
+    let v = pv(sid(246, 248, 0xFE, 0x4E5D, 246, 5), 3, 9, 2, 1);
+    let worse_rx = PriorityVector { rx_port: 2, ..v };
+    let cs1 = [(v, worse_rx), (worse_rx, v)];
+    let by_steps = |a: &PriorityVector, b: &PriorityVector| a.steps < b.steps;
+    let swapped_rx = |a: &PriorityVector, b: &PriorityVector| if a.root == b.root && a.steps == b.steps && a.src_clock == b.src_clock && a.src_port == b.src_port { a.rx_port > b.rx_port } else { better(a, b) };
+    let dec = |gmv: &PriorityVector, states: &[PortState]| ids(|l| check_decision(me, &ports, gmv, states, l));
+    let mut one_state = st.clone();
+    one_state[1] = PortState::Passive;
+    let ann = |steps: i32| ids(|l| check_announce(me, &ports, 1, &PriorityVector { steps: (i32::from(g.steps) + steps) as u16, ..g }, l));
+    let tmo = |n: u32| ids(|l| {
+        let _ = check_announce_timeout(n, l);
+    });
+    vec![
+        ("TSN-B1", "neg", ids(|l| check_order(&cs1, &|a, b| better(b, a), l))),
+        ("TSN-B1", "limit", ids(|l| check_order(&cs1, &better, l))),
+        ("TSN-B1", "exact", ids(|l| check_order(&cs1, &swapped_rx, l))),
+        ("TSN-B1", "neg2", ids(|l| check_order(&cs1, &by_steps, l))),
+        ("TSN-B2", "neg", ids(|l| check_announce(me, &ports, 1, &system_vector(me), l))),
+        ("TSN-B2", "limit", ann(0)),
+        ("TSN-B2", "exact", ann(1)),
+        ("TSN-B3", "neg", dec(&system_vector(me), &st)),
+        ("TSN-B3", "limit", dec(&g, &st)),
+        ("TSN-B3", "exact", dec(&PriorityVector { steps: g.steps + 1, ..g }, &st)),
+        ("TSN-B4", "neg", dec(&g, &vec![PortState::Disabled; 3])),
+        ("TSN-B4", "limit", dec(&g, &st)),
+        ("TSN-B4", "exact", dec(&g, &one_state)),
+        ("TSN-B5", "neg", tmo(0)),
+        ("TSN-B5", "limit", tmo(255)),
+        ("TSN-B5", "exact", tmo(256)),
+        ("TSN-B5", "limit2", tmo(2)),
+        ("TSN-B5", "exact2", tmo(1)),
+    ]
+}
+
 #[test]
 fn coverage() {
-    // every rule has its test above: B1 (b1_vector_order), B2, B3 and B4, B5
-    assert_eq!(BmcaRule::ALL.len(), 5);
+    let cs = cases();
+    for r in BmcaRule::ALL {
+        let id = r.id();
+        for kind in ["neg", "limit", "exact"] {
+            let hits: Vec<_> = cs.iter().filter(|c| c.0 == id && c.1 == kind).collect();
+            assert_eq!(hits.len(), 1, "{id} has {} {kind} cases", hits.len());
+            let want: Vec<&str> = if kind == "limit" { vec![] } else { vec![id] };
+            assert_eq!(hits[0].2, want, "{id} {kind}");
+        }
+    }
+    // the second edge of the announceReceiptTimeout range (2 .. 255) and a second gross B1 case
+    for (id, kind, got) in cs.iter().filter(|c| matches!(c.1, "limit2" | "exact2" | "neg2")) {
+        let want: Vec<&str> = if *kind == "limit2" { vec![] } else { vec![id] };
+        assert_eq!(got, &want, "{id} {kind}");
+    }
 }

@@ -102,6 +102,11 @@ pub struct PortIn {
 /// The reference decisions of the BTCA for an instance with systemIdentity `sys` and the ports `ports` (port numbers 1, 2, ...): the gmPriorityVector, whether the instance is the root,
 /// and the state of each port (10.3.5, 10.3.6.1).
 pub fn decide(sys: SystemId, ports: &[PortIn]) -> (PriorityVector, bool, Vec<PortState>) {
+    decide_with(sys, ports, &better)
+}
+
+/// [`decide`] with the comparison `cmp` of a design under test: the decisions the design must have taken given the outcomes of its own comparisons (what `TSN-B1` judges separately).
+pub fn decide_with(sys: SystemId, ports: &[PortIn], cmp: &dyn Fn(&PriorityVector, &PriorityVector) -> bool) -> (PriorityVector, bool, Vec<PortState>) {
     let sysv = system_vector(sys);
     let mut best = sysv;
     let mut best_port: Option<usize> = None;
@@ -114,7 +119,7 @@ pub fn decide(sys: SystemId, ports: &[PortIn]) -> (PriorityVector, bool, Vec<Por
                 continue; // a message from this instance itself is not a gmPathPriorityVector candidate (10.3.5)
             }
             let g = PriorityVector { rx_port: i as u16 + 1, ..rv.gm_path() };
-            if better(&g, &best) {
+            if cmp(&g, &best) {
                 best = g;
                 best_port = Some(i);
             }
@@ -131,7 +136,7 @@ pub fn decide(sys: SystemId, ports: &[PortIn]) -> (PriorityVector, bool, Vec<Por
             // the timeTransmitterPriorityVector of this port: the gm vector with this instance and port substituted (10.3.5)
             let tt = PriorityVector { src_clock: sys.clock_id, src_port: i as u16 + 1, rx_port: i as u16 + 1, ..best };
             match p.received {
-                Some(rv) if !better(&tt, &rv) => PortState::Passive,
+                Some(rv) if !cmp(&tt, &rv) => PortState::Passive,
                 _ => PortState::TimeTransmitter,
             }
         });
@@ -141,7 +146,12 @@ pub fn decide(sys: SystemId, ports: &[PortIn]) -> (PriorityVector, bool, Vec<Por
 
 /// Judge a design's decisions against the reference (`TSN-B3`, `TSN-B4`).
 pub fn check_decision(sys: SystemId, ports: &[PortIn], dut_gm: &PriorityVector, dut_states: &[PortState], log: &mut Log<BmcaRule>) {
-    let (gm, _, st) = decide(sys, ports);
+    check_decision_with(sys, ports, &better, dut_gm, dut_states, log);
+}
+
+/// [`check_decision`] given the outcomes `cmp` of the design's own comparisons (`TSN-B3`, `TSN-B4` are judged on the decisions those outcomes lead to).
+pub fn check_decision_with(sys: SystemId, ports: &[PortIn], cmp: &dyn Fn(&PriorityVector, &PriorityVector) -> bool, dut_gm: &PriorityVector, dut_states: &[PortState], log: &mut Log<BmcaRule>) {
+    let (gm, _, st) = decide_with(sys, ports, cmp);
     if dut_gm.root != gm.root || i64::from(dut_gm.steps) != lim("B3.steps", i64::from(gm.steps)) {
         log.report(BmcaRule::Selection, 0, format!("the design selects root {:?} at {} steps, the algorithm of 10.3.5 gives {:?} at {}", dut_gm.root, dut_gm.steps, gm.root, gm.steps));
     }
@@ -155,7 +165,12 @@ pub fn check_decision(sys: SystemId, ports: &[PortIn], dut_gm: &PriorityVector, 
 /// The Announce message fields a Port transmits must carry the first three components of its timeTransmitterPriorityVector (10.3.5; 10.6.3.2.2 .. 10.6.3.2.6): the grandmaster's
 /// identity and the stepsRemoved of the transmitting instance (`TSN-B2`).
 pub fn check_announce(sys: SystemId, ports: &[PortIn], port: usize, sent: &PriorityVector, log: &mut Log<BmcaRule>) {
-    let (gm, _, _) = decide(sys, ports);
+    check_announce_with(sys, ports, &better, port, sent, log);
+}
+
+/// [`check_announce`] given the outcomes `cmp` of the design's own comparisons.
+pub fn check_announce_with(sys: SystemId, ports: &[PortIn], cmp: &dyn Fn(&PriorityVector, &PriorityVector) -> bool, port: usize, sent: &PriorityVector, log: &mut Log<BmcaRule>) {
+    let (gm, _, _) = decide_with(sys, ports, cmp);
     if sent.root != gm.root || i64::from(sent.steps) != lim("B2.steps", i64::from(gm.steps)) {
         log.report(BmcaRule::AnnounceFields, 0, format!("port {} announces root {:?} at {} steps, its timeTransmitterPriorityVector has {:?} at {}", port + 1, sent.root, sent.steps, gm.root, gm.steps));
     }

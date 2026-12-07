@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every TSN end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/tsn/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# SEED=n (a sweep): every run gets +SEED=n (the schedule shifts by 5 x (n mod 7) columns, the payload octets change); every expectation stays the same.
+# SEED=n (a sweep, 1 .. 20): every run gets +SEED=n: the port scenarios become the generated variant n of tools/tsn/sched_seeds.txt (gate schedule, shaper rates, stream sets, traffic;
+# the schedule also shifts by 5 x (n mod 7) columns and the payload octets change), the gPTP benches get a link delay, a peer frequency error and offset derived from n (seedargs below);
+# every expectation stays the same.
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/tsn/out), RUN_TIMEOUT (per run, default 600 s), CPUS (taskset list, default 1-15,17-31), SKIP_BUILD=1 (reuse the builds of the SAME
 #      OUT_ROOT), TSN_TARGET_PREFIX (Carcilator target dir prefix), JOBS (parallel runs per config, default 4, at most 6).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
@@ -28,8 +30,13 @@ CONFIGS=(
   "prio|tb_port|-G SCN=1"
   "cbs|tb_port|-G SCN=2"
   "cbsgate|tb_port|-G SCN=3"
+  "psfp|tb_port|-G SCN=4"
+  "talker|tb_port|-G SCN=5"
+  "pre|tb_port|-G SCN=6"
   "gptp|tb_gptp|-G LINK=100"
   "gptpfar|tb_gptp|-G LINK=160"
+  "reconf|tb_port|-G SCN=7"
+  "bmca|tb_gptp|-G BM=1 -G RUN_COLS=2600000 -G WATCH_US=40000"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated) | extra grep -E pattern
@@ -56,6 +63,38 @@ RUNS=(
   "cbsgate|PASS||frames>=10,enq>=12"
   "cbsgate|FAIL:TSN-C1|+FAULT=10"
   "cbsgate|FAIL:TSN-C1|+FAULT=11"
+  "psfp|PASS||frames>=10,enq>=16,psfp_frames>=16"
+  "psfp|FAIL:TSN-F1|+FAULT=40"
+  "psfp|FAIL:TSN-F2|+FAULT=41"
+  "psfp|FAIL:TSN-F3|+FAULT=42"
+  "psfp|FAIL:TSN-F4|+FAULT=43"
+  "psfp|FAIL:TSN-F5|+FAULT=44"
+  "psfp|FAIL:TSN-F6|+FAULT=45"
+  "psfp|FAIL:TSN-F7|+FAULT=46"
+  "psfp|FAIL:TSN-F8|+FAULT=47"
+  "psfp|FAIL:TSN-BR1|+FAULT=48"
+  "psfp|FAIL:TSN-BR2|+FAULT=49"
+  "psfp|FAIL:TSN-F6|+FAULT=50"
+  "talker|PASS||frames>=10,enq>=10,tk_frames>=10"
+  "talker|FAIL:TSN-E1|+FAULT=51"
+  "talker|FAIL:TSN-E2|+FAULT=52"
+  "talker|FAIL:TSN-E3|+FAULT=53"
+  "talker|FAIL:TSN-E4|+FAULT=54"
+  "pre|PASS||frames>=12,enq>=12"
+  "pre|FAIL:TSN-P1|+FAULT=60"
+  "pre|FAIL:TSN-P2|+FAULT=61"
+  "pre|FAIL:TSN-P3|+FAULT=62"
+  "pre|FAIL:TSN-P4|+FAULT=63"
+  "pre|FAIL:TSN-P5|+FAULT=64"
+  "reconf|PASS||frames>=17,enq>=17,gate_obs>=5000"
+  "reconf|FAIL:TSN-G10|+FAULT=70"
+  "bmca|PASS||sync>=5,followup>=5,pdelay_req>=10,announce>=5,exchanges>=10,bmdec>=10,bmann>=5,bmto>=1,ten>=5,peer_announce>=11"
+  "bmca|FAIL:TSN-A17|+FAULT=37"
+  "bmca|FAIL:TSN-B1|+FAULT=38"
+  "bmca|FAIL:TSN-B2|+FAULT=39"
+  "bmca|FAIL:TSN-B3|+FAULT=40"
+  "bmca|FAIL:TSN-B4|+FAULT=41"
+  "bmca|FAIL:TSN-B5|+FAULT=42"
   "gptp|PASS||sync>=6,followup>=6,pdelay_req>=6,pdelay_resp>=6,resp_fu>=6,announce>=6,exchanges>=6,reports>=4,asc>=1"
   "gptp|FAIL:TSN-A1|+FAULT=20"
   "gptp|FAIL:TSN-A2|+FAULT=21"
@@ -77,8 +116,18 @@ RUNS=(
   "gptpfar|FAIL:TSN-A16|+FAULT=35"
 )
 
-# the gPTP benches have a deterministic stimulus: the seed run 1 counts
-NOSEED="gptp gptpfar"
+# the gPTP benches take the seed through the link delay (columns), the peer's frequency error (ppm, either sign) and offset (ps): the same plusargs reach the reference stations and the monitor
+seedargs() {
+  [ -n "${SEED:-}" ] && [ "${SEED}" -gt 0 ] || return 0
+  local sign=1 link
+  [ $((SEED % 2)) = 0 ] && sign=-1
+  case "$1" in
+    gptpfar) link=$((150 + (SEED * 29) % 100)) ;;
+    gptp|bmca) link=$((20 + (SEED * 37) % 90)) ;;
+    *) return 0 ;;
+  esac
+  echo "+LINK=$link +PPM=$((sign * (5 + (SEED * 17) % 85))) +OFF=$((1000000 + SEED * 7919123))"
+}
 
 want=("$@")
 selected() {
@@ -117,7 +166,6 @@ n_ok=0; n_bad=0
 for c in "${CONFIGS[@]}"; do
   IFS='|' read -r name tb args <<< "$c"
   selected "$name" || continue
-  if [ -n "${SEED:-}" ] && [ "${SEED}" -gt 1 ] && [[ " $NOSEED " == *" $name "* ]]; then continue; fi
   if [ -z "${SKIP_BUILD:-}" ]; then
     echo "== build $name ($tb $args)" | tee -a "$SUMMARY"
     # shellcheck disable=SC2086
@@ -134,7 +182,7 @@ for c in "${CONFIGS[@]}"; do
     [ "$rc" = "$name" ] || continue
     log="$OUT_ROOT/$name.s${SEED:-0}.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
     # shellcheck disable=SC2086
-    ( taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs +TSN_QUIET ${SEED:+"+SEED=$SEED"} > "$log" 2>&1 ) &
+    ( taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs +TSN_QUIET ${SEED:+"+SEED=$SEED"} $(seedargs "$name") > "$log" 2>&1 ) &
     pids+=($!); logs+=("$log|$expect|$need|${extra:-}|$name $pargs")
     if [ ${#pids[@]} -ge "$JOBS" ]; then flush; fi
   done

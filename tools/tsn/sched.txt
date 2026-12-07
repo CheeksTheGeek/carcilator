@@ -109,3 +109,116 @@ enq 122 7 100
 enq 123 5 64
 enq 300 7 100
 enq 301 7 100
+
+# per-stream filtering and policing (8.6.5) in front of the strict priority port, one stream filter / gate / meter per rule so that a defect of one never changes the state another rule judges.
+#   filter 0 (stream 1): maximum SDU 100 (F1)      filter 1 (stream 2): stream gate 0 open 320 ns with IPV 6 of every 640 ns (F2, F5, BR1, BR2)
+#   filter 2 (stream 3): stream gate 1, 200 octets per interval (F3)     filter 3 (stream 4): stream gate 3 with permanent discarding (F4)
+#   filter 4 (stream 5): flow meter 0, 200 octets, 1 Gb/s (F6 red)      filter 5 (stream 6): flow meter 1 with an excess bucket (F6 yellow)      stream 9 matches no filter (F7)
+[psfp]
+cool 300
+sfilter 0 1 -1 100 2 -1 0
+sfilter 1 2 -1 0 0 -1 0
+sfilter 2 3 -1 0 1 -1 0
+sfilter 3 4 -1 0 3 -1 0
+sfilter 4 5 -1 0 2 0 0
+sfilter 5 6 -1 0 2 1 0
+sgate 0 640 0
+sop 0 1 6 320 -1
+sop 0 0 -1 320 -1
+sgate 1 640 0
+sop 1 1 -1 640 200
+sgate 2 1000 0
+sop 2 1 -1 1000 -1
+sgate 3 640 1
+sop 3 1 -1 320 -1
+sop 3 0 -1 320 -1
+meter 0 1000000000 200 0 0 0
+meter 1 1000000000 100 1000000000 300 0
+enq 5 0 150 3
+enq 6 0 95 3
+enq 10 0 100 2
+enq 15 1 122 1
+enq 16 1 123 1
+enq 20 2 100 4
+enq 30 3 136 5
+enq 31 3 65 5
+enq 40 4 100 6
+enq 41 4 100 6
+enq 60 0 100 2
+enq 62 2 100 4
+enq 70 5 100 9
+enq 110 2 100 4
+enq 120 0 100 3
+enq 130 0 100 2
+
+# an end-station Talker (34.6.1.1, Figure 34-1): two streams of SR class priority 3 shaped by their own credit-based shaper, best effort frames beside them
+[talker]
+talker
+cool 300
+stream 1 3 100 2 125 42
+stream 2 3 200 1 250 42
+enq 0 0 100
+enq 2 3 122 1
+enq 3 3 122 1
+enq 4 3 122 1
+enq 10 3 222 2
+enq 11 3 222 2
+enq 30 1 300
+enq 40 5 64
+enq 9000 3 100 1
+enq 9001 0 64
+
+# frame preemption (6.7.2, 8.6.8.4, 802.3 Clause 99): priorities 0 and 1 are preemptable, the others express. The gate control list has two Set-And-Hold-MAC / Set-And-Release-MAC windows per cycle
+[pre]
+pre 0
+pre 1
+cycle_ns 1280
+op 0xFF 320
+op 0xFF 160 hold
+op 0xFF 160 release
+op 0xFF 160 hold
+op 0xFF 480 release
+cool 400
+enq 0 0 1000
+enq 20 7 100
+enq 21 7 64
+enq 150 0 200
+enq 230 7 300
+enq 231 0 100
+enq 232 1 120
+enq 245 0 64
+enq 280 7 64
+enq 285 0 1200
+enq 350 7 500
+enq 351 0 300
+
+# run-time re-configuration of the gate control list (8.6.9.3, Figures 8-19 .. 8-21): the first list has a 640 ns cycle (class 7 open 192 ns); at column 300 management writes a list with a base time
+# 20 us ahead (a 960 ns cycle, class 7 open 288 ns); at column 4000 a list whose AdminBaseTime is in the past (a ConfigChangeError, 8.6.9.3.1 c)) with a 1280 ns cycle (class 7 open 256 ns)
+[reconf]
+cycle_ns 640
+op 0x80 192
+op 0x7F 448
+cool 400
+cfg 300 20000 960
+cop 0x80 288
+cop 0x7F 672
+cfg 4000 20000 1280
+cop 0x80 256
+cop 0x7F 1024
+enq 0 7 100
+enq 1 7 100
+enq 3 0 100
+enq 60 0 300
+enq 2700 7 100
+enq 3000 7 100
+enq 3001 0 200
+enq 3200 7 100
+enq 3400 0 100
+enq 3401 7 300
+enq 3900 7 100
+enq 4050 7 100
+enq 4200 7 100
+enq 4201 0 100
+enq 4400 7 100
+enq 4600 0 300
+enq 4700 7 64

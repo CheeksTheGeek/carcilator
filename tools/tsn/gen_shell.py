@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-"""Generate the SV declarations of the tsn foreign modules (crates/tsn-carc) from one table, and the SV scenario include from tools/tsn/sched.txt.
+"""Generate the SV declarations of the tsn foreign modules (crates/tsn-carc) from one table, and the SV scenario include from tools/tsn/sched.txt and sched_seeds.txt.
 
 Usage: gen_shell.py --out FILE [--sched FILE]
 
 Every module is CLOCKED (carc_clock = <clk port>); parameters are `longint` (read by the Rust side with Init::param_int); port names are exactly the names the Rust side resolves.
-The scenario include defines the task `scn_load(input integer which)` filling the arrays of the scenario (sched.txt, in file order) and the parameters the reference needs;
+The scenario include defines the task `scn_load(input integer which)` filling the arrays of the scenario (sched.txt then the seed variants of sched_seeds.txt, in file order), the
+function `scn_index(base, seed)` that maps a base scenario and a seed to the index, and the arrays the reference needs;
 gate intervals must be whole columns (multiples of 32 ns) and every credit slope a whole number of bits per octet time (checked here).
 """
 import argparse
@@ -17,11 +18,21 @@ COMMON = {'TIME_UNIT_FS': 1000}
 MODULES = {
     'tsn_port_mon': ('TsnPortMon', 'clk', {'SCN': 0, 'COOL': 100, 'CLK_PS': 6400, 'MAXC': 200000},
         [('input', 'clk', 1), ('input', 'd', 64), ('input', 'c', 8), ('input', 'gate', 8), ('input', 'ovr', 16), ('input', 'ccerr', 16),
-         ('input', 'enq_v', 1), ('input', 'enq_prio', 3), ('input', 'enq_len', 16), ('input', 'enq_id', 16), ('output', 'viol', 32), ('output', 'done', 1)]),
-    'tsn_gptp_mon': ('TsnGptpMon', 'clk', {'LINK_PS': 640000, 'PEER_PPT': 0, 'RUN_COLS': 2000000, 'CLK_PS': 6400, 'LOGI': -10},
+         ('input', 'enq_v', 1), ('input', 'enq_prio', 3), ('input', 'enq_len', 16), ('input', 'enq_id', 16),
+         ('input', 'rx_v', 1), ('input', 'rx_id', 16), ('input', 'rx_dec', 4), ('input', 'rx_ipv', 4), ('input', 'rx_de', 1), ('input', 'rx_q', 4),
+         ('input', 'rxc_i', 8), ('input', 'rxc_v', 16),
+         ('input', 'tk_v', 1), ('input', 'tk_stream', 16), ('input', 'tk_prio', 3), ('input', 'tk_msdu', 16), ('input', 'tk_slope', 64),
+         ('input', 'hold_req', 1), ('input', 'rel_req', 1),
+         ('output', 'viol', 32), ('output', 'done', 1)]),
+    'tsn_gptp_mon': ('TsnGptpMon', 'clk', {'LINK_PS': 640000, 'PEER_PPT': 0, 'RUN_COLS': 2000000, 'CLK_PS': 6400, 'LOGI': -10, 'BM': 0, 'P1_A': 246, 'P1_B': 248, 'TE_LIMIT': 1000000},
         [('input', 'clk', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('input', 'mld', 64), ('input', 'nrr', 64), ('input', 'm_v', 1),
+         ('input', 'bm_v', 1), ('input', 'bm_state', 3), ('input', 'bm_p1', 8), ('input', 'bm_q', 32), ('input', 'bm_p2', 8), ('input', 'bm_cid', 64), ('input', 'bm_steps', 16), ('input', 'bm_to', 1),
+         ('input', 'te_v', 1), ('input', 'te_err', 64),
          ('output', 'viol', 32), ('output', 'done', 1)]),
 }
+
+MAXSF, MAXSG, MAXMT, MAXST, MAXCFG, MAXCOP = 6, 4, 2, 4, 4, 16
+NSEEDS = 20
 
 
 def decl(d, w, n):
@@ -45,32 +56,54 @@ def emit():
     return '\n'.join(L)
 
 
-def parse(path):
+def parse(paths):
     scn = []
     cur = None
-    for line in Path(path).read_text().splitlines():
-        l = line.split('#')[0].strip()
-        if not l:
-            continue
-        if l.startswith('['):
-            cur = {'name': l[1:-1], 'cycle_ns': 0, 'ops': [], 'sdu': [0] * 8, 'cbs': [0] * 8, 'enq': [], 'cool': 100}
-            scn.append(cur)
-            continue
-        w = l.split()
-        if w[0] == 'cycle_ns':
-            cur['cycle_ns'] = int(w[1], 0)
-        elif w[0] == 'op':
-            cur['ops'].append((int(w[1], 0), int(w[2], 0)))
-        elif w[0] == 'sdu':
-            cur['sdu'][int(w[1], 0)] = int(w[2], 0)
-        elif w[0] == 'cbs':
-            cur['cbs'][int(w[1], 0)] = int(w[2], 0)
-        elif w[0] == 'enq':
-            cur['enq'].append((int(w[1], 0), int(w[2], 0), int(w[3], 0)))
-        elif w[0] == 'cool':
-            cur['cool'] = int(w[1], 0)
-        else:
-            raise SystemExit(f'unknown directive {w[0]}')
+    n = lambda x: int(x, 0)
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            l = line.split('#')[0].strip()
+            if not l:
+                continue
+            if l.startswith('['):
+                cur = {'name': l[1:-1], 'cycle_ns': 0, 'ops': [], 'kinds': [], 'sdu': [0] * 8, 'cbs': [0] * 8, 'enq': [], 'cool': 100, 'sf': [], 'sg': [], 'mt': [],
+                       'streams': [], 'talker': 0, 'pre': [0] * 8, 'cfgs': []}
+                scn.append(cur)
+                continue
+            w = l.split()
+            if w[0] == 'cycle_ns':
+                cur['cycle_ns'] = n(w[1])
+            elif w[0] == 'op':
+                cur['ops'].append((n(w[1]), n(w[2])))
+                cur['kinds'].append({None: 0, 'hold': 1, 'release': 2}[w[3] if len(w) > 3 else None])
+            elif w[0] == 'sdu':
+                cur['sdu'][n(w[1])] = n(w[2])
+            elif w[0] == 'cbs':
+                cur['cbs'][n(w[1])] = n(w[2])
+            elif w[0] == 'enq':
+                cur['enq'].append((n(w[1]), n(w[2]), n(w[3]), n(w[4]) if len(w) > 4 else 0))
+            elif w[0] == 'cool':
+                cur['cool'] = n(w[1])
+            elif w[0] == 'sfilter':
+                cur['sf'].append(tuple(n(x) for x in w[2:8]))
+            elif w[0] == 'sgate':
+                cur['sg'].append({'cycle_ns': n(w[2]), 'flags': n(w[3]), 'ops': []})
+            elif w[0] == 'sop':
+                cur['sg'][n(w[1])]['ops'].append(tuple(n(x) for x in w[2:6]))
+            elif w[0] == 'meter':
+                cur['mt'].append(tuple(n(x) for x in w[2:7]))
+            elif w[0] == 'stream':
+                cur['streams'].append(tuple(n(x) for x in w[1:7]))
+            elif w[0] == 'talker':
+                cur['talker'] = 1
+            elif w[0] == 'pre':
+                cur['pre'][n(w[1])] = 1
+            elif w[0] == 'cfg':
+                cur['cfgs'].append({'col': n(w[1]), 'base_ns': n(w[2]), 'cycle_ns': n(w[3]), 'ops': []})
+            elif w[0] == 'cop':
+                cur['cfgs'][-1]['ops'].append((n(w[1]), n(w[2])))
+            else:
+                raise SystemExit(f'unknown directive {w[0]}')
     return scn
 
 
@@ -91,24 +124,35 @@ def open_ps(s, tc):
     return op
 
 
-def sched_svh(path):
-    scn = parse(path)
-    L = ['// Generated by tools/tsn/gen_shell.py from tools/tsn/sched.txt. Do not edit.',
+def sched_svh(base_path, seeds_path):
+    scn = parse([base_path, seeds_path])
+    k = sum(1 for s in scn if '@' not in s['name'])
+    L = ['// Generated by tools/tsn/gen_shell.py from tools/tsn/sched.txt and sched_seeds.txt. Do not edit.',
          '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
-         'integer g_n, g_cycle_ps, e_n, e_cool; integer g_state [0:31]; integer g_iv_ps [0:31];',
-         'integer e_col [0:127]; integer e_prio [0:127]; integer e_len [0:127]; integer q_sdu [0:7]; longint q_cbs [0:7]; integer q_up [0:7]; longint q_open_ps [0:7];',
+         'integer g_n, g_cycle_ps, e_n, e_cool; integer g_state [0:31]; integer g_iv_ps [0:31]; integer g_kind [0:31];',
+         'integer e_col [0:255]; integer e_prio [0:255]; integer e_len [0:255]; integer e_h [0:255]; integer q_sdu [0:7]; longint q_cbs [0:7]; integer q_up [0:7]; longint q_open_ps [0:7];',
+         f'integer ps_nf, ps_ng, ps_nm; integer sf_h [0:{MAXSF-1}]; integer sf_p [0:{MAXSF-1}]; integer sf_max [0:{MAXSF-1}]; integer sf_g [0:{MAXSF-1}]; integer sf_m [0:{MAXSF-1}]; integer sf_f [0:{MAXSF-1}];',
+         f'longint sg_cyc [0:{MAXSG-1}]; integer sg_flags [0:{MAXSG-1}]; integer sg_n [0:{MAXSG-1}]; integer sg_open [0:{MAXSG*8-1}]; integer sg_ipv [0:{MAXSG*8-1}]; longint sg_iv [0:{MAXSG*8-1}]; integer sg_om [0:{MAXSG*8-1}];',
+         f'longint mt_cir [0:{MAXMT-1}]; longint mt_cbs [0:{MAXMT-1}]; longint mt_eir [0:{MAXMT-1}]; longint mt_ebs [0:{MAXMT-1}]; integer mt_f [0:{MAXMT-1}];',
+         f'integer tk_en, tk_n; integer tk_id [0:{MAXST-1}]; integer tk_prio [0:{MAXST-1}]; integer tk_maxf [0:{MAXST-1}]; longint tk_bw [0:{MAXST-1}]; integer tk_oh [0:{MAXST-1}];',
+         f'integer pre_mask; integer cf_n; integer cf_col [0:{MAXCFG-1}]; longint cf_base [0:{MAXCFG-1}]; longint cf_cyc [0:{MAXCFG-1}]; integer cf_nops [0:{MAXCFG-1}]; integer cf_state [0:{MAXCFG*MAXCOP-1}]; longint cf_iv [0:{MAXCFG*MAXCOP-1}];',
+         f'localparam integer TSN_K = {k}; localparam integer TSN_NSEEDS = {NSEEDS};',
+         'function automatic integer scn_index(input integer base, input integer seed);',
+         '  scn_index = (seed == 0) ? base : TSN_K + base * TSN_NSEEDS + ((seed - 1) % TSN_NSEEDS);',
+         'endfunction',
          'task scn_load(input integer which);', '  begin']
-    for n, s in enumerate(scn):
-        L.append(f'    if (which == {n}) begin  // [{s["name"]}]')
+    for i, s in enumerate(scn):
+        L.append(f'    if (which == {i}) begin  // [{s["name"]}]')
         cyc = s['cycle_ns'] * 1000
         L.append(f'      g_n = {len(s["ops"])}; g_cycle_ps = {cyc}; e_n = {len(s["enq"])}; e_cool = {s["cool"]};')
-        for i, (st, ns) in enumerate(s['ops']):
+        assert len(s['enq']) <= 256 and len(s['ops']) <= 32, s['name']
+        for j, (st, ns) in enumerate(s['ops']):
             assert ns % 32 == 0, f'{s["name"]}: interval {ns} ns is not a whole number of columns (multiple of 32 ns)'
-            L.append(f'      g_state[{i}] = {st}; g_iv_ps[{i}] = {ns * 1000};')
-        assert cyc == 0 or cyc % 6400 == 0, 'cycle must be whole columns'
-        for i, (col, pr, ln) in enumerate(s['enq']):
-            assert 64 <= ln <= 1522
-            L.append(f'      e_col[{i}] = {col}; e_prio[{i}] = {pr}; e_len[{i}] = {ln};')
+            L.append(f'      g_state[{j}] = {st}; g_iv_ps[{j}] = {ns * 1000}; g_kind[{j}] = {s["kinds"][j]};')
+        assert cyc == 0 or cyc % 6400 == 0, f'{s["name"]}: cycle must be whole columns'
+        for j, (col, pr, ln, h) in enumerate(s['enq']):
+            assert 64 <= ln <= 1522, (s['name'], ln)
+            L.append(f'      e_col[{j}] = {col}; e_prio[{j}] = {pr}; e_len[{j}] = {ln}; e_h[{j}] = {h};')
         for tc in range(8):
             op = open_ps(s, tc)
             up = 0
@@ -120,6 +164,29 @@ def sched_svh(path):
                 up = num // den
                 assert 0 < up <= 8
             L.append(f'      q_sdu[{tc}] = {s["sdu"][tc]}; q_cbs[{tc}] = {s["cbs"][tc]}; q_up[{tc}] = {up}; q_open_ps[{tc}] = {op};')
+        assert len(s['sf']) <= MAXSF and len(s['sg']) <= MAXSG and len(s['mt']) <= MAXMT and len(s['streams']) <= MAXST and len(s['cfgs']) <= MAXCFG, s['name']
+        L.append(f'      ps_nf = {len(s["sf"])}; ps_ng = {len(s["sg"])}; ps_nm = {len(s["mt"])};')
+        for j, f in enumerate(s['sf']):
+            h, p, mx, g, m, fl = f
+            L.append(f'      sf_h[{j}] = {h}; sf_p[{j}] = {p}; sf_max[{j}] = {mx}; sf_g[{j}] = {g}; sf_m[{j}] = {m}; sf_f[{j}] = {fl};')
+        for gi, g in enumerate(s['sg']):
+            assert len(g['ops']) <= 8
+            L.append(f'      sg_cyc[{gi}] = {g["cycle_ns"] * 1000}; sg_flags[{gi}] = {g["flags"]}; sg_n[{gi}] = {len(g["ops"])};')
+            for oi, (op_, ipv, ns, om) in enumerate(g['ops']):
+                L.append(f'      sg_open[{gi * 8 + oi}] = {op_}; sg_ipv[{gi * 8 + oi}] = {ipv}; sg_iv[{gi * 8 + oi}] = {ns * 1000}; sg_om[{gi * 8 + oi}] = {om};')
+        for mi, (cir, cb, eir, eb, fl) in enumerate(s['mt']):
+            L.append(f'      mt_cir[{mi}] = {cir}; mt_cbs[{mi}] = {cb}; mt_eir[{mi}] = {eir}; mt_ebs[{mi}] = {eb}; mt_f[{mi}] = {fl};')
+        L.append(f'      tk_en = {s["talker"]}; tk_n = {len(s["streams"])};')
+        for ti, (sid, pr, mf, mi_, iv_us, oh) in enumerate(s['streams']):
+            bw = (oh + mf) * 8 * mi_ * 10**12 // (iv_us * 10**6)
+            L.append(f'      tk_id[{ti}] = {sid}; tk_prio[{ti}] = {pr}; tk_maxf[{ti}] = {mf}; tk_bw[{ti}] = {bw}; tk_oh[{ti}] = {oh};')
+        L.append(f'      pre_mask = {sum(b << j for j, b in enumerate(s["pre"]))}; cf_n = {len(s["cfgs"])};')
+        for ci, c in enumerate(s['cfgs']):
+            assert len(c['ops']) <= MAXCOP
+            L.append(f'      cf_col[{ci}] = {c["col"]}; cf_base[{ci}] = {c["base_ns"] * 1000}; cf_cyc[{ci}] = {c["cycle_ns"] * 1000}; cf_nops[{ci}] = {len(c["ops"])};')
+            for oi, (st, ns) in enumerate(c['ops']):
+                assert ns % 32 == 0
+                L.append(f'      cf_state[{ci * MAXCOP + oi}] = {st}; cf_iv[{ci * MAXCOP + oi}] = {ns * 1000};')
         L.append('    end')
     L += ['  end', 'endtask', '', f'localparam integer TSN_NSCN = {len(scn)};', '']
     return '\n'.join(L)
@@ -132,7 +199,8 @@ def main():
     a = ap.parse_args()
     Path(a.out).write_text(emit())
     if a.sched:
-        Path(a.sched).write_text(sched_svh(Path(__file__).resolve().parent / 'sched.txt'))
+        d = Path(__file__).resolve().parent
+        Path(a.sched).write_text(sched_svh(d / 'sched.txt', d / 'sched_seeds.txt'))
 
 
 if __name__ == '__main__':

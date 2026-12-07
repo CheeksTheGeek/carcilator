@@ -81,7 +81,7 @@ Frame preemption status table, hold and release, express latency (`tsn::rules::P
 |----|------|--------|------|
 | TSN-P1 | StatusTable | 6.7.2, 12.30.1.1.1, 8.6.8 | a frame of a priority whose frame preemption status is express is sent as an express packet and never fragmented; a frame of a preemptable priority is sent as a preemptable packet |
 | TSN-P2 | Hold | 8.6.8, Table 8-7 (Set-And-Hold-MAC), 12.30.1.2 | no preemptable frame is in progress or starts from the start of a Set-And-Hold-MAC operation until the next Set-And-Release-MAC: the hold has taken effect by then |
-| TSN-P3 | Release | Table 8-7 (Set-And-Release-MAC), 12.30.1.3, 8.6.8 | a preemptable frame that is available once the MAC is released starts within the selection latency (defined here) of the release or of its availability |
+| TSN-P3 | Release | Table 8-7 (Set-And-Release-MAC), 12.30.1.3, 8.6.8, defined here: a frame that becomes available within holdAdvance plus one selection latency before a hold is treated as available at the release (it cannot be cut before the hold takes effect) | a preemptable frame that is available once the MAC is released starts within the selection latency (defined here) of the release or of its availability |
 | TSN-P4 | ExpressDelay | 99.3.5 (minimum mData), 8.6.8, defined here (bound) | an express frame is delayed behind a preemptable frame only until the next preemption point: at most the time of a minimum fragment, its mCRC and the interpacket gap |
 | TSN-P5 | Advance | Table 8-7, 12.30.1.2, 12.30.1.3, 12.30.1.5 | holdRequest hold is issued at least holdAdvance, and release at least releaseAdvance, before the gate operation it belongs to |
 

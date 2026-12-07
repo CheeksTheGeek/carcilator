@@ -157,7 +157,8 @@ module tb;
       d = 0; s = 0;
       for (int i = 0; i < 64; i++) begin
         d[8*i +: 8] = pat(seed, k, i);
-        if (mode == 0 || (i >= st && i < hi && (mode == 1 || i != st))) s[i] = 1;
+        // strobes only on valid byte lanes (AXI4: the lanes below the start address of an unaligned first beat are not valid); mode 0 = every valid lane
+        if (i >= st && i < hi && (mode <= 1 || i != st)) s[i] = 1;
       end
       wvalid <= 1; wdata <= d; wstrb <= s; wlast <= (k == ln);
       do tick(); while (!(wvalid && wready));
@@ -183,8 +184,7 @@ module tb;
     do begin tick(); if (arvalid && arready) ar_done = 1; end while (!ar_done);
     arvalid <= 0;
     for (int k = 0; k <= ln; k++) begin
-      rready <= ((rnd() % 4) != 0);
-      do tick(); while (!(rvalid && rready));
+      do begin rready <= ((rnd() % 4) != 0); tick(); end while (!(rvalid && rready));
       ad = beat_addr(addr, ln, sz_log, bt, k);
       lo = (ad % 64) / sz * sz;
       st = ((ad % 64) > lo) ? int'(ad % 64) : lo;

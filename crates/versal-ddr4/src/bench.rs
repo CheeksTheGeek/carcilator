@@ -202,7 +202,7 @@ impl Driver {
                     a.wdata[i] = pattern(seed, self.beat, i);
                     let inwin = i >= st && i < hi;
                     let on = match strb {
-                        Strb::Full => true,
+                        Strb::Full => inwin,
                         Strb::Window => inwin,
                         Strb::Hole => inwin && i != st,
                     };

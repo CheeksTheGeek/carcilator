@@ -163,8 +163,9 @@ pub struct Controller {
     ecc_pending: VecDeque<EccPending>,
     /// Fault injection (PG353 "Fault Injection"): XOR these data bits (word 0 .. 3 of beat 0) and check bits into the next write's first beat, after the encoding.
     pub fi: Option<([u32; 4], u16)>,
-    /// Set when `fi` has been applied to a write (the register file clears FI_D / FI_ECC then).
+    /// Set when `fi` has been bound to a write (its data was accepted: the register file clears FI_D / FI_ECC then).
     pub fi_done: bool,
+    wdf_fi: HashMap<u64, ([u32; 4], u16)>,
     /// Beat of the BL8 transfer the injection lands in (0 = the first, PG353; other values are for the fault model).
     pub fi_beat: usize,
     /// Fault model: inject before the encoding.
@@ -253,6 +254,7 @@ impl Controller {
             ecc_pending: VecDeque::new(),
             fi: None,
             fi_done: false,
+            wdf_fi: HashMap::new(),
             fi_beat: 0,
             fi_pre_encode: false,
             rmws: Vec::new(),
@@ -556,6 +558,8 @@ impl Controller {
             self.stats.writes += 1;
             let (word, mask) = self.wdf.remove(&q.didx).unwrap();
             let wx = self.wdf_x.remove(&q.didx).unwrap_or([0; WORD]);
+            // the fault injection that was pending when this write's data was accepted (PG353: an XOR in the write datapath after the encoding)
+            let fi = self.wdf_fi.remove(&q.didx);
             for i in 0..self.cfg.dfi.burst_clocks() as usize {
                 let mut d = Data::default();
                 let mut m = 0u32;
@@ -572,13 +576,12 @@ impl Controller {
                         }
                     }
                     if self.cfg.ecc {
-                        if self.fi_pre_encode && i == 0 && b == 0 && let Some((fd, _)) = self.fi.take() {
+                        if self.fi_pre_encode && i == 0 && b == 0 && let Some((fd, _)) = fi {
                             // fault model only (V4-INJ-2): the XOR before the encoding, the check bits cover the corrupted data
                             data64 ^= fd[0] as u64 | (fd[1] as u64) << 32;
                             for l in 0..8usize {
                                 d.v[Data::idx(0, l)] = (data64 >> (8 * l)) as u8;
                             }
-                            self.fi_done = true;
                         }
                         d.v[Data::idx(b, 8)] = ecc::encode(data64);
                     }
@@ -587,14 +590,13 @@ impl Controller {
                 if i == self.fi_beat / 2
                     && self.cfg.ecc
                     && !self.fi_pre_encode
-                    && let Some((fd, fe)) = self.fi.take()
+                    && let Some((fd, fe)) = fi
                 {
                     let bb = self.fi_beat % 2;
                     for l in 0..8usize {
                         d.v[Data::idx(bb, l)] ^= (fd[l / 4] >> (8 * (l % 4))) as u8;
                     }
                     d.v[Data::idx(bb, 8)] ^= fe as u8;
-                    self.fi_done = true;
                 }
                 self.wr_sched.insert((g + t.tphy_wrlat as i64) as u64 + i as u64, (d, m, 1 << rk));
             }
@@ -684,6 +686,12 @@ impl Controller {
             if app.wdf_wren && app.wdf_end && self.out.wdf_rdy {
                 self.wdf.insert(self.wdf_in, (app.wdf_data, app.wdf_mask));
                 self.wdf_x.insert(self.wdf_in, app.wdf_x);
+                if self.cfg.ecc
+                    && let Some(f) = self.fi.take()
+                {
+                    self.wdf_fi.insert(self.wdf_in, f);
+                    self.fi_done = true;
+                }
                 self.wdf_in += 1;
             }
         }

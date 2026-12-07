@@ -461,7 +461,10 @@ impl Monitor {
                     let i = (st..hi).find(|&i| known(i) && rdata[i] != w.data[i]).unwrap_or(st);
                     self.flag("V4-DATA-1", format!("word {word_addr:#x} byte {i} (window {st}..{hi}): read {:#x}, written {:#x}, known {:#x}", rdata[i], w.data[i], w.known))
                 }
-                None => self.flag("V4-DEC-1", format!("word {word_addr:#x}: read data not as ECC_ON_OFF={on} gives, resp {rresp}")),
+                None => {
+                    let bytes = |d: &[u8]| d[st..(st + 8).min(hi)].iter().map(|b| format!("{b:02x}")).collect::<String>();
+                    self.flag("V4-DEC-1", format!("word {word_addr:#x}: read data not as ECC_ON_OFF={on} gives, resp {rresp}: got {} want {} (window {st}..{hi}, poison {:?}, known {:#x})", bytes(rdata), bytes(&want), w.poison, w.known))
+                }
             }
         }
         if let Some(p) = w.poison {

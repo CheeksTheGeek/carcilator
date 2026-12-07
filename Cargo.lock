@@ -408,6 +408,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "versal-ddr4"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+ "ddr4-dfi",
+ "ddr4-mig",
+ "versal-ddr4",
+ "versal-ddr4-ecc",
+]
+
+[[package]]
 name = "versal-ddr4-ecc"
 version = "0.1.0"
 dependencies = [

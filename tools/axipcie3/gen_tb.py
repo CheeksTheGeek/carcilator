@@ -44,7 +44,9 @@ def main():
             continue
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     L.append('  wire irq0; reg irq0_d = 1\'b0;')
-    L += ["  reg refclk = 1'b0; always #5000 refclk = ~refclk;", '  wire sys_clk_gt = refclk;', "  reg sys_rst_n = 1'b0;", "  initial #100000 sys_rst_n = 1'b1;",
+    L += ["  reg refclk = 1'b0; always #5000 refclk = ~refclk;", '  wire sys_clk_gt = refclk;', "  reg sys_rst_n = 1'b0;", "  integer a3_seed; initial if (!$value$plusargs(\"A3_SEED=%d\", a3_seed)) a3_seed = 0;",
+          "  // +A3_SEED=n moves the release of sys_rst_n against axi_aclk by (n * 937) mod 4001 ps: the reset rules hold at every phase",
+          "  initial begin #(100000 + (a3_seed * 937) % 4001); sys_rst_n = 1'b1; $display(\"A3: sys_rst_n released at %0t\", $time); end",
           f'  initial if (!$test$plusargs("PCIE4_VFIO_SOCK")) begin #({limit_ns}000); $display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end']
     used = {'refclk', 'sys_clk_gt', 'sys_rst_n', 'axi_aclk', 'axi_aresetn', 'axi_ctl_aresetn', 'pci_exp_rxp', 'pci_exp_rxn', 'interrupt_out', 'intx_msi_request',
             'intx_msi_grant', 'msi_enable', 'msi_vector_num', 'msi_vector_width'}

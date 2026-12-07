@@ -1,0 +1,117 @@
+crates/axipcie3/src/chk.rs:181:disable:disable MstBurst	crates/axipcie3/src/chk.rs	181	disable	MstBurst	self.flag(Rule::MstBurst, t, format!("master awburst {} is not INCR", s.m.aw_bur	disable MstBurst	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:174:disable:disable ClkPeriod	crates/axipcie3/src/chk.rs	174	disable	ClkPeriod	self.flag(Rule::ClkPeriod, t, format!("axi_aclk period {} ps, configured {} ps",	disable ClkPeriod	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:180:invert:invert guard@180	crates/axipcie3/src/chk.rs	180	invert	MstBurst	s.m.aw_burst != 1	invert guard@180	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:179:invert:invert guard@179	crates/axipcie3/src/chk.rs	179	invert	MstBurst	s.m.aw_valid && s.m.aw_ready	invert guard@179	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:180:lit:1->2@180:31	crates/axipcie3/src/chk.rs	180	lit	MstBurst	if s.m.aw_burst != 1 {	1->2@180:31	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:180:cmp:!=->==@180:28	crates/axipcie3/src/chk.rs	180	cmp	MstBurst	if s.m.aw_burst != 1 {	!=->==@180:28	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:180:lit:1->0@180:31	crates/axipcie3/src/chk.rs	180	lit	MstBurst	if s.m.aw_burst != 1 {	1->0@180:31	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:187:disable:disable MstBurst	crates/axipcie3/src/chk.rs	187	disable	MstBurst	self.flag(Rule::MstBurst, t, format!("master arburst {} is not INCR", s.m.ar_bur	disable MstBurst	SURVIVED	
+crates/axipcie3/src/chk.rs:179:logic:&&->||@179:24	crates/axipcie3/src/chk.rs	179	logic	MstBurst	if s.m.aw_valid && s.m.aw_ready {	&&->||@179:24	SURVIVED	
+crates/axipcie3/src/chk.rs:186:invert:invert guard@186	crates/axipcie3/src/chk.rs	186	invert	MstBurst	s.m.ar_burst != 1	invert guard@186	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:186:lit:1->2@186:31	crates/axipcie3/src/chk.rs	186	lit	MstBurst	if s.m.ar_burst != 1 {	1->2@186:31	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:186:lit:1->0@186:31	crates/axipcie3/src/chk.rs	186	lit	MstBurst	if s.m.ar_burst != 1 {	1->0@186:31	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:185:invert:invert guard@185	crates/axipcie3/src/chk.rs	185	invert	MstBurst	s.m.ar_valid && s.m.ar_ready	invert guard@185	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:186:cmp:!=->==@186:28	crates/axipcie3/src/chk.rs	186	cmp	MstBurst	if s.m.ar_burst != 1 {	!=->==@186:28	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:185:logic:&&->||@185:24	crates/axipcie3/src/chk.rs	185	logic	MstBurst	if s.m.ar_valid && s.m.ar_ready {	&&->||@185:24	SURVIVED	
+crates/axipcie3/src/chk.rs:208:disable:disable MstStrobe	crates/axipcie3/src/chk.rs	208	disable	MstStrobe	self.flag(Rule::MstStrobe, t, format!("master wstrb {sb:#x} on beat {} (last {})	disable MstStrobe	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:268:logic:&&->||@268:25	crates/axipcie3/src/chk.rs	268	logic	IntOut	if s.ctl.r_valid && s.ctl.r_ready	&&->||@268:25	CFAIL	
+crates/axipcie3/src/chk.rs:269:logic:&&->||@269:12	crates/axipcie3/src/chk.rs	269	logic	IntOut	&& let Some(a) = self.ar.take()	&&->||@269:12	CFAIL	
+crates/axipcie3/src/chk.rs:191:invert:invert guard@191	crates/axipcie3/src/chk.rs	191	invert	MstStrobe	s.m.w_valid && s.m.w_ready	invert guard@191	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:271:disable:disable IntOut	crates/axipcie3/src/chk.rs	271	disable	IntOut	self.flag(Rule::IntOut, t, format!("Interrupt Decode read {:#x} with mask {:#x} 	disable IntOut	SURVIVED	
+crates/axipcie3/src/chk.rs:191:logic:&&->||@191:23	crates/axipcie3/src/chk.rs	191	logic	MstStrobe	if s.m.w_valid && s.m.w_ready {	&&->||@191:23	SURVIVED	
+crates/axipcie3/src/chk.rs:207:invert:invert guard@207	crates/axipcie3/src/chk.rs	207	invert	MstStrobe	!ok	invert guard@207	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:270:logic:&&->||@270:12	crates/axipcie3/src/chk.rs	270	logic	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	&&->||@270:12	CFAIL	
+crates/axipcie3/src/chk.rs:270:lit:0->1@270:67	crates/axipcie3/src/chk.rs	270	lit	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	0->1@270:67	SURVIVED	
+crates/axipcie3/src/chk.rs:270:logic:&&->||@270:36	crates/axipcie3/src/chk.rs	270	logic	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	&&->||@270:36	CFAIL	
+crates/axipcie3/src/chk.rs:270:logic:&&->||@270:69	crates/axipcie3/src/chk.rs	270	logic	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	&&->||@270:69	CFAIL	
+crates/axipcie3/src/chk.rs:270:logic:&&->||@270:81	crates/axipcie3/src/chk.rs	270	logic	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	&&->||@270:81	CFAIL	
+crates/axipcie3/src/chk.rs:270:lit:3->4@270:20	crates/axipcie3/src/chk.rs	270	lit	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	3->4@270:20	SURVIVED	
+crates/axipcie3/src/chk.rs:270:lit:3->2@270:20	crates/axipcie3/src/chk.rs	270	lit	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	3->2@270:20	SURVIVED	
+crates/axipcie3/src/chk.rs:270:cmp:==->!=@270:22	crates/axipcie3/src/chk.rs	270	cmp	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	==->!=@270:22	SURVIVED	
+crates/axipcie3/src/chk.rs:273:invert:invert guard@273	crates/axipcie3/src/chk.rs	273	invert	IntOut	s.interrupt_out && (self.gd || self.mask == 0)	invert guard@273	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:270:cmp:!=->==@270:64	crates/axipcie3/src/chk.rs	270	cmp	IntOut	&& a & !3 == OFF_DECODE && s.ctl.r_data & self.mask != 0 && !self.gd && !s.inter	!=->==@270:64	SURVIVED	
+crates/axipcie3/src/chk.rs:273:logic:&&->||@273:27	crates/axipcie3/src/chk.rs	273	logic	IntOut	if s.interrupt_out && (self.gd || self.mask == 0) {	&&->||@273:27	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:274:disable:disable IntOut	crates/axipcie3/src/chk.rs	274	disable	IntOut	self.flag(Rule::IntOut, t, format!("interrupt_out high with mask {:#x}, global d	disable IntOut	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:273:cmp:==->!=@273:52	crates/axipcie3/src/chk.rs	273	cmp	IntOut	if s.interrupt_out && (self.gd || self.mask == 0) {	==->!=@273:52	SURVIVED	
+crates/axipcie3/src/chk.rs:273:logic:||->&&@273:39	crates/axipcie3/src/chk.rs	273	logic	IntOut	if s.interrupt_out && (self.gd || self.mask == 0) {	||->&&@273:39	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:273:lit:0->1@273:55	crates/axipcie3/src/chk.rs	273	lit	IntOut	if s.interrupt_out && (self.gd || self.mask == 0) {	0->1@273:55	SURVIVED	
+crates/axipcie3/src/chk.rs:280:invert:invert guard@280	crates/axipcie3/src/chk.rs	280	invert	IntxReassert	rise && self.owed_deassert && had_prev	invert guard@280	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:281:disable:disable IntxReassert	crates/axipcie3/src/chk.rs	281	disable	IntxReassert	self.flag(Rule::IntxReassert, t, "intx_msi_request reasserted before the second 	disable IntxReassert	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:280:logic:&&->||@280:20	crates/axipcie3/src/chk.rs	280	logic	IntxReassert	if rise && self.owed_deassert && had_prev {	&&->||@280:20	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:280:logic:&&->||@280:42	crates/axipcie3/src/chk.rs	280	logic	IntxReassert	if rise && self.owed_deassert && had_prev {	&&->||@280:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:277:invert:invert guard@277	crates/axipcie3/src/chk.rs	277	invert	IntxReassert	!s.msi_enable	invert guard@277	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:303:disable:disable MsiPulse	crates/axipcie3/src/chk.rs	303	disable	MsiPulse	self.flag(Rule::MsiPulse, t, "intx_msi_request held for more than one axi_aclk c	disable MsiPulse	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:278:logic:&&->||@278:42	crates/axipcie3/src/chk.rs	278	logic	IntxReassert	let rise = s.intx_msi_request && !p.intx_msi_request;	&&->||@278:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:279:logic:&&->||@279:43	crates/axipcie3/src/chk.rs	279	logic	IntxReassert	let fall = !s.intx_msi_request && p.intx_msi_request;	&&->||@279:43	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:302:invert:invert guard@302	crates/axipcie3/src/chk.rs	302	invert	MsiPulse	s.intx_msi_request && p.intx_msi_request	invert guard@302	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:302:logic:&&->||@302:34	crates/axipcie3/src/chk.rs	302	logic	MsiPulse	if s.intx_msi_request && p.intx_msi_request {	&&->||@302:34	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:301:logic:&&->||@301:42	crates/axipcie3/src/chk.rs	301	logic	MsiPulse	let rise = s.intx_msi_request && !p.intx_msi_request;	&&->||@301:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:308:invert:invert guard@308	crates/axipcie3/src/chk.rs	308	invert	MsiVector	u32::from(s.msi_vector_num) >= vectors	invert guard@308	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:309:disable:disable MsiVector	crates/axipcie3/src/chk.rs	309	disable	MsiVector	self.flag(Rule::MsiVector, t, format!("MSI vector {} with {} enabled", s.msi_vec	disable MsiVector	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:307:lit:1->2@307:30	crates/axipcie3/src/chk.rs	307	lit	MsiVector	let vectors = 1u32 << s.msi_vector_width.min(5);	1->2@307:30	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:308:cmp:>=->>@308:47	crates/axipcie3/src/chk.rs	308	cmp	MsiVector	if u32::from(s.msi_vector_num) >= vectors {	>=->>@308:47	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:307:lit:1->0@307:30	crates/axipcie3/src/chk.rs	307	lit	MsiVector	let vectors = 1u32 << s.msi_vector_width.min(5);	1->0@307:30	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:314:disable:disable MsiGrant	crates/axipcie3/src/chk.rs	314	disable	MsiGrant	self.flag(Rule::MsiGrant, t, "intx_msi_grant with no MSI request outstanding".in	disable MsiGrant	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:305:invert:invert guard@305	crates/axipcie3/src/chk.rs	305	invert	MsiVector	rise	invert guard@305	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:307:lit:5->6@307:61	crates/axipcie3/src/chk.rs	307	lit	MsiVector	let vectors = 1u32 << s.msi_vector_width.min(5);	5->6@307:61	SURVIVED	
+crates/axipcie3/src/chk.rs:307:lit:5->4@307:61	crates/axipcie3/src/chk.rs	307	lit	MsiVector	let vectors = 1u32 << s.msi_vector_width.min(5);	5->4@307:61	SURVIVED	
+crates/axipcie3/src/chk.rs:313:invert:invert guard@313	crates/axipcie3/src/chk.rs	313	invert	MsiGrant	self.msi_out == 0	invert guard@313	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:313:lit:0->1@313:35	crates/axipcie3/src/chk.rs	313	lit	MsiGrant	if self.msi_out == 0 {	0->1@313:35	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:313:cmp:==->!=@313:32	crates/axipcie3/src/chk.rs	313	cmp	MsiGrant	if self.msi_out == 0 {	==->!=@313:32	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:312:invert:invert guard@312	crates/axipcie3/src/chk.rs	312	invert	MsiGrant	s.intx_msi_grant	invert guard@312	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:325:invert:invert guard@325	crates/axipcie3/src/chk.rs	325	invert	MsixSeq	!s.msix_enable || self.msix_busy	invert guard@325	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:326:disable:disable MsixSeq	crates/axipcie3/src/chk.rs	326	disable	MsixSeq	self.flag(Rule::MsixSeq, t, format!("cfg_interrupt_msix_int with enable {} busy 	disable MsixSeq	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:325:logic:||->&&@325:30	crates/axipcie3/src/chk.rs	325	logic	MsixSeq	if !s.msix_enable || self.msix_busy {	||->&&@325:30	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:324:logic:&&->||@324:22	crates/axipcie3/src/chk.rs	324	logic	MsixSeq	if s.msix_int && !p.msix_int {	&&->||@324:22	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:324:invert:invert guard@324	crates/axipcie3/src/chk.rs	324	invert	MsixSeq	s.msix_int && !p.msix_int	invert guard@324	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:332:disable:disable RstAxi	crates/axipcie3/src/chk.rs	332	disable	RstAxi	self.flag(Rule::RstAxi, t, format!("axi_aresetn high with sys_rst_n {} axi_ctl_a	disable RstAxi	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:331:invert:invert guard@331	crates/axipcie3/src/chk.rs	331	invert	RstAxi	s.axi_aresetn && (!s.sys_rst_n || !s.axi_ctl_arese	invert guard@331	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:331:logic:&&->||@331:25	crates/axipcie3/src/chk.rs	331	logic	RstAxi	if s.axi_aresetn && (!s.sys_rst_n || !s.axi_ctl_aresetn) {	&&->||@331:25	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:331:logic:||->&&@331:42	crates/axipcie3/src/chk.rs	331	logic	RstAxi	if s.axi_aresetn && (!s.sys_rst_n || !s.axi_ctl_aresetn) {	||->&&@331:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:339:disable:disable RstCtl	crates/axipcie3/src/chk.rs	339	disable	RstCtl	self.flag(Rule::RstCtl, t, format!("axi_ctl_aresetn deasserted {n} edges after s	disable RstCtl	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:invert:invert guard@338	crates/axipcie3/src/chk.rs	338	invert	RstCtl	s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn	invert guard@338	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:lit:3->2@338:40	crates/axipcie3/src/chk.rs	338	lit	RstCtl	if s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn {	3->2@338:40	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:lit:3->4@338:40	crates/axipcie3/src/chk.rs	338	lit	RstCtl	if s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn {	3->4@338:40	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:logic:&&->||@338:33	crates/axipcie3/src/chk.rs	338	logic	RstCtl	if s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn {	&&->||@338:33	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:cmp:<-><=@338:37	crates/axipcie3/src/chk.rs	338	cmp	RstCtl	if s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn {	<-><=@338:37	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:338:logic:&&->||@338:42	crates/axipcie3/src/chk.rs	338	logic	RstCtl	if s.axi_ctl_aresetn && n < 3 && !p.axi_ctl_aresetn {	&&->||@338:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:336:lit:1000->1001@336:85	crates/axipcie3/src/chk.rs	336	lit	RstCtl	let n = *self.rst_edge.get_or_insert(if !had_prev && s.axi_ctl_aresetn { 1000 } 	1000->1001@336:85	SURVIVED	
+crates/axipcie3/src/chk.rs:336:lit:1000->999@336:85	crates/axipcie3/src/chk.rs	336	lit	RstCtl	let n = *self.rst_edge.get_or_insert(if !had_prev && s.axi_ctl_aresetn { 1000 } 	1000->999@336:85	SURVIVED	
+crates/axipcie3/src/chk.rs:336:lit:0->1@336:99	crates/axipcie3/src/chk.rs	336	lit	RstCtl	let n = *self.rst_edge.get_or_insert(if !had_prev && s.axi_ctl_aresetn { 1000 } 	0->1@336:99	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:334:invert:invert guard@334	crates/axipcie3/src/chk.rs	334	invert	RstCtl	s.sys_rst_n	invert guard@334	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:336:logic:&&->||@336:62	crates/axipcie3/src/chk.rs	336	logic	RstCtl	let n = *self.rst_edge.get_or_insert(if !had_prev && s.axi_ctl_aresetn { 1000 } 	&&->||@336:62	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:342:disable:disable RstCtl	crates/axipcie3/src/chk.rs	342	disable	RstCtl	self.flag(Rule::RstCtl, t, "axi_ctl_aresetn still asserted two axi_aclk cycles a	disable RstCtl	KILLED	reset_two_cycles
+crates/axipcie3/src/chk.rs:341:invert:invert guard@341	crates/axipcie3/src/chk.rs	341	invert	RstCtl	!s.axi_ctl_aresetn && n == 3	invert guard@341	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:341:lit:3->4@341:42	crates/axipcie3/src/chk.rs	341	lit	RstCtl	if !s.axi_ctl_aresetn && n == 3 {	3->4@341:42	KILLED	reset_two_cycles
+crates/axipcie3/src/chk.rs:341:logic:&&->||@341:34	crates/axipcie3/src/chk.rs	341	logic	RstCtl	if !s.axi_ctl_aresetn && n == 3 {	&&->||@341:34	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:341:cmp:==->!=@341:39	crates/axipcie3/src/chk.rs	341	cmp	RstCtl	if !s.axi_ctl_aresetn && n == 3 {	==->!=@341:39	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:341:lit:3->2@341:42	crates/axipcie3/src/chk.rs	341	lit	RstCtl	if !s.axi_ctl_aresetn && n == 3 {	3->2@341:42	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:347:invert:invert guard@347	crates/axipcie3/src/chk.rs	347	invert	RstCtl	s.axi_ctl_aresetn	invert guard@347	KILLED	reset_two_cycles
+crates/axipcie3/src/chk.rs:348:disable:disable RstCtl	crates/axipcie3/src/chk.rs	348	disable	RstCtl	self.flag(Rule::RstCtl, t, "axi_ctl_aresetn deasserted while sys_rst_n is low".i	disable RstCtl	SURVIVED	
+crates/axipcie3/src/chk.rs:363:disable:disable MstSize	crates/axipcie3/src/chk.rs	363	disable	MstSize	self.flag(Rule::MstSize, t, format!("master burst size {size} len {len}: want {f	disable MstSize	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:362:invert:invert guard@362	crates/axipcie3/src/chk.rs	362	invert	MstSize	!ok	invert guard@362	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:lit:2->1@361:54	crates/axipcie3/src/chk.rs	361	lit	MstSize	let ok = size == full || (len == 0 && size == 2);	2->1@361:54	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:lit:0->1@361:41	crates/axipcie3/src/chk.rs	361	lit	MstSize	let ok = size == full || (len == 0 && size == 2);	0->1@361:41	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:cmp:==->!=@361:22	crates/axipcie3/src/chk.rs	361	cmp	MstSize	let ok = size == full || (len == 0 && size == 2);	==->!=@361:22	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:cmp:==->!=@361:38	crates/axipcie3/src/chk.rs	361	cmp	MstSize	let ok = size == full || (len == 0 && size == 2);	==->!=@361:38	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:lit:2->3@361:54	crates/axipcie3/src/chk.rs	361	lit	MstSize	let ok = size == full || (len == 0 && size == 2);	2->3@361:54	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:logic:||->&&@361:30	crates/axipcie3/src/chk.rs	361	logic	MstSize	let ok = size == full || (len == 0 && size == 2);	||->&&@361:30	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:cmp:==->!=@361:51	crates/axipcie3/src/chk.rs	361	cmp	MstSize	let ok = size == full || (len == 0 && size == 2);	==->!=@361:51	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:361:logic:&&->||@361:43	crates/axipcie3/src/chk.rs	361	logic	MstSize	let ok = size == full || (len == 0 && size == 2);	&&->||@361:43	KILLED	mst_size_limits
+crates/axipcie3/src/chk.rs:367:invert:invert guard@367	crates/axipcie3/src/chk.rs	367	invert	MstBoundary	addr & !0xfff != (end - 1) & !0xfff	invert guard@367	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:368:disable:disable MstBoundary	crates/axipcie3/src/chk.rs	368	disable	MstBoundary	self.flag(Rule::MstBoundary, t, format!("master burst {addr:#x}..{end:#x} crosse	disable MstBoundary	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:367:lit:0xfff->4094@367:19	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	0xfff->4094@367:19	SURVIVED	
+crates/axipcie3/src/chk.rs:367:lit:0xfff->4096@367:19	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	0xfff->4096@367:19	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:367:lit:1->2@367:35	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	1->2@367:35	SURVIVED	
+crates/axipcie3/src/chk.rs:367:lit:0xfff->4096@367:41	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	0xfff->4096@367:41	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:366:lit:1->0@366:33	crates/axipcie3/src/chk.rs	366	lit	MstBoundary	let end = (addr & !(sz - 1)) + (u64::from(len) + 1) * sz;	1->0@366:33	SURVIVED	
+crates/axipcie3/src/chk.rs:366:lit:1->2@366:57	crates/axipcie3/src/chk.rs	366	lit	MstBoundary	let end = (addr & !(sz - 1)) + (u64::from(len) + 1) * sz;	1->2@366:57	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:367:lit:1->0@367:35	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	1->0@367:35	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:367:lit:0xfff->4094@367:41	crates/axipcie3/src/chk.rs	367	lit	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	0xfff->4094@367:41	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:367:cmp:!=->==@367:25	crates/axipcie3/src/chk.rs	367	cmp	MstBoundary	if addr & !0xfff != (end - 1) & !0xfff {	!=->==@367:25	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:366:lit:1->2@366:33	crates/axipcie3/src/chk.rs	366	lit	MstBoundary	let end = (addr & !(sz - 1)) + (u64::from(len) + 1) * sz;	1->2@366:33	SURVIVED	
+crates/axipcie3/src/chk.rs:365:lit:1->2@365:17	crates/axipcie3/src/chk.rs	365	lit	MstBoundary	let sz = 1u64 << size.min(7);	1->2@365:17	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:365:lit:1->0@365:17	crates/axipcie3/src/chk.rs	365	lit	MstBoundary	let sz = 1u64 << size.min(7);	1->0@365:17	KILLED	every_fault_is_caught_by_exactly_its_rule
+crates/axipcie3/src/chk.rs:366:lit:1->0@366:57	crates/axipcie3/src/chk.rs	366	lit	MstBoundary	let end = (addr & !(sz - 1)) + (u64::from(len) + 1) * sz;	1->0@366:57	KILLED	mst_boundary_at_limit_and_over mst_burst_types
+crates/axipcie3/src/chk.rs:365:lit:7->6@365:34	crates/axipcie3/src/chk.rs	365	lit	MstBoundary	let sz = 1u64 << size.min(7);	7->6@365:34	SURVIVED	
+crates/axipcie3/src/chk.rs:365:lit:7->8@365:34	crates/axipcie3/src/chk.rs	365	lit	MstBoundary	let sz = 1u64 << size.min(7);	7->8@365:34	SURVIVED	

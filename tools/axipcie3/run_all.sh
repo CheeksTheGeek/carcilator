@@ -16,7 +16,9 @@ CFGS=${*:-64 128 256 512}
 fail=0
 runs=0
 # faults observable at the pins of the E2E bench: model faults (name) and user faults (MISUSE n -> rule)
-FAULTS=${FAULTS:-"ClkPeriod RstCtlEarly RstAxiEarly MstFixed MstNarrow Cross4k StrobeHole BurstFixedOkay MissOkay IntOutUnmasked GlobalDisableIgnored"}
+# (RstAxiEarly, Cross4k and GlobalDisableIgnored are model faults that this bench cannot observe: axi_aresetn follows the link, which trains long after axi_ctl_aresetn;
+#  a PCIe TLP never crosses 4 KB so no master burst does; the user design never sets Global Disable. They are caught by crates/axipcie3 tests/faults.rs.)
+FAULTS=${FAULTS:-"ClkPeriod RstCtlEarly MstFixed MstNarrow StrobeHole BurstFixedOkay MissOkay IntOutUnmasked"}
 run_one() { # <dir> <label> <expected rule or ''> <args...>
   local d=$1 label=$2 want=$3; shift 3
   (cd "$d" && timeout 1800 taskset -c "${CPUS:-1-2}" prlimit --as=$((16 * 1024 * 1024 * 1024)) -- ./obj/Vtb +PCIE4_HOST=xdma_bridge +PCIE4_CHECK +PCIE4_PATH=composed ${EXTRA_RUN:-} "$@" > "run_$label.log" 2>&1)
@@ -53,7 +55,7 @@ for c in $CFGS; do
   run_one "$d" "$c.misuse1" "A3-MSI-1" +MISUSE=1
   run_one "$d" "$c.misuse2" "A3-MSI-2" +MISUSE=2
   for s in ${SEEDS:-}; do
-    run_one "$d" "$c.seed$s" "" +PCIE4_SEED="$s"
+    run_one "$d" "$c.seed$s" "" +A3_SEED="$s"
   done
 done
 echo "axipcie3 E2E: $runs runs, $([ $fail = 0 ] && echo 'ALL PASS' || echo 'FAILURES')"

@@ -203,10 +203,7 @@ impl Foreign for GtsCore {
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
-        let mut o = GtsOut::default();
-        o.rx_beat = Beat { tdata: vec![0; self.abytes], tkeep: 0, tlast: false };
-        o.cold_ack_n = true;
-        o.warm_ack_n = true;
+        let o = GtsOut { rx_beat: Beat { tdata: vec![0; self.abytes], tkeep: 0, tlast: false }, cold_ack_n: true, warm_ack_n: true, ..Default::default() };
         self.drive(io, &o);
     }
 

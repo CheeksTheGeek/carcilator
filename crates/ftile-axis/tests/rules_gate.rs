@@ -138,7 +138,13 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             t.hdr[0] |= 1 << 31; // tx_st_hdr_i[127]
             place(s, 100, false, &[t], M);
         }),
-        ("FT-FR-12", |s, _| s[7].x_tx_ctl = true),
+        ("FT-FR-12", |s, _| {
+            s[7].x_tx_ctl = true;
+            // an unknown valid inside a TLP reads as low: the gap is the unknown's consequence, not a second fault
+            let t = mwr(0x4000, 24);
+            set_tx(s, 100, vec![seg_of(&t, false, 0)]);
+            s[101].x_tx_ctl = true;
+        }),
         ("FT-RD-01", |s, _| {
             s[100].tx_ready = false;
             place(s, 103, false, &[mwr(0x4000, 1)], M);

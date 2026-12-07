@@ -618,7 +618,7 @@ impl Checker {
             if !sg.valid {
                 if state.open.is_some() {
                     // a gap inside a TLP: legal only under backpressure
-                    if !rx && tx_ready_cycle {
+                    if !rx && tx_ready_cycle && !s.x_tx_ctl {
                         self.v("FT-RD-02", format!("tx_st_valid_i[{k}] low inside a TLP in a ready cycle"));
                     } else if rx && rx_all_ready {
                         self.v("FT-FR-05", format!("rx_st_valid_o[{k}] low inside a TLP while rx_st_ready_i is high"));

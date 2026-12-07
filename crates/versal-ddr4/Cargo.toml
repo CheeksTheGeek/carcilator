@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "versal-ddr4"
+description = "Versal Soft DDR4 Memory Controller (PG353) shell core: AXI4 slave with FIXED mapped to INCR, ECC with fault injection, the AXI4-Lite ECC register file wired to the controller, rules, faults and the port monitor"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only fault injection (src/fault.rs); never enable in a normal build.
+fault = ["versal-ddr4-ecc/fault"]
+
+[dependencies]
+ddr4 = { path = "../ddr4" }
+ddr4-dfi = { path = "../ddr4-dfi" }
+ddr4-mig = { path = "../ddr4-mig" }
+versal-ddr4-ecc = { path = "../versal-ddr4-ecc" }
+
+[dev-dependencies]
+versal-ddr4 = { path = ".", features = ["fault"] }

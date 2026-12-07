@@ -31,6 +31,8 @@ rules! {
     CeFirst, "V4-ECC-6", "Tables 40-47 (CE_FFA, CE_FFD, CE_FFE)", "address bits [55:0], ecc_single in [63:56]", "the first correctable error's address, ecc_single, corrected data and ECC are held until CE_STATUS is cleared, which re-arms the capture";
     UeFirst, "V4-ECC-7", "Tables 48-51 (UE_FFA, UE_FFD, UE_FFE)", "address bits [55:0], ecc_multiple in [63:56]", "the first uncorrectable error's address, ecc_multiple, uncorrected data and ECC are held until UE_STATUS is cleared, which re-arms the capture";
     Inject, "V4-ECC-8", "Table 35 note 2", "ECC_TEST = 1", "FI_D* and FI_ECC exist only when the ECC_TEST parameter is 1: write-only, otherwise reserved";
+    FiOff, "V4-ECC-10", "Chapter 5, ECC Enable/Disable", "ECC_ON_OFF = 0", "FI_D0-FI_D3 are not writable while ECC_ON_OFF = 0 (FI_ECC is, as the sentence names the data registers only)";
+    FiClear, "V4-ECC-11", "Tables 56-61 (FI_D*, FI_ECC), Fault Injection", "after the injection", "FI_D and FI_ECC clear themselves after the fault has been injected into the datapath, not before";
     Wide, "V4-ECC-9", "Table 35 note 1, Tables 44-47", "DQ width 72 or 144", "data bits 64-127 (CE_FFD / UE_FFD [127:64], FI_D [127:64]) and the 16-bit ECC field exist only for a 144-bit DQ width";
 }
 
@@ -49,12 +51,15 @@ pub enum Fault {
     UeFirstOverwritten,
     InjectAlwaysThere,
     WideAlwaysThere,
+    FiWritableWhenOff,
+    FiNotCleared,
 }
 
 impl Fault {
     pub const ALL: &'static [Fault] = &[
         Fault::ReservedReadsZero, Fault::StatusSetByWrite, Fault::StatusWritesZeroClear, Fault::IrqIgnoresEnable, Fault::OnOffResetWrong, Fault::OffStillRecords,
         Fault::CntWraps, Fault::CeFirstOverwritten, Fault::CeNotRearmed, Fault::UeFirstOverwritten, Fault::InjectAlwaysThere, Fault::WideAlwaysThere,
+        Fault::FiWritableWhenOff, Fault::FiNotCleared,
     ];
     pub fn rule(self) -> Option<Rule> {
         use Fault::*;
@@ -69,6 +74,8 @@ impl Fault {
             UeFirstOverwritten => Rule::UeFirst,
             InjectAlwaysThere => Rule::Inject,
             WideAlwaysThere => Rule::Wide,
+            FiWritableWhenOff => Rule::FiOff,
+            FiNotCleared => Rule::FiClear,
         })
     }
 }
@@ -138,6 +145,23 @@ impl EccRegs {
         self.ce_status && self.ce_irq || self.ue_status && self.ue_irq
     }
 
+    /// The pending fault injection (FI_D, FI_ECC) the controller XORs into the next write, if any bit is set.
+    pub fn injection(&self) -> Option<([u32; 4], u16)> {
+        if self.fi_d == [0; 4] && self.fi_ecc == 0 {
+            return None;
+        }
+        Some((self.fi_d, self.fi_ecc as u16))
+    }
+
+    /// The controller has applied the injection: the registers clear themselves (V4-ECC-11).
+    pub fn injected(&mut self) {
+        if self.f == Fault::FiNotCleared {
+            return;
+        }
+        self.fi_d = [0; 4];
+        self.fi_ecc = 0;
+    }
+
     /// ECC checking enabled on read.
     pub fn checking(&self) -> bool {
         self.on
@@ -200,6 +224,7 @@ impl EccRegs {
 
     pub fn write(&mut self, off: u32, v: u32) {
         let inject = self.cfg.ecc_test || self.f == Fault::InjectAlwaysThere;
+        let fi_ok = self.on || self.f == Fault::FiWritableWhenOff;
         match off & !3 {
             0x00 => {
                 // write 1 to clear; clearing re-arms the capture of the next error of that kind
@@ -226,10 +251,10 @@ impl EccRegs {
             }
             0x08 => self.on = v & 1 != 0,
             0x0c => self.ce_cnt = v as u8,
-            0x300 if inject => self.fi_d[0] = v,
-            0x304 if inject => self.fi_d[1] = v,
-            0x308 if inject && self.wide() => self.fi_d[2] = v,
-            0x30c if inject && self.wide() => self.fi_d[3] = v,
+            0x300 if inject && fi_ok => self.fi_d[0] = v,
+            0x304 if inject && fi_ok => self.fi_d[1] = v,
+            0x308 if inject && fi_ok && self.wide() => self.fi_d[2] = v,
+            0x30c if inject && fi_ok && self.wide() => self.fi_d[3] = v,
             0x380 if inject => self.fi_ecc = v,
             _ => {}
         }
@@ -352,6 +377,20 @@ pub fn conformance() -> Vec<Rule> {
     r.write(0x308, 9);
     ok &= r.read(0x108) == 0x12 && r.read(0x10c) == 0x13 && r.read(0x180) == 0x10a5 && r.fi_d[2] == 9;
     chk(ok, Rule::Wide);
+    // Chapter 5: FI_D not writable while ECC_ON_OFF = 0; FI registers clear after the injection (and not before)
+    let mut r = on(c72);
+    r.write(0x08, 0);
+    r.write(0x300, 0x1234);
+    r.write(0x304, 0x5678);
+    chk(r.fi_d == [0; 4], Rule::FiOff);
+    let mut r = on(c72);
+    r.write(0x300, 0x1234);
+    r.write(0x380, 0x81);
+    let pending = r.injection();
+    let kept = r.injection();
+    chk(pending == Some(([0x1234, 0, 0, 0], 0x81)) && kept == pending, Rule::FiClear);
+    r.injected();
+    chk(r.injection().is_none() && r.fi_ecc == 0 && r.fi_d == [0; 4], Rule::FiClear);
     bad.sort();
     bad.dedup();
     bad

@@ -1,0 +1,1 @@
+crates/versal-ddr4-ecc/src/lib.rs:150:logic:&&->||@150:31	crates/versal-ddr4-ecc/src/lib.rs	150	logic	ecc	if self.fi_d == [0; 4] && self.fi_ecc == 0 {	&&->||@150:31	KILLED	injection_is_pending_with_either_register_alone

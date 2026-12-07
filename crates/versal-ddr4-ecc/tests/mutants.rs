@@ -68,3 +68,23 @@ fn fault_injection_needs_ecc_test_even_for_a_144_bit_memory() {
     }
     assert_eq!(r.fi_d, [0xffff_ffff, 0xffff_ffff, 0, 0], "words 2 and 3 exist only for 144 bits");
 }
+
+/// V4-ECC-11: an injection is pending when either FI_D or FI_ECC (alone) is set (closes the `&&` -> `||` mutant of `injection()`).
+#[test]
+fn injection_is_pending_with_either_register_alone() {
+    set_fault(Fault::None);
+    let mut r = EccRegs::new(C72);
+    assert_eq!(r.injection(), None);
+    r.write(0x300, 0x40);
+    assert_eq!(r.injection(), Some(([0x40, 0, 0, 0], 0)));
+    r.injected();
+    r.write(0x380, 0x02);
+    assert_eq!(r.injection(), Some(([0; 4], 2)));
+    r.injected();
+    assert_eq!(r.injection(), None);
+    // FI_D is not writable while ECC_ON_OFF = 0 and FI_ECC is
+    r.write(0x08, 0);
+    r.write(0x304, 5);
+    r.write(0x380, 3);
+    assert_eq!(r.injection(), Some(([0; 4], 3)));
+}

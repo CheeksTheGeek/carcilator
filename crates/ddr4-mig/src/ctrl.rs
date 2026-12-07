@@ -86,7 +86,21 @@ struct Req {
     rmw_wr: bool,
 }
 
-type ReadDone = ([u8; WORD], [u8; WORD], u8, u8, u64);
+type ReadDone = ([u8; WORD], [u8; WORD], u8, u8, u64, EccBeat, EccBeat);
+
+/// The first beat of a read with a correctable / uncorrectable error: (data64 as returned, check byte as read from the DRAM).
+pub type EccBeat = Option<(u64, u8)>;
+
+/// An ECC error indication of a read-modify-write's read phase (PG353 "Read-Modify-Write Flow": the error signal is asserted although no data
+/// is returned), waiting for a cycle in which no read data is returned.
+#[derive(Clone, Copy, Debug)]
+struct EccPending {
+    single: u8,
+    multi: u8,
+    addr: u64,
+    ce: EccBeat,
+    ue: EccBeat,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Rmw {
@@ -146,6 +160,16 @@ pub struct Controller {
     rd_inflight: VecDeque<(u64, u64)>,
     rd_acc: Vec<Data>,
     rd_ready: HashMap<u64, ReadDone>,
+    ecc_pending: VecDeque<EccPending>,
+    /// Fault injection (PG353 "Fault Injection"): XOR these data bits (word 0 .. 3 of beat 0) and check bits into the next write's first beat, after the encoding.
+    pub fi: Option<([u32; 4], u16)>,
+    /// Set when `fi` has been bound to a write (its data was accepted: the register file clears FI_D / FI_ECC then).
+    pub fi_done: bool,
+    wdf_fi: HashMap<u64, ([u32; 4], u16)>,
+    /// Beat of the BL8 transfer the injection lands in (0 = the first, PG353; other values are for the fault model).
+    pub fi_beat: usize,
+    /// Fault model: inject before the encoding.
+    pub fi_pre_encode: bool,
     /// A wr_bytes read-modify-write in progress: (write data index, DRAM address, the old word once it has been read, mask).
     rmws: Vec<Rmw>,
     // timing state
@@ -227,6 +251,12 @@ impl Controller {
             rd_inflight: VecDeque::new(),
             rd_acc: Vec::new(),
             rd_ready: HashMap::new(),
+            ecc_pending: VecDeque::new(),
+            fi: None,
+            fi_done: false,
+            wdf_fi: HashMap::new(),
+            fi_beat: 0,
+            fi_pre_encode: false,
             rmws: Vec::new(),
             nr,
             banks: vec![[[b; 4]; 4]; nr],
@@ -528,6 +558,8 @@ impl Controller {
             self.stats.writes += 1;
             let (word, mask) = self.wdf.remove(&q.didx).unwrap();
             let wx = self.wdf_x.remove(&q.didx).unwrap_or([0; WORD]);
+            // the fault injection that was pending when this write's data was accepted (PG353: an XOR in the write datapath after the encoding)
+            let fi = self.wdf_fi.remove(&q.didx);
             for i in 0..self.cfg.dfi.burst_clocks() as usize {
                 let mut d = Data::default();
                 let mut m = 0u32;
@@ -544,8 +576,27 @@ impl Controller {
                         }
                     }
                     if self.cfg.ecc {
+                        if self.fi_pre_encode && i == 0 && b == 0 && let Some((fd, _)) = fi {
+                            // fault model only (V4-INJ-2): the XOR before the encoding, the check bits cover the corrupted data
+                            data64 ^= fd[0] as u64 | (fd[1] as u64) << 32;
+                            for l in 0..8usize {
+                                d.v[Data::idx(0, l)] = (data64 >> (8 * l)) as u8;
+                            }
+                        }
                         d.v[Data::idx(b, 8)] = ecc::encode(data64);
                     }
+                }
+                // PG353 "Fault Injection": an XOR block after the encoding, first data beat of the next write only
+                if i == self.fi_beat / 2
+                    && self.cfg.ecc
+                    && !self.fi_pre_encode
+                    && let Some((fd, fe)) = fi
+                {
+                    let bb = self.fi_beat % 2;
+                    for l in 0..8usize {
+                        d.v[Data::idx(bb, l)] ^= (fd[l / 4] >> (8 * (l % 4))) as u8;
+                    }
+                    d.v[Data::idx(bb, 8)] ^= fe as u8;
                 }
                 self.wr_sched.insert((g + t.tphy_wrlat as i64) as u64 + i as u64, (d, m, 1 << rk));
             }
@@ -635,6 +686,12 @@ impl Controller {
             if app.wdf_wren && app.wdf_end && self.out.wdf_rdy {
                 self.wdf.insert(self.wdf_in, (app.wdf_data, app.wdf_mask));
                 self.wdf_x.insert(self.wdf_in, app.wdf_x);
+                if self.cfg.ecc
+                    && let Some(f) = self.fi.take()
+                {
+                    self.wdf_fi.insert(self.wdf_in, f);
+                    self.fi_done = true;
+                }
                 self.wdf_in += 1;
             }
         }
@@ -647,6 +704,7 @@ impl Controller {
                     let mut word = [0u8; WORD];
                     let mut xw = [0u8; WORD];
                     let (mut single, mut multi) = (0u8, 0u8);
+                    let (mut ce_beat, mut ue_beat): (EccBeat, EccBeat) = (None, None);
                     for (i, d) in self.rd_acc.iter().enumerate() {
                         for b in 0..2usize {
                             let beat = 2 * i + b;
@@ -661,10 +719,16 @@ impl Controller {
                                     ecc::Status::Corrected => {
                                         single |= 1 << beat;
                                         self.stats.ecc_corrected += 1;
+                                        if ce_beat.is_none() {
+                                            ce_beat = Some((if app.correct_en { fixed } else { data64 }, d.v[Data::idx(b, 8)]));
+                                        }
                                     }
                                     ecc::Status::Uncorrectable => {
                                         multi |= 1 << beat;
                                         self.stats.ecc_uncorrectable += 1;
+                                        if ue_beat.is_none() {
+                                            ue_beat = Some((data64, d.v[Data::idx(b, 8)]));
+                                        }
                                     }
                                 }
                                 data64 = if app.correct_en { fixed } else { data64 };
@@ -679,15 +743,18 @@ impl Controller {
                     if let Some((seq, addr)) = self.rd_inflight.pop_front() {
                         if let Some(r) = self.rmws.iter_mut().find(|r| r.read_seq == seq) {
                             r.old = Some(word);
+                            if single != 0 || multi != 0 {
+                                self.ecc_pending.push_back(EccPending { single, multi, addr, ce: ce_beat, ue: ue_beat });
+                            }
                         } else {
-                            self.rd_ready.insert(seq, (word, xw, single, multi, addr));
+                            self.rd_ready.insert(seq, (word, xw, single, multi, addr, ce_beat, ue_beat));
                         }
                     }
                 }
             }
         }
         if let Some(&front) = self.rd_order.front()
-            && let Some((word, xw, s, m, addr)) = self.rd_ready.remove(&front)
+            && let Some((word, xw, s, m, addr, ce, ue)) = self.rd_ready.remove(&front)
         {
             self.rd_order.pop_front();
             out.rd_valid = true;
@@ -699,6 +766,15 @@ impl Controller {
             if s != 0 || m != 0 {
                 out.ecc_err_addr = addr;
             }
+            out.ecc_ce = ce;
+            out.ecc_ue = ue;
+        } else if let Some(p) = self.ecc_pending.pop_front() {
+            // an RMW read phase found errors: the ECC signals are asserted without read data (PG353 "Read-Modify-Write Flow")
+            out.ecc_single = p.single;
+            out.ecc_multiple = p.multi;
+            out.ecc_err_addr = p.addr;
+            out.ecc_ce = p.ce;
+            out.ecc_ue = p.ue;
         }
 
         // --- wr_bytes: merge the old word with the new data under the byte mask, then write it

@@ -9,7 +9,7 @@ Lane state and resume note: `docs/ref/pipe/wip/STATE.md`.
 PIPE 7.1 has three more things they do not: the **SerDes architecture** (PCIe 5.0+ required, USB4 and DisplayPort only), the **modes** USB4, SATA and DisplayPort, and the features
 added since 5.0 (MacCLK lane, deep power management with Restore#, digital near-end loopback, Rx / Tx pair switching, MAC-transmitted LFPS, per-mode power-state tables). `pipe71`
 holds those. It depends only on `periph` (the rule macro), writes its own message-bus framing from Tables 6-9..6-14 (the GPL crate owns the other framing; nothing is copied), and
-contains no GPL code, so a proprietary crate may use it; the two `-carc` foreign modules that attach it to the existing link models inherit their own licence.
+contains no GPL code, so a proprietary crate may use it. **Owner decision needed:** `crates/pcie-pipe-carc` is GPL-3.0-or-later (it links the pcieVhost) and now also links the proprietary `pipe71` (the checker attached to the PCIe Carcilator run), so the PCIe testbench binary is a combined work, fine for internal use and not distributable (PLAN.md section 7); `crates/usb3-pipe-carc` is proprietary and unaffected.
 
 ## Layout
 

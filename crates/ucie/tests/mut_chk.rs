@@ -1349,3 +1349,82 @@ fn a_clock_is_gated_exactly_four_ui_after_its_last_edge() {
     assert!(clock_run(&[100, 102], 300).is_empty(), "one stop");
     assert!(clock_run(&[2, 4, 100, 102], 300).len() == 1, "a burst at the start and one after it: two stops");
 }
+
+/// UC-PR (protocol identifier of a flit against the Finalized Configuration): before any {FinCap.Adapter} the configuration reads as all zero in the report (`chk.rs:2756`).
+#[test]
+fn the_protocol_identifier_report_names_the_finalized_configuration() {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, S_ACTIVE);
+    c.assume_state(1, S_ACTIVE);
+    c.feed_flit(0, &fmt3_flit(3 << 6 | 1, 0));
+    let t: Vec<String> = c.v.iter().map(|v| v.to_string()).collect();
+    assert!(t.iter().any(|x| x.contains("protocol identifier 3 for FinCap 00000000")), "{t:?}");
+}
+
+// ---- Format 2 (68B) flit and PDS headers, driven by header-bit defects of the Rust Adapter (chk.rs 2453, 2488, 2740) ----------------------------------
+
+use ucie::d2d::F2Flt;
+
+/// Two Format 2 Adapters (`retry`: Retry negotiated) with the Rust transmitter of module A defective as `f`; the rule ids of the run.
+fn f2_run(retry: bool, f: F2Flt) -> Vec<&'static str> {
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    let mk = |fl: Option<F2Flt>| {
+        let mut a = nr_adapter(200, 2, retry);
+        a.flt2 = fl;
+        a
+    };
+    l.ada = Some(mk(Some(f)));
+    l.adb = Some(mk(None));
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    for _ in 0..3_000_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done()) && l.a.st == S_ACTIVE && l.t > 50_000 {
+            break;
+        }
+    }
+    chk.rule_ids()
+}
+
+/// 3.3.2, Table 3-3 (UC-AD9): a 68B flit header with Retry has byte 1 bits 7:6 = 00b and Ack / Nak 00b, 01b or 10b; bits 7:6 (one at a time) and the encoding 11b are reported, the Nak
+/// encoding 10b is a legal header field (`chk.rs:2740`).
+#[test]
+fn a_68b_flit_header_with_retry_has_two_zero_bits_and_no_ack_nak_11b() {
+    let ad9 = |a: u8, b: u8| f2_run(true, F2Flt::HdrXor(60, a, b)).contains(&"UC-AD9");
+    assert!(!f2_run(true, F2Flt::HdrXor(60, 0, 0)).contains(&"UC-AD9"), "an untouched header");
+    assert!(ad9(0, 0x40), "byte 1 bit 6");
+    assert!(ad9(0, 0x80), "byte 1 bit 7");
+    // the Ack / Nak field of a payload flit is 00b (explicit sequence number): 11b is the reserved encoding, 01b and 10b are fields of other flits, not of this one
+    assert!(ad9(0, 0x30), "Ack / Nak 11b");
+    assert!(!f2_run(true, F2Flt::HdrXor(60, 0, 0x20)).contains(&"UC-AD9"), "Ack / Nak 10b is an encoding of the field");
+    assert!(!f2_run(true, F2Flt::HdrXor(60, 0, 0x10)).contains(&"UC-AD9"), "Ack / Nak 01b is an encoding of the field");
+}
+
+/// Table 3-2 (UC-AD17): a PDS Flit Header without Retry drives byte 0 bit 4 and byte 1 bit 7; every one of the other bits (byte 0 bits 3:0, byte 1 bits 6:0) is reserved (`chk.rs:2453`).
+#[test]
+fn a_reserved_bit_of_a_pds_header_without_retry_is_ad17() {
+    assert!(!f2_run(false, F2Flt::PdsXor(1, 0, 0)).contains(&"UC-AD17"), "an untouched PDS header");
+    for bit in 0..4 {
+        assert!(f2_run(false, F2Flt::PdsXor(1, 1 << bit, 0)).contains(&"UC-AD17"), "byte 0 bit {bit}");
+    }
+    for bit in 0..7 {
+        assert!(f2_run(false, F2Flt::PdsXor(1, 0, 1 << bit)).contains(&"UC-AD17"), "byte 1 bit {bit}");
+    }
+}
+
+/// 4.5.3.3.2 / 4.5.3.3.3 (UC-TR1, standard package): the clock repair pattern is 128 iterations; a {MBINIT.REPAIRCLK result req} after fewer (here none) is reported at the request, and
+/// the number of bursts counted is in the message (`chk.rs:1972`).
+#[test]
+fn a_clock_pattern_of_the_wrong_length_is_reported_at_the_result_request() {
+    let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, ucie::seq_table::S_MBINIT_REPAIRCLK);
+    c.assume_state(1, ucie::seq_table::S_MBINIT_REPAIRCLK);
+    c.inject(0, "MBINIT.REPAIRCLK init req", 0, 0);
+    c.inject(0, "MBINIT.REPAIRCLK result req", 0, 0);
+    let t: Vec<String> = c.v.iter().filter(|v| v.rule.id() == "UC-TR1").map(|v| v.to_string()).collect();
+    assert_eq!(t.len(), 1, "{:?}", c.rule_ids());
+    assert!(t[0].contains("0 clock repair iterations"), "{}", t[0]);
+}

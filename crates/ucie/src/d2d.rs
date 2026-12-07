@@ -560,6 +560,10 @@ pub enum F2Flt {
     NoPds(u64, u64),
     /// Raw Format: byte 17 of the n-th 64B word is wrong (UC-AD16).
     RawByte(u64),
+    /// The n-th 68B payload flit has the bits `.1` of Flit Header byte 0 and `.2` of byte 1 inverted, valid CRC (the header fields of Tables 3-2 / 3-3 one at a time).
+    HdrXor(u64, u8, u8),
+    /// The n-th PDS token has the bits `.1` of header byte 0 and `.2` of byte 1 inverted (the reserved bits of a PDS Flit Header without Retry, Table 3-2).
+    PdsXor(u64, u8, u8),
 }
 
 /// Defects of the Sequence Number Handshake Phase for the negative tests and fault runs.
@@ -3457,6 +3461,14 @@ impl Adapter {
                 f[66] ^= 1;
                 self.flt2 = None;
             }
+            Some(F2Flt::HdrXor(k, a, b)) if n >= k && !h.is_nop() => {
+                f[0] ^= a;
+                f[1] ^= b;
+                let c = crc16(&f[..66]);
+                f[66] = c as u8;
+                f[67] = (c >> 8) as u8;
+                self.flt2 = None;
+            }
             Some(F2Flt::Hdr(k)) if n >= k && !h.is_nop() => {
                 f[1] = (f[1] & 0x3f) | 0x80;
                 let c = crc16(&f[..66]);
@@ -3485,6 +3497,11 @@ impl Adapter {
         match self.flt2 {
             Some(F2Flt::PdsHdr(n)) if k >= n => {
                 t[0] &= !0x10;
+                self.flt2 = None;
+            }
+            Some(F2Flt::PdsXor(n, a, b)) if k >= n => {
+                t[0] ^= a;
+                t[1] ^= b;
                 self.flt2 = None;
             }
             Some(F2Flt::PdsSeq(n)) if k >= n => {

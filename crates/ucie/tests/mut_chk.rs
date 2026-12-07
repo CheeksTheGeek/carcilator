@@ -110,6 +110,9 @@ use ucie::pins::{Dir, Level};
 use ucie::sb::SbTx;
 use ucie::seq_table::{S_PHYRETRAIN, S_RESET};
 
+/// A scripted change of the pins of module `.1` at tick `.0`.
+type PinTweak = Box<dyn Fn(u64, usize, &mut Dir)>;
+
 /// A checker driven with scripted sideband packets: register reads of one module are requested by its partner and completed with chosen data.
 struct Rig {
     chk: Checker,
@@ -117,7 +120,7 @@ struct Rig {
     st: [u8; 2],
     g: Geometry,
     t: u64,
-    tweak: Option<Box<dyn Fn(u64, usize, &mut Dir)>>,
+    tweak: Option<PinTweak>,
 }
 
 impl Rig {

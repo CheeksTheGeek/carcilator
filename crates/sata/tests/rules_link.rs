@@ -500,3 +500,57 @@ fn l10_receiver_primitives_need_a_frame() {
     send(&mut t, Dir::D2H, &fis(Fis::DmaActivate { pm: 0 }), &Fo::default());
     t.clean();
 }
+
+#[test]
+fn l4_holda_latency_is_ps_exact() {
+    // the HOLDP of the receiver at t0, the HOLDAP of the sender `d` ps later: 24 Dword times at Gen3 (24 x 6 667 ps = 160 008 ps) is fine, one ps more is not
+    for (speed, lat) in [(Speed::G3, 24u64), (Speed::G2, 20), (Speed::G1, 20)] {
+        let limit = lat * speed.dword_ps();
+        for (d, bad) in [(limit - 1, false), (limit, false), (limit + 1, true)] {
+            let mut c = Checker::new(CheckCfg::default());
+            c.tx(Dir::H2D, 0, Tx::Link(speed));
+            c.tx(Dir::D2H, 0, Tx::Link(speed));
+            let dw = speed.dword_ps();
+            let mut t = 1000;
+            for _ in 0..20 {
+                c.dword(Dir::H2D, t, Prim::Sync.dword());
+                c.dword(Dir::D2H, t, Prim::Sync.dword());
+                t += dw;
+            }
+            // X_RDYP, R_RDYP, SOFP, data
+            c.dword(Dir::H2D, t, Prim::XRdy.dword());
+            c.dword(Dir::D2H, t, Prim::Sync.dword());
+            t += dw;
+            c.dword(Dir::H2D, t, Prim::XRdy.dword());
+            c.dword(Dir::D2H, t, Prim::RRdy.dword());
+            t += dw;
+            c.dword(Dir::H2D, t, Prim::Sof.dword());
+            c.dword(Dir::D2H, t, Prim::RRdy.dword());
+            t += dw;
+            let t0 = t;
+            c.dword(Dir::H2D, t, Dword::data(1));
+            c.dword(Dir::D2H, t, Prim::Hold.dword());
+            // data every Dword time, the HOLDAP at t0 + d
+            let mut k = 1;
+            loop {
+                let tk = t0 + k * dw;
+                if tk > t0 + d {
+                    break;
+                }
+                if tk == t0 + d {
+                    break;
+                }
+                c.dword(Dir::H2D, tk, Dword::data(1));
+                c.dword(Dir::D2H, tk, Prim::RIp.dword());
+                k += 1;
+            }
+            c.dword(Dir::H2D, t0 + d, Prim::HoldA.dword());
+            c.dword(Dir::D2H, t0 + d, Prim::RIp.dword());
+            let ids: Vec<_> = c.ids().into_iter().filter(|i| *i == "SATA-L4").collect();
+            assert_eq!(!ids.is_empty(), bad, "{speed:?} d {d}: {:#?}", c.violations);
+            if bad {
+                assert_eq!(c.violations.iter().find(|v| v.rule == Rule::HoldaLatency).unwrap().t, t0);
+            }
+        }
+    }
+}

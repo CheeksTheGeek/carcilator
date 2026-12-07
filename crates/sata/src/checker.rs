@@ -248,12 +248,6 @@ pub struct Checker {
     pub bad_crc_frames: u64,
 }
 
-macro_rules! viol {
-    ($s:expr, $rule:expr, $t:expr, $($arg:tt)*) => {
-        $s.report($rule, $t, format!($($arg)*))
-    };
-}
-
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         Checker {
@@ -301,7 +295,7 @@ impl Checker {
         self.close_signal(i, t0);
         let len = t1 - t0;
         if len < lim("burst_min", BURST_MIN as i64) as Ps || len > lim("burst_max", BURST_MAX as i64) as Ps {
-            viol!(self, Rule::BurstLength, t0, "{dir:?} burst of {len} ps");
+            self.report(Rule::BurstLength, t0, format!("{dir:?} burst of {len} ps"));
         }
         if let Some(s) = &mut self.d[i].sig {
             let gap = t0 - s.last_end;
@@ -324,12 +318,12 @@ impl Checker {
         match kind {
             Oob::ResetInit => {
                 if gap < lim("reset_gap_min", RESET_GAP_MIN as i64) as Ps || gap > lim("reset_gap_max", RESET_GAP_MAX as i64) as Ps {
-                    viol!(self, Rule::ResetGap, t, "{dir:?} COMRESET/COMINIT gap {gap} ps");
+                    self.report(Rule::ResetGap, t, format!("{dir:?} COMRESET/COMINIT gap {gap} ps"));
                 }
             }
             Oob::ComWake => {
                 if gap < lim("wake_gap_min", WAKE_GAP_MIN as i64) as Ps || gap > lim("wake_gap_max", WAKE_GAP_MAX as i64) as Ps {
-                    viol!(self, Rule::WakeGap, t, "{dir:?} COMWAKE gap {gap} ps");
+                    self.report(Rule::WakeGap, t, format!("{dir:?} COMWAKE gap {gap} ps"));
                 }
             }
         }
@@ -349,7 +343,7 @@ impl Checker {
             let dir = if i == 0 { Dir::H2D } else { Dir::D2H };
             let kind = if s.gaps == 0 { Oob::ResetInit } else { s.kind };
             if s.n < SIGNAL_BURSTS || (kind == Oob::ResetInit && i == 0 && s.n % SIGNAL_BURSTS != 0) {
-                viol!(self, Rule::SignalBursts, s.first, "{dir:?} OOB signal of {} bursts", s.n);
+                self.report(Rule::SignalBursts, s.first, format!("{dir:?} OOB signal of {} bursts", s.n));
             }
             self.d[i].last_sig_kind = Some(kind);
             self.d[i].last_sig_end = Some(s.last_end);
@@ -367,7 +361,7 @@ impl Checker {
                     let limit = if slumber { SLUMBER_EXIT_MAX } else { PARTIAL_EXIT_MAX };
                     let lim_v = lim(if slumber { "slumber_exit" } else { "partial_exit" }, limit as i64) as Ps;
                     if t0 - ta > lim_v {
-                        viol!(self, if slumber { Rule::SlumberExit } else { Rule::PartialExit }, t0, "answer after {} ps", t0 - ta);
+                        self.report(if slumber { Rule::SlumberExit } else { Rule::PartialExit }, t0, format!("answer after {} ps", t0 - ta));
                     }
                     self.cx.pm_state = None;
                     self.cx.wake_t0 = None;
@@ -377,7 +371,7 @@ impl Checker {
             }
         }
         if self.devslp.is_some() && dir == Dir::H2D && t0 > self.devslp.unwrap() + lim("dmdt", DMDT as i64) as Ps {
-            viol!(self, Rule::DevslpHostQuiet, t0, "OOB from the host while DEVSLP is asserted");
+            self.report(Rule::DevslpHostQuiet, t0, "OOB from the host while DEVSLP is asserted".to_string());
         }
     }
 
@@ -388,7 +382,7 @@ impl Checker {
                 // the host restarting the power-on sequence (HP6 2): not before 873.8 us after COMWAKE was negated
                 if let (Some(w), false) = (self.dev_wake_negate, self.cfg.explicit_resets) {
                     if !self.cfg.rsn && s.first < w + lim("host_align_wait", HOST_ALIGN_WAIT as i64) as Ps && s.first > w {
-                        viol!(self, Rule::HostAlignWait, s.first, "COMRESET {} ps after the device COMWAKE negated", s.first - w);
+                        self.report(Rule::HostAlignWait, s.first, format!("COMRESET {} ps after the device COMWAKE negated", s.first - w));
                     }
                 }
                 self.dev_wake_negate = None;
@@ -403,7 +397,7 @@ impl Checker {
             (Dir::D2H, Oob::ResetInit) => {
                 if let Some(dl) = self.cominit_deadline.take() {
                     if s.first > dl {
-                        viol!(self, Rule::ComInitResponse, s.first, "COMINIT {} ps after the COMRESET", s.first - dl);
+                        self.report(Rule::ComInitResponse, s.first, format!("COMINIT {} ps after the COMRESET", s.first - dl));
                     }
                 }
             }
@@ -457,7 +451,7 @@ impl Checker {
                     if let Some((a, e, s)) = self.align_ended.take() {
                         let dwell = e - a;
                         if n < s && dwell < lim("align_dwell", ALIGN_DWELL as i64) as Ps {
-                            viol!(self, Rule::AlignDwell, a, "ALIGNP at {s:?} for {dwell} ps");
+                            self.report(Rule::AlignDwell, a, format!("ALIGNP at {s:?} for {dwell} ps"));
                         }
                     }
                     self.on_align_start(t, n, prev);
@@ -474,7 +468,7 @@ impl Checker {
                     if t >= w {
                         let lim_t = w + lim("host_d102", HOST_D102_START_MAX as i64) as Ps;
                         if t > lim_t {
-                            viol!(self, Rule::HostD102Start, t, "D10.2 {} ps after COMWAKE negated", t - w);
+                            self.report(Rule::HostD102Start, t, format!("D10.2 {} ps after COMWAKE negated", t - w));
                         }
                     }
                 }
@@ -487,14 +481,14 @@ impl Checker {
                     match k {
                         Oob::ResetInit => {
                             if t - e < lim("idle_after_reset", IDLE_AFTER_RESET as i64) as Ps {
-                                viol!(self, Rule::IdleAfterReset, t, "{dir:?} active {} ps after the last COMRESET burst", t - e);
+                                self.report(Rule::IdleAfterReset, t, format!("{dir:?} active {} ps after the last COMRESET burst", t - e));
                             }
                         }
                         Oob::ComWake => {
                             if t - e < lim("idle_after_wake", IDLE_AFTER_WAKE as i64) as Ps {
-                                viol!(self, Rule::IdleAfterWake, t, "{dir:?} active {} ps after the last COMWAKE burst", t - e);
+                                self.report(Rule::IdleAfterWake, t, format!("{dir:?} active {} ps after the last COMWAKE burst", t - e));
                             } else if dir == Dir::D2H && t - e > lim("wake_idle_max", WAKE_IDLE_DEVICE_MAX as i64) as Ps {
-                                viol!(self, Rule::DeviceWakeIdle, t, "device idle {} ps after COMWAKE", t - e);
+                                self.report(Rule::DeviceWakeIdle, t, format!("device idle {} ps after COMWAKE", t - e));
                             }
                         }
                     }
@@ -531,7 +525,7 @@ impl Checker {
         if dir == Dir::H2D && !matches!(sig, Tx::Idle | Tx::Burst) && prev != sig {
             if let Some(a) = self.devslp {
                 if t > a + lim("dmdt", DMDT as i64) as Ps {
-                    viol!(self, Rule::DevslpHostQuiet, t, "host transmits while DEVSLP is asserted");
+                    self.report(Rule::DevslpHostQuiet, t, "host transmits while DEVSLP is asserted".to_string());
                 }
             }
         }
@@ -550,12 +544,12 @@ impl Checker {
         if let Some(l) = last {
             // within one negotiation the device only steps down, one speed at a time
             if s >= l || l.lower() != Some(s) {
-                viol!(self, Rule::SpeedOrder, t, "ALIGNP at {s:?} after {l:?}");
+                self.report(Rule::SpeedOrder, t, format!("ALIGNP at {s:?} after {l:?}"));
             }
         }
         if let (Some(neg), true) = (self.cx.neg_speed, self.cx.post_wake) {
             if s != neg && matches!(prev, Tx::Idle | Tx::Burst) {
-                viol!(self, Rule::WakeSpeed, t, "ALIGNP at {s:?} after wake, negotiated {neg:?}");
+                self.report(Rule::WakeSpeed, t, format!("ALIGNP at {s:?} after wake, negotiated {neg:?}"));
             }
         }
         self.d[1].align_seen_speed = Some(s);
@@ -569,7 +563,7 @@ impl Checker {
             self.devslp = Some(t);
         } else if let Some(a) = self.devslp.take() {
             if t - a < lim("mdat", MDAT as i64) as Ps {
-                viol!(self, Rule::DevslpMinAssert, t, "DEVSLP asserted {} ps", t - a);
+                self.report(Rule::DevslpMinAssert, t, format!("DEVSLP asserted {} ps", t - a));
             }
         }
     }
@@ -601,7 +595,7 @@ impl Checker {
         self.d[i].dec = dec;
         self.d[i].dec_fresh = false;
         if let Some(x) = e {
-            viol!(self, Rule::CodeValid, t, "{dir:?} Dword {chars:03X?}: {x:?}");
+            self.report(Rule::CodeValid, t, format!("{dir:?} Dword {chars:03X?}: {x:?}"));
         }
         self.dword_decoded(dir, t, w, e.is_some());
     }
@@ -622,7 +616,7 @@ impl Checker {
         match rx {
             Rx::Bad => {
                 if !had_err {
-                    viol!(self, Rule::ControlPlacement, t, "{dir:?} Dword {:08X} k={:X}", w.v, w.k);
+                    self.report(Rule::ControlPlacement, t, format!("{dir:?} Dword {:08X} k={:X}", w.v, w.k));
                 }
                 self.d[i].align_run = 0;
             }
@@ -638,7 +632,7 @@ impl Checker {
             let r = self.d[i].align_run;
             self.d[i].align_run = 0;
             if r % 2 == 1 {
-                viol!(self, Rule::AlignPair, t, "{dir:?} {r} consecutive ALIGNP");
+                self.report(Rule::AlignPair, t, format!("{dir:?} {r} consecutive ALIGNP"));
             }
             self.d[i].pairs_seen = true;
         }
@@ -646,7 +640,7 @@ impl Checker {
         if self.d[i].pairs_seen || self.d[i].nonalign_up > 1 {
             self.d[i].since_pair += 1;
             if self.d[i].since_pair > lim("align_interval", 254) as u32 && self.d[i].tx_is_link() {
-                viol!(self, Rule::AlignInterval, t, "{dir:?} {} Dwords without ALIGNP", self.d[i].since_pair);
+                self.report(Rule::AlignInterval, t, format!("{dir:?} {} Dwords without ALIGNP", self.d[i].since_pair));
                 self.d[i].since_pair = 0;
             }
         }
@@ -674,7 +668,7 @@ impl Checker {
                 if t > t0 + lim("hold_latency", limit as i64) as Ps {
                     self.d[o].hold_open = None;
                     let dir = if o == 0 { Dir::H2D } else { Dir::D2H };
-                    viol!(self, Rule::HoldaLatency, t0, "no HOLDAP for the HOLDP of {dir:?} within {limit} ps");
+                    self.report(Rule::HoldaLatency, t0, format!("no HOLDAP for the HOLDP of {dir:?} within {limit} ps"));
                 }
             }
         }
@@ -686,7 +680,7 @@ impl Checker {
         if let Some(n) = self.d[i].escape_at {
             if self.d[i].idx > n + grace {
                 let dir = if i == 0 { Dir::H2D } else { Dir::D2H };
-                viol!(self, Rule::SyncEscape, t, "{dir:?} {what} after the SYNCP escape of the other end");
+                self.report(Rule::SyncEscape, t, format!("{dir:?} {what} after the SYNCP escape of the other end"));
                 self.d[i].escape_at = None;
             }
         }
@@ -706,7 +700,7 @@ impl Checker {
                 self.d[i].frame.push(v ^ s);
             }
             _ => {
-                viol!(self, Rule::DataInFrame, t, "{dir:?} data Dword {v:08X} outside a frame");
+                self.report(Rule::DataInFrame, t, format!("{dir:?} data Dword {v:08X} outside a frame"));
             }
         }
     }
@@ -719,11 +713,11 @@ impl Checker {
         if p == Prim::Cont {
             let d = &self.d[i];
             if !d.last_prim.map(|x| x.contable()).unwrap_or(false) {
-                viol!(self, Rule::ContPrimitive, t, "{dir:?} CONTP after {:?}", d.last_prim);
+                self.report(Rule::ContPrimitive, t, format!("{dir:?} CONTP after {:?}", d.last_prim));
             } else if d.prim_run < lim("cont_repeat", 2) as u32 {
-                viol!(self, Rule::ContRepeat, t, "{dir:?} CONTP after {} primitive(s)", d.prim_run);
+                self.report(Rule::ContRepeat, t, format!("{dir:?} CONTP after {} primitive(s)", d.prim_run));
             } else if d.nonalign_up <= lim("cont_startup", 10) as u32 {
-                viol!(self, Rule::ContStartup, t, "{dir:?} CONTP after {} Dwords of link", d.nonalign_up);
+                self.report(Rule::ContStartup, t, format!("{dir:?} CONTP after {} Dwords of link", d.nonalign_up));
             }
             self.d[i].cont = true;
             // CONTP continues the previous primitive: treat the repeats as that primitive for the handshakes below
@@ -763,7 +757,7 @@ impl Checker {
             if p == Prim::Sync {
                 self.d[i].status_seen_at = None;
             } else if self.d[i].idx > n + grace && matches!(p, Prim::Wtrm | Prim::Eof | Prim::Sof) && !self.d[i].l8_done {
-                viol!(self, Rule::SyncAfterStatus, t, "{dir:?} {:?} after R_OKP / R_ERRP", p);
+                self.report(Rule::SyncAfterStatus, t, format!("{dir:?} {:?} after R_OKP / R_ERRP", p));
                 self.d[i].l8_done = true;
             }
         }
@@ -783,10 +777,10 @@ impl Checker {
                 match self.d[i].ph {
                     Ph::XRdy => {
                         if !self.d[i].rrdy_seen {
-                            viol!(self, Rule::SofAfterRdy, t, "{dir:?} SOFP before R_RDYP");
+                            self.report(Rule::SofAfterRdy, t, format!("{dir:?} SOFP before R_RDYP"));
                         }
                     }
-                    Ph::Idle => viol!(self, Rule::XrdyFirst, t, "{dir:?} SOFP without X_RDYP"),
+                    Ph::Idle => self.report(Rule::XrdyFirst, t, format!("{dir:?} SOFP without X_RDYP")),
                     _ => {}
                 }
                 self.d[i].ph = Ph::Frame;
@@ -800,21 +794,21 @@ impl Checker {
                 if self.d[i].ph == Ph::Frame {
                     self.end_frame(dir, t);
                 } else {
-                    viol!(self, Rule::FrameShape, t, "{dir:?} EOFP outside a frame");
+                    self.report(Rule::FrameShape, t, format!("{dir:?} EOFP outside a frame"));
                 }
             }
             Prim::Wtrm => {
                 if self.d[i].ph != Ph::AfterEof && self.d[i].status_seen_at.is_none() {
-                    viol!(self, Rule::WtrmAfterEof, t, "{dir:?} WTRMP outside the status wait of a frame");
+                    self.report(Rule::WtrmAfterEof, t, format!("{dir:?} WTRMP outside the status wait of a frame"));
                 }
             }
             Prim::ROk | Prim::RErr => {
                 if !self.d[o].ctx_open && self.d[o].frames_started == 0 && self.d[o].idx > grace {
-                    viol!(self, Rule::IdleSync, t, "{dir:?} {:?} while the other end has no frame", p);
+                    self.report(Rule::IdleSync, t, format!("{dir:?} {:?} while the other end has no frame", p));
                 }
                 if self.d[o].ph == Ph::AfterEof {
                     if p == Prim::ROk && !self.d[o].crc_good {
-                        viol!(self, Rule::StatusMatchesCrc, t, "{dir:?} R_OKP for a frame with a bad CRC");
+                        self.report(Rule::StatusMatchesCrc, t, format!("{dir:?} R_OKP for a frame with a bad CRC"));
                     }
                     self.d[o].status_seen_at = Some(self.d[o].idx);
                     self.d[o].l8_done = false;
@@ -830,7 +824,7 @@ impl Checker {
                 if idle_peer {
                     // the frame of the other end ended more than the grace ago
                     if self.d[o].idx > self.d[o].frame_end_idx + grace {
-                        viol!(self, Rule::IdleSync, t, "{dir:?} {:?} while the other end has no frame", p);
+                        self.report(Rule::IdleSync, t, format!("{dir:?} {:?} while the other end has no frame", p));
                     }
                 }
             }
@@ -847,7 +841,7 @@ impl Checker {
                 }
                 if self.d[i].ph == Ph::AfterEof && self.d[i].status_seen_at.is_none() && self.d[o].last_prim != Some(Prim::Sync) {
                     // LT8:1, LT9:4: the sender waits for the status with WTRMP
-                    viol!(self, Rule::WtrmAfterEof, t, "{dir:?} SYNCP after EOFP before R_OKP / R_ERRP");
+                    self.report(Rule::WtrmAfterEof, t, format!("{dir:?} SYNCP after EOFP before R_OKP / R_ERRP"));
                 }
                 if self.d[i].ph == Ph::XRdy || self.d[i].ph == Ph::AfterEof {
                     self.d[i].ph = Ph::Idle;
@@ -861,7 +855,7 @@ impl Checker {
                 self.cx.pmreq_from = Some(i);
                 self.cx.pm_kind = Some(p == Prim::PmReqS);
                 if dir == Dir::H2D && !self.cx.sig_seen && self.cx.sig_expected {
-                    viol!(self, Rule::PmAfterReset, t, "{:?} before the device signature", p);
+                    self.report(Rule::PmAfterReset, t, format!("{:?} before the device signature", p));
                 }
             }
             Prim::PmAck => {
@@ -869,7 +863,7 @@ impl Checker {
                     self.d[i].pmack_run_open = true;
                     self.d[i].pmack_run = 0;
                     if !self.cfg.pm_accept {
-                        viol!(self, Rule::PmNakDeny, t, "{dir:?} PMACKP although power management requests are not accepted");
+                        self.report(Rule::PmNakDeny, t, format!("{dir:?} PMACKP although power management requests are not accepted"));
                     }
                 }
                 self.d[i].pmack_run += 1;
@@ -897,7 +891,7 @@ impl Checker {
         if let Some(t0) = self.d[o].hold_open.take() {
             let limit = u64::from(self.d[di(dir)].speed.hold_latency()) * self.dword_ps(di(dir));
             if t > t0 + lim("hold_latency", limit as i64) as Ps {
-                viol!(self, Rule::HoldaLatency, t0, "HOLDAP after {} ps", t - t0);
+                self.report(Rule::HoldaLatency, t0, format!("HOLDAP after {} ps", t - t0));
             }
         }
     }
@@ -908,7 +902,7 @@ impl Checker {
         self.d[i].pmack_run_open = false;
         // the CONTP junk counts as the repeated primitive: a run is the PMACKP Dwords of the wire; count what the checker saw
         if n < lim("pmack_min", 4) as u32 || n > lim("pmack_max", 16) as u32 {
-            viol!(self, Rule::PmAckCount, t, "{dir:?} {n} PMACKP primitives");
+            self.report(Rule::PmAckCount, t, format!("{dir:?} {n} PMACKP primitives"));
         }
         // both ends go quiet: Partial / Slumber
         let slumber = self.cx.pm_kind.unwrap_or(false);
@@ -925,10 +919,10 @@ impl Checker {
         self.d[1].hold_open = None;
         let n = fr.len();
         if n > lim("frame_len", 2064) as usize {
-            viol!(self, Rule::FrameLength, t, "{dir:?} frame of {n} Dwords");
+            self.report(Rule::FrameLength, t, format!("{dir:?} frame of {n} Dwords"));
         }
         if n < 2 {
-            viol!(self, Rule::FrameShape, t, "{dir:?} frame of {n} Dword(s)");
+            self.report(Rule::FrameShape, t, format!("{dir:?} frame of {n} Dword(s)"));
             self.d[i].crc_good = false;
             return;
         }
@@ -938,7 +932,7 @@ impl Checker {
         if !ok {
             self.bad_crc_frames += 1;
             if !self.cfg.inject_crc {
-                viol!(self, Rule::FrameCrc, t, "{dir:?} CRC {:08X}, expected {:08X}", fr[n - 1], crc);
+                self.report(Rule::FrameCrc, t, format!("{dir:?} CRC {:08X}, expected {:08X}", fr[n - 1], crc));
             }
             // a Data FIS of the host with a CRC error is answered by an error status of the device (10.5.3)
             if dir == Dir::H2D && fr[0] as u8 == T_DATA {
@@ -961,7 +955,7 @@ impl Checker {
         }
         if let (Some(dl), true) = (self.cominit_deadline, self.cfg.device_present) {
             if t > dl {
-                viol!(self, Rule::ComInitResponse, dl, "no COMINIT within 10 ms of the COMRESET");
+                self.report(Rule::ComInitResponse, dl, "no COMINIT within 10 ms of the COMRESET".to_string());
             }
         }
         self.deadlines(t + 1_000_000_000);
@@ -999,7 +993,7 @@ impl Checker {
                 Issue::BistMode => Rule::BistModes,
                 Issue::DataLength => Rule::DataFisSize,
             };
-            viol!(self, r, t, "{dir:?} FIS {:02X}: {iss:?}", f[0] as u8);
+            self.report(r, t, format!("{dir:?} FIS {:02X}: {iss:?}", f[0] as u8));
         }
         let Some(fis) = Fis::parse(f) else { return };
         // the receiver ignores reserved fields (10.5.4) but rejects every other layout defect: no context follows from those
@@ -1010,7 +1004,7 @@ impl Checker {
         // a frame the host had started before the DMA Setup ended is in flight and not held against it
         let sof = self.d[di(dir)].t_sof;
         if dir == Dir::H2D && self.cx.fpdma_left > 0 && !self.cx.ncq_err && !matches!(fis, Fis::Data { .. }) && sof > self.cx.fpdma_t {
-            viol!(self, Rule::FpdmaAtomic, t, "host FIS {:02X} (SOFP at {sof} ps) during a first-party DMA data phase ({} bytes left of the setup at {} ps)", f[0] as u8, self.cx.fpdma_left, self.cx.fpdma_t);
+            self.report(Rule::FpdmaAtomic, t, format!("host FIS {:02X} (SOFP at {sof} ps) during a first-party DMA data phase ({} bytes left of the setup at {} ps)", f[0] as u8, self.cx.fpdma_left, self.cx.fpdma_t));
         }
         match (dir, fis) {
             (Dir::H2D, Fis::RegH2D(r)) => self.on_reg_h2d(t, r),
@@ -1053,10 +1047,10 @@ impl Checker {
             return;
         }
         if self.cx.shadow_busy && r.command != op::DEVICE_RESET && !self.cx.sig_expected {
-            viol!(self, Rule::CommandWhileBusy, t, "command {:02X} while BSY / DRQ is set", r.command);
+            self.report(Rule::CommandWhileBusy, t, format!("command {:02X} while BSY / DRQ is set", r.command));
         }
         if self.cx.ncq_err && !matches!(r.command, op::READ_LOG_EXT | op::READ_LOG_DMA_EXT) {
-            viol!(self, Rule::NcqErrorFlow, t, "command {:02X} before the NCQ error log was read", r.command);
+            self.report(Rule::NcqErrorFlow, t, format!("command {:02X} before the NCQ error log was read", r.command));
         }
         if matches!(r.command, op::READ_LOG_EXT | op::READ_LOG_DMA_EXT) {
             self.cx.ncq_err = false;
@@ -1065,7 +1059,7 @@ impl Checker {
             op::READ_FPDMA | op::WRITE_FPDMA => {
                 let tag = ((r.count & 0xFF) >> 3) as u32;
                 if tag >= lim("ncq_depth", i64::from(self.cx.depth)) as u32 || self.cx.ncq >> tag & 1 == 1 {
-                    viol!(self, Rule::NcqTag, t, "TAG {tag}, outstanding {:08X}", self.cx.ncq);
+                    self.report(Rule::NcqTag, t, format!("TAG {tag}, outstanding {:08X}", self.cx.ncq));
                 }
                 self.cx.ncq |= 1 << (tag & 31);
                 if r.command == op::WRITE_FPDMA {
@@ -1081,7 +1075,7 @@ impl Checker {
                     let f = r.features & 0xFF;
                     let code = r.count & 0xFF;
                     if (f == 0x10 || f == 0x90) && !(1..=0x0A).contains(&(code as i64 + lim("setfeat_zero", 0))) {
-                        viol!(self, Rule::SetFeaturesCode, t, "SET FEATURES {f:02X} Count {code:02X}");
+                        self.report(Rule::SetFeaturesCode, t, format!("SET FEATURES {f:02X} Count {code:02X}"));
                     }
                     if f == 0x10 || f == 0x90 {
                         match code {
@@ -1112,7 +1106,7 @@ impl Checker {
 
     fn on_reg_d2h(&mut self, t: Ps, r: RegD2H) {
         if self.cx.srst == 1 {
-            viol!(self, Rule::SoftResetFlow, t, "Register FIS while SRST is asserted");
+            self.report(Rule::SoftResetFlow, t, "Register FIS while SRST is asserted".to_string());
             return;
         }
         if self.cx.sig_expected {
@@ -1126,7 +1120,7 @@ impl Checker {
         if self.cx.crc_bad_h2d_data {
             self.cx.crc_bad_h2d_data = false;
             if r.status & st::ERR == 0 || r.status & (st::BSY | st::DRQ) != 0 || r.error & 0x04 == 0 {
-                viol!(self, Rule::CrcErrorStatus, t, "status {:02X} error {:02X} after a Data FIS CRC error", r.status, r.error);
+                self.report(Rule::CrcErrorStatus, t, format!("status {:02X} error {:02X} after a Data FIS CRC error", r.status, r.error));
             }
             self.cx.shadow_busy = false;
             self.cx.cmd = None;
@@ -1143,7 +1137,7 @@ impl Checker {
                 return;
             }
             if r.status & (st::BSY | st::DRQ) != 0 || r.i {
-                viol!(self, Rule::NcqIssueAck, t, "status {:02X} I {}", r.status, r.i);
+                self.report(Rule::NcqIssueAck, t, format!("status {:02X} I {}", r.status, r.i));
             }
             self.cx.shadow_busy = r.status & (st::BSY | st::DRQ) != 0;
             return;
@@ -1157,7 +1151,7 @@ impl Checker {
         match cmd.command {
             c if non_data_command(c) => {
                 if bad && r.status & st::ERR == 0 || (bad && c != op::EXEC_DIAG) {
-                    viol!(self, Rule::NonDataStatus, t, "I {} status {:02X}", r.i, r.status);
+                    self.report(Rule::NonDataStatus, t, format!("I {} status {:02X}", r.i, r.status));
                 }
                 if c == op::EXEC_DIAG {
                     self.check_signature(t, &r);
@@ -1165,17 +1159,17 @@ impl Checker {
             }
             op::READ_DMA_EXT => {
                 if bad {
-                    viol!(self, Rule::DmaInStatus, t, "I {} status {:02X}", r.i, r.status);
+                    self.report(Rule::DmaInStatus, t, format!("I {} status {:02X}", r.i, r.status));
                 }
             }
             op::WRITE_DMA_EXT => {
                 if bad {
-                    viol!(self, Rule::DmaOutStatus, t, "I {} status {:02X}", r.i, r.status);
+                    self.report(Rule::DmaOutStatus, t, format!("I {} status {:02X}", r.i, r.status));
                 }
             }
             op::WRITE_SECTORS_EXT => {
                 if bad {
-                    viol!(self, Rule::PioOutSequence, t, "final Register FIS with I {}", r.i);
+                    self.report(Rule::PioOutSequence, t, format!("final Register FIS with I {}", r.i));
                 }
             }
             _ => {}
@@ -1190,7 +1184,7 @@ impl Checker {
         let lba = r.lba & 0xFF_FFFF;
         let good_lba = lba == 0x01 || lba == 0xEB_1401;
         if r.count != 1 || !good_lba || r.error != 1 || r.status & 0x8F != 0 {
-            viol!(self, Rule::Signature, t, "count {:04X} lba {:06X} error {:02X} status {:02X}", r.count, lba, r.error, r.status);
+            self.report(Rule::Signature, t, format!("count {:04X} lba {:06X} error {:02X} status {:02X}", r.count, lba, r.error, r.status));
         }
     }
 
@@ -1203,14 +1197,14 @@ impl Checker {
         if p.d {
             if cmd.command == op::PACKET && cmd.packet_setup {
                 // the first PIO Setup of PACKET carries the command packet to the device (11.12)
-                viol!(self, Rule::PacketSequence, t, "first PIO Setup of PACKET has D = 1");
+                self.report(Rule::PacketSequence, t, "first PIO Setup of PACKET has D = 1".to_string());
                 cmd.packet_setup = false;
                 self.cx.cmd = Some(cmd);
             } else if pio_in_command(cmd.command) || cmd.command == op::PACKET {
                 let last = cmd.blocks_left <= 1;
                 let e_ok = if cmd.command == op::PACKET || last { p.e_status & (st::BSY | st::DRQ) == 0 } else { p.e_status & st::BSY != 0 && p.e_status & st::DRQ == 0 };
                 if !p.i || p.status & st::DRQ == 0 || p.status & st::BSY != 0 || !e_ok {
-                    viol!(self, Rule::PioInSequence, t, "status {:02X} e_status {:02X} I {}", p.status, p.e_status, p.i);
+                    self.report(Rule::PioInSequence, t, format!("status {:02X} e_status {:02X} I {}", p.status, p.e_status, p.i));
                 }
                 cmd.blocks_left = cmd.blocks_left.saturating_sub(1);
                 self.cx.cmd = Some(cmd);
@@ -1220,14 +1214,14 @@ impl Checker {
         } else {
             if cmd.command == op::PACKET && cmd.packet_setup {
                 if p.transfer_count != 12 && p.transfer_count != 16 {
-                    viol!(self, Rule::PacketSequence, t, "packet transfer count {}", p.transfer_count);
+                    self.report(Rule::PacketSequence, t, format!("packet transfer count {}", p.transfer_count));
                 }
                 cmd.packet_setup = false;
                 self.cx.cmd = Some(cmd);
             } else if cmd.command == op::WRITE_SECTORS_EXT {
                 let bad = p.status & st::DRQ == 0 || p.status & st::BSY != 0 || p.e_status & st::BSY == 0 || p.e_status & st::DRQ != 0 || p.i == cmd.first_block;
                 if bad {
-                    viol!(self, Rule::PioOutSequence, t, "status {:02X} e_status {:02X} I {}", p.status, p.e_status, p.i);
+                    self.report(Rule::PioOutSequence, t, format!("status {:02X} e_status {:02X} I {}", p.status, p.e_status, p.i));
                 }
                 cmd.first_block = false;
                 self.cx.cmd = Some(cmd);
@@ -1240,19 +1234,19 @@ impl Checker {
         if self.cx.ncq_ack_pending {
             // the data phase started without the acknowledging Register FIS (DFPDMAQ2)
             self.cx.ncq_ack_pending = false;
-            viol!(self, Rule::NcqIssueAck, t, "DMA Setup before the acknowledgement of the queued command");
+            self.report(Rule::NcqIssueAck, t, "DMA Setup before the acknowledgement of the queued command".to_string());
             self.cx.shadow_busy = false;
         }
         let tag = (d.buf_id & 31) as u32;
         let write = self.cx.ncq_write >> tag & 1 == 1;
         if d.buf_id > 31 || self.cx.ncq >> tag & 1 == 0 || d.d == write || d.i {
-            viol!(self, Rule::NcqSetup, t, "buffer {:X} D {} I {}", d.buf_id, d.d, d.i);
+            self.report(Rule::NcqSetup, t, format!("buffer {:X} D {} I {}", d.buf_id, d.d, d.i));
         }
         if d.a && !self.cx.feat_auto {
-            viol!(self, Rule::AutoActivateEnabled, t, "A bit set without SET FEATURES 02h");
+            self.report(Rule::AutoActivateEnabled, t, "A bit set without SET FEATURES 02h".to_string());
         }
         if d.offset != 0 && !self.cx.feat_nz {
-            viol!(self, Rule::NonZeroOffset, t, "offset {:X} without SET FEATURES 01h", d.offset);
+            self.report(Rule::NonZeroOffset, t, format!("offset {:X} without SET FEATURES 01h", d.offset));
         }
         self.cx.fpdma_left = i64::from(d.count);
         self.cx.fpdma_t = t;
@@ -1265,7 +1259,7 @@ impl Checker {
     fn on_sdb(&mut self, t: Ps, s: Sdb) {
         if self.cx.ncq_ack_pending {
             self.cx.ncq_ack_pending = false;
-            viol!(self, Rule::NcqIssueAck, t, "status before the acknowledgement of the queued command");
+            self.report(Rule::NcqIssueAck, t, "status before the acknowledgement of the queued command".to_string());
             self.cx.shadow_busy = false;
         }
         let err = s.status_lo & 1 != 0;
@@ -1277,7 +1271,7 @@ impl Checker {
             return;
         }
         if (s.act != 0 && !s.i) || s.act & !self.cx.ncq != 0 {
-            viol!(self, Rule::NcqStatus, t, "I {} ACT {:08X} outstanding {:08X}", s.i, s.act, self.cx.ncq);
+            self.report(Rule::NcqStatus, t, format!("I {} ACT {:08X} outstanding {:08X}", s.i, s.act, self.cx.ncq));
         }
         self.cx.ncq &= !s.act;
         self.cx.fpdma_left = 0;
@@ -1289,12 +1283,12 @@ impl Checker {
             self.cx.fpdma_left -= bytes;
         }
         match self.cx.h2d_ok.first().copied() {
-            None => viol!(self, Rule::DataContext, t, "host Data FIS without a PIO Setup / DMA Activate / DMA Setup"),
+            None => self.report(Rule::DataContext, t, "host Data FIS without a PIO Setup / DMA Activate / DMA Setup".to_string()),
             Some(n) => {
                 self.cx.h2d_ok.remove(0);
                 if let Some(n) = n {
                     if n as i64 != bytes {
-                        viol!(self, Rule::PioDataCount, t, "Data FIS of {bytes} bytes after a PIO Setup of {n}");
+                        self.report(Rule::PioDataCount, t, format!("Data FIS of {bytes} bytes after a PIO Setup of {n}"));
                     }
                 }
             }
@@ -1305,7 +1299,7 @@ impl Checker {
         let bytes = (data.len() * 4) as i64;
         if let Some(n) = self.cx.pio_in_expect.take() {
             if n as i64 != bytes {
-                viol!(self, Rule::PioDataCount, t, "Data FIS of {bytes} bytes after a PIO Setup of {n}");
+                self.report(Rule::PioDataCount, t, format!("Data FIS of {bytes} bytes after a PIO Setup of {n}"));
             }
             if self.cx.ident_pending {
                 self.cx.ident_pending = false;
@@ -1326,7 +1320,7 @@ impl Checker {
         if matches!(self.cx.cmd, Some(CmdCx { command: op::READ_DMA_EXT, .. })) {
             return;
         }
-        viol!(self, Rule::DataContext, t, "device Data FIS without a PIO Setup / DMA Setup / DMA command");
+        self.report(Rule::DataContext, t, "device Data FIS without a PIO Setup / DMA Setup / DMA command".to_string());
     }
 
     fn check_identify(&mut self, t: Ps, d: &[u32]) {
@@ -1337,27 +1331,27 @@ impl Checker {
         let w76 = w(76);
         if w76 != 0 && w76 != 0xFFFF {
             if w76 & 1 != 0 || w76 & 0xE == 0 || w(77) & 1 != 0 || w(78) & 1 != 0 || w(79) & 1 != 0 {
-                viol!(self, Rule::IdSataCaps, t, "words 76 {:04X} 77 {:04X} 78 {:04X} 79 {:04X}", w76, w(77), w(78), w(79));
+                self.report(Rule::IdSataCaps, t, format!("words 76 {:04X} 77 {:04X} 78 {:04X} 79 {:04X}", w76, w(77), w(78), w(79)));
             }
             if w(75) > 31 {
-                viol!(self, Rule::IdQueueDepth, t, "word 75 {}", w(75));
+                self.report(Rule::IdQueueDepth, t, format!("word 75 {}", w(75)));
             }
             self.cx.depth = u32::from(w(75).min(31)) + 1;
             if w(222) >> 12 != 1 {
-                viol!(self, Rule::IdMajorRev, t, "word 222 {:04X}", w(222));
+                self.report(Rule::IdMajorRev, t, format!("word 222 {:04X}", w(222)));
             }
             if w(88) & 0x3F != 0x3F {
-                viol!(self, Rule::IdUdma, t, "word 88 {:04X}", w(88));
+                self.report(Rule::IdUdma, t, format!("word 88 {:04X}", w(88)));
             }
             if w(93) != 0 {
-                viol!(self, Rule::IdHwConfig, t, "word 93 {:04X}", w(93));
+                self.report(Rule::IdHwConfig, t, format!("word 93 {:04X}", w(93)));
             }
             if w(79) & 0x0FFE & !w(78) != 0 {
-                viol!(self, Rule::IdEnabledSubset, t, "word 79 {:04X} word 78 {:04X}", w(79), w(78));
+                self.report(Rule::IdEnabledSubset, t, format!("word 79 {:04X} word 78 {:04X}", w(79), w(78)));
             }
             if let Some(s) = self.cx.neg_speed {
                 if (w(77) >> 1) & 7 != s as u16 {
-                    viol!(self, Rule::IdSpeed, t, "word 77 {:04X}, negotiated {:?}", w(77), s);
+                    self.report(Rule::IdSpeed, t, format!("word 77 {:04X}, negotiated {:?}", w(77), s));
                 }
             }
         }

@@ -17,6 +17,12 @@ HERE=$(pwd)
 BINS=()
 while read -r path; do BINS+=("$path"); done < <(cargo test -p sata --release --features mutation --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
 [ "${#BINS[@]}" -ge 5 ] || { echo "no test binaries (${#BINS[@]})"; exit 1; }
+# the cheap test binaries first: a killed mutant stops at the first failing binary (the unit tests of the lib and doc tests do not matter)
+SORTED=()
+for n in rules_oob rules_link rules_fis catalogue code bench phy faults session; do
+  for b in "${BINS[@]}"; do [ "$(basename "$b" | sed 's/-[0-9a-f]*$//')" = "$n" ] && SORTED+=("$b"); done
+done
+BINS=("${SORTED[@]}")
 MARKDIR=$(mktemp -d "${TMPDIR:-/mnt/bulk/carc-scratch-models/sata/tmp}/mark.XXXXXX")
 mapfile -t LIMS < <(grep -rhoE 'lim\("[A-Za-z_0-9]+"' crates/sata/src | sed -E 's/lim\("//; s/"//' | sort -u)
 LIMS+=(partial_exit slumber_exit)   # hooked through `lim(if slumber { .. } else { .. }, ..)`, which the grep above does not see

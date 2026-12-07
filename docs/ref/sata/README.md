@@ -57,8 +57,10 @@ wake sequence), C3 PioOutSequence (for the device side), C11 SoftResetFlow, C13 
 `crates/sata-carc` registers two foreign modules, `SataHost` and `SataDevice` (Rust model + pin endpoint + the checker on the pins). `rtl/sata_ref/tb_sata.sv` joins a host partner
 and a device: the Rust device (`DEV=0`) or the **independent SystemVerilog reference device** `rtl/sata_ref/sata_dev_ref.sv` (`DEV=1`), written from the specification text: OOB detectors and
 transmitters, the device Phy state machine with speed negotiation, 8b/10b decoding / encoding by table (the table module is generated from Tables 87 / 88), a serial Galois scrambler (the Rust
-code uses the matrices of A.2.3), a CRC loop, the Link state machines and a transport / command layer for the non-queued DMA subset (signature, SRST, IDENTIFY, SET FEATURES, FLUSH,
-READ / WRITE DMA EXT). **Not in the SV reference (stated):** queued commands, PIO data-out, ATAPI, Partial / Slumber / DevSleep (PMREQ is answered with PMNAKP), CONTP transmission, and an SV *host*.
+code uses the matrices of A.2.3), a CRC loop, the Link state machines and a transport / command layer (signature, SRST, IDENTIFY, SET FEATURES, FLUSH, READ / WRITE DMA EXT,
+**READ / WRITE FPDMA QUEUED** with DMA Setup auto-activate or DMA Activate, up to 32 outstanding TAGs, several Data FISes and aggregated Set Device Bits status, and **WRITE SECTORS EXT** (PIO data-out, one
+PIO Setup + Data FIS per block)). The reference carries its own defects (+SATA_RF_<Name>, tools/sata/ref_dev_faults.tsv): each is run against the Rust host and must fire exactly one rule.
+**Not in the SV reference (stated):** queued command errors, NCQ NON-DATA, ATAPI, Partial / Slumber / DevSleep (PMREQ is answered with PMNAKP), CONTP transmission, and an SV *host*.
 The host stays Rust on both sides of every run (the reference device is the independent implementation under test).
 
 Run table: the model with the full program and 20 seeds (random HOLD / FIFO pressure and CONTP on the host link follow the seed), the SV device with the basic program and 20 seeds, speed pairs, and the

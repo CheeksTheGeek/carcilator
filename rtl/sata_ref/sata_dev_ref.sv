@@ -2,9 +2,13 @@
 //
 // Independent reference of a Serial ATA 3.2 device written from the specification text (not from crates/sata): OOB detection and transmission, the device Phy
 // initialization state machine with speed negotiation (8.4.3), the Link layer (9.6: idle, transmit, receive; HOLD, ALIGNP insertion, CONTP reception, scrambling with
-// a serial Galois LFSR, the frame CRC) and a device transport / command layer with the non-queued DMA subset: signature (11.2), SRST (11.4), IDENTIFY DEVICE (PIO data-in),
-// SET FEATURES, FLUSH CACHE EXT, READ DMA EXT and WRITE DMA EXT. Not implemented (stated): queued commands, PIO data-out, ATAPI, Partial / Slumber / DevSleep (PMREQ is
-// answered with PMNAKP), CONTP transmission (CONTP reception is implemented). The characters come from sata_8b10b.sv, which tools/sata/gen_tables.py generates from Tables 87 and 88.
+// a serial Galois LFSR, the frame CRC) and a device transport / command layer: signature (11.2), SRST (11.4), IDENTIFY DEVICE (PIO data-in), SET FEATURES (auto-activate),
+// FLUSH CACHE EXT, READ DMA EXT, WRITE DMA EXT, READ / WRITE FPDMA QUEUED (11.15 DFPDMAQ1 - DFPDMAQ10: up to 32 outstanding TAGs executed oldest first, DMA Setup FIS with
+// auto-activate or DMA Activate, several Data FISes per transfer, one Set Device Bits FIS for every TAG completed since the last status) and WRITE SECTORS EXT (11.9
+// DPIOO0 - DPIOO3: one PIO Setup and Data FIS per sector, Interrupt bit clear on the first block, final Register FIS). Not implemented (stated): queued command errors
+// (DFPDMAQ11 / 13: a malformed command is answered with the Register FIS of DFPDMAQ12 only), NCQ NON-DATA, ATAPI, Partial / Slumber / DevSleep (PMREQ is answered with
+// PMNAKP), CONTP transmission (CONTP reception is implemented). Defects are switched on with +SATA_RF_<Name> (tools/sata/ref_dev_faults.tsv). The characters come from
+// sata_8b10b.sv, which tools/sata/gen_tables.py generates from Tables 87 and 88.
 //
 // Pins (one direction each way, clock = one OOB unit interval, 667 ps): burst, dwv (a Dword boundary), sym (character 0 in bits 9:0), mode (0 idle, 1 D10.2, 2 ALIGNP,
 // 3 Link words), spd (1 .. 3).
@@ -374,9 +378,46 @@ module sata_dev_ref #(parameter integer MAXGEN = 3) (
 
   // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
   // device transport and command layer
-  localparam [3:0] T_SIG = 0, T_IDLE = 1, T_TX = 2, T_WDATA = 3, T_RDMA = 4, T_PIODATA = 5;
-  reg [3:0] ts = T_SIG;
-  reg [3:0] after_tx = T_IDLE;
+  localparam [4:0] T_SIG = 0, T_IDLE = 1, T_TX = 2, T_WDATA = 3, T_RDMA = 4, T_PIODATA = 5, T_NQ_RDATA = 6, T_NQ_ACT = 7, T_NQ_WDATA = 8,
+                   T_PO_SETUP = 9, T_PO_DATA = 10, T_PO_STATUS = 11;
+  reg [4:0] ts = T_SIG;
+  reg [4:0] after_tx = T_IDLE;
+
+  // Native Command Queuing (11.15, 13.6): a queue of commands in arrival order (the device executes them oldest first, so a read after a write of the same
+  // sectors sees the data), the TAGs that completed since the last status return (ACT bits) and the command being executed.
+  localparam integer THINK = 1500;     // clocks of quiet after the last command before the first data phase (lets several commands pile up)
+  reg [15:0] nq_cnt [0:31];
+  reg [15:0] nq_lba [0:31];
+  reg        nq_wr  [0:31];
+  reg [4:0]  nq_fifo [0:31];
+  integer nq_n = 0, nq_h = 0, quiet = 0;
+  reg [31:0] nq_busy = 32'd0, act_done = 32'd0;
+  reg [4:0] cur_tag = 5'd0;
+  integer cur_rem = 0, cur_off = 0, cur_base = 0, nn = 0, nt = 0;
+  // PIO data-out (11.9): blocks of one sector
+  integer po_n = 0, po_i = 0, po_base = 0;
+  // the latched command FIS (a command can arrive while the device is in the middle of a data phase)
+  reg cmd_pend = 1'b0;
+  reg [31:0] cb0 = 32'd0, cb1 = 32'd0, cb2 = 32'd0, cb3 = 32'd0;
+  // defects of the device (one switch per defect, +SATA_RF_<Name>): each breaks exactly one rule of crates/sata
+  reg f_ack_irq = 1'b0, f_ack_busy = 1'b0, f_setup_buf = 1'b0, f_setup_irq = 1'b0, f_stray = 1'b0, f_auto_unasked = 1'b0, f_rd_auto = 1'b0, f_zero_cnt = 1'b0;
+  reg f_pio_first_irq = 1'b0, f_pio_last_noirq = 1'b0, f_pio_busy = 1'b0, f_pio_nodrq = 1'b0, f_pio_estat = 1'b0, f_pio_count = 1'b0;
+  initial begin
+    f_ack_irq = $test$plusargs("SATA_RF_NcqAckInterrupt");
+    f_ack_busy = $test$plusargs("SATA_RF_NcqAckBusy");
+    f_setup_buf = $test$plusargs("SATA_RF_NcqSetupWrongBuffer");
+    f_setup_irq = $test$plusargs("SATA_RF_NcqSetupInterrupt");
+    f_stray = $test$plusargs("SATA_RF_NcqStatusStrayTag");
+    f_auto_unasked = $test$plusargs("SATA_RF_AutoActivateUnasked");
+    f_rd_auto = $test$plusargs("SATA_RF_NcqReadAutoActivate");
+    f_zero_cnt = $test$plusargs("SATA_RF_NcqSetupZeroCount");
+    f_pio_first_irq = $test$plusargs("SATA_RF_PioOutFirstIrq");
+    f_pio_last_noirq = $test$plusargs("SATA_RF_PioOutLastNoIrq");
+    f_pio_busy = $test$plusargs("SATA_RF_PioOutSetupBusy");
+    f_pio_nodrq = $test$plusargs("SATA_RF_PioOutSetupNoDrq");
+    f_pio_estat = $test$plusargs("SATA_RF_PioOutEStatusIdle");
+    f_pio_count = $test$plusargs("SATA_RF_PioOutCountWrong");
+  end
   reg [7:0] cmd = 8'h00;
   reg [47:0] lba = 48'd0;
   reg [15:0] cnt = 16'd0;
@@ -394,11 +435,11 @@ module sata_dev_ref #(parameter integer MAXGEN = 3) (
         0: v = 16'h0040;
         49: v = 16'h0300;
         60: v = 16'h0100;               // 256 sectors
-        75: v = 16'd0;
-        76: v = (MAXGEN == 3) ? 16'h000E : ((MAXGEN == 2) ? 16'h0006 : 16'h0002);
+        75: v = 16'd31;                 // 32 queued commands (13.2.2.16)
+        76: v = ((MAXGEN == 3) ? 16'h000E : ((MAXGEN == 2) ? 16'h0006 : 16'h0002)) | 16'h0100;   // speeds + NCQ supported (13.2.2.17)
         77: v = {13'd0, spd[1:0], 1'b0};
-        78: v = 16'h0000;
-        79: v = 16'h0000;
+        78: v = 16'h0004;               // DMA Setup auto-activate supported (13.2.2.19)
+        79: v = {13'd0, feat_auto, 2'b00};   // ... and enabled (13.2.2.20)
         83: v = 16'h0400;
         88: v = 16'h003F;
         100: v = 16'h0100;
@@ -409,53 +450,142 @@ module sata_dev_ref #(parameter integer MAXGEN = 3) (
     end
   endfunction
 
+  reg [31:0] cbx [0:4];
+  reg [4:0] dtag;
+  reg [31:0] ack_w0;
   always @(posedge clk) begin
     tx_go <= 1'b0;
     if (link_reset || ps != P_READY) begin
       ts <= T_SIG; sig_pending <= 1'b1; srst <= 1'b0; feat_auto <= 1'b0;
+      nq_n <= 0; nq_h <= 0; nq_busy <= 32'd0; act_done <= 32'd0; cmd_pend <= 1'b0;
     end else begin
       if (tx_done && ts == T_TX) ts <= after_tx;
+      // a Register Host to Device FIS is kept until the device is idle
+      if (rx_fis && rxb[0][7:0] == 8'h27) begin
+        cmd_pend <= 1'b1;
+        cbx[0] <= rxb[0]; cbx[1] <= rxb[1]; cbx[2] <= rxb[2]; cbx[3] <= rxb[3]; cbx[4] <= rxb[4];
+      end
       case (ts)
         T_SIG: if (!tx_req && ls == L_IDLE && !tx_done) begin
           // 11.2: Register Device to Host FIS, Count 01h, LBA 01h 00h 00h, Error 01h, Status 00h
           txb[0] <= {8'h01, 8'h00, 8'h00, 8'h34}; txb[1] <= 32'h00000001; txb[2] <= 32'd0; txb[3] <= 32'h00000001; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
           ts <= T_TX; after_tx <= T_IDLE; sig_pending <= 1'b0;
         end
-        T_IDLE: if (rx_fis) begin
-          if (rxb[0][7:0] == 8'h27) begin
-            cmd <= rxb[0][23:16];
-            lba <= {rxb[2][23:16], rxb[2][15:8], rxb[2][7:0], rxb[1][23:16], rxb[1][15:8], rxb[1][7:0]};
-            cnt <= rxb[3][15:0];
-            if (!rxb[0][15]) begin
+        T_IDLE: begin
+          if (quiet < 100000) quiet <= quiet + 1;
+          if (cmd_pend) begin
+          cmd_pend <= 1'b0; quiet <= 0;
+          if (cbx[0][7:0] == 8'h27) begin
+            cmd <= cbx[0][23:16];
+            lba <= {cbx[2][23:16], cbx[2][15:8], cbx[2][7:0], cbx[1][23:16], cbx[1][15:8], cbx[1][7:0]};
+            cnt <= cbx[3][15:0];
+            if (!cbx[0][15]) begin
               // Device Control register: SRST (13.1.2)
-              if (rxb[3][31:24] & 8'h04) begin srst <= 1'b1; feat_auto <= 1'b0; end
+              if (cbx[3][31:24] & 8'h04) begin srst <= 1'b1; feat_auto <= 1'b0; nq_n <= 0; nq_h <= 0; nq_busy <= 32'd0; act_done <= 32'd0; end
               else if (srst) begin srst <= 1'b0; ts <= T_SIG; end
             end else begin
-              case (rxb[0][23:16])
+              case (cbx[0][23:16])
                 8'hEC: begin                                     // IDENTIFY DEVICE: PIO Setup then one Data FIS
                   txb[0] <= {8'h00, 8'h58, 8'h60, 8'h5F}; txb[1] <= 32'h40000000; txb[2] <= 32'd0; txb[3] <= {8'h50, 8'h00, 16'h0000}; txb[4] <= 32'd512; txn <= 5; tx_go <= 1'b1;
                   ts <= T_TX; after_tx <= T_PIODATA;
                 end
                 8'hEF, 8'hEA: begin                              // SET FEATURES, FLUSH CACHE EXT
-                  if (rxb[0][23:16] == 8'hEF && rxb[0][31:24] == 8'h10 && rxb[3][7:0] == 8'h02) feat_auto <= 1'b1;
-                  if (rxb[0][23:16] == 8'hEF && rxb[0][31:24] == 8'h90 && rxb[3][7:0] == 8'h02) feat_auto <= 1'b0;
-                  txb[0] <= {8'h00, 8'h50, 8'h40, 8'h34}; txb[1] <= {8'h40, 24'h000000}; txb[2] <= 32'd0; txb[3] <= {16'h0000, rxb[3][15:0]}; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
+                  if (cbx[0][23:16] == 8'hEF && cbx[0][31:24] == 8'h10 && cbx[3][7:0] == 8'h02) feat_auto <= 1'b1;
+                  if (cbx[0][23:16] == 8'hEF && cbx[0][31:24] == 8'h90 && cbx[3][7:0] == 8'h02) feat_auto <= 1'b0;
+                  txb[0] <= {8'h00, 8'h50, 8'h40, 8'h34}; txb[1] <= {8'h40, 24'h000000}; txb[2] <= 32'd0; txb[3] <= {16'h0000, cbx[3][15:0]}; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
                   ts <= T_TX; after_tx <= T_IDLE;
                 end
+                8'h60, 8'h61: begin                              // READ / WRITE FPDMA QUEUED (13.6.4, 13.6.5): TAG in Count(7:3), sector count in Features
+                  dtag = cbx[3][7:3];
+                  if (nq_busy[dtag] || nq_n >= 32 || cbx[0][23:16] == 8'h00) begin
+                    // DFPDMAQ12: a malformed command (a TAG in use): ERR, Interrupt, BSY and DRQ clear, Error 04h
+                    txb[0] <= {8'h04, 8'h51, 8'h40, 8'h34};
+                  end else begin
+                    // DFPDMAQ1 / DFPDMAQ2: queue the command, then Register Device to Host with BSY, DRQ and I clear
+                    nq_cnt[dtag] <= {cbx[2][31:24], cbx[0][31:24]};
+                    nq_lba[dtag] <= cbx[1][15:0];
+                    nq_wr[dtag] <= (cbx[0][23:16] == 8'h61);
+                    nq_fifo[(nq_h + nq_n) % 32] <= dtag;
+                    nq_n <= nq_n + 1;
+                    nq_busy[dtag] <= 1'b1;
+                    txb[0] <= {8'h00, f_ack_busy ? 8'hD0 : 8'h50, f_ack_irq ? 8'h40 : 8'h00, 8'h34};
+                  end
+                  txb[1] <= cbx[1]; txb[2] <= {8'h00, cbx[2][23:0]}; txb[3] <= {16'h0000, cbx[3][15:0]}; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
+                  ts <= T_TX; after_tx <= T_IDLE;
+                end
+                8'h34: begin                                     // WRITE SECTORS EXT (PIO data-out, DPIOO0)
+                  po_n <= (cbx[3][15:0] == 16'd0) ? 65536 : cbx[3][15:0]; po_i <= 0; po_base <= {cbx[1][7:0], 7'd0};
+                  ts <= T_PO_SETUP;
+                end
                 8'h25: begin                                     // READ DMA EXT
-                  rem <= (rxb[3][15:0] == 16'd0) ? 65536 : rxb[3][15:0]; ts <= T_RDMA; j <= 0;
+                  rem <= (cbx[3][15:0] == 16'd0) ? 65536 : cbx[3][15:0]; ts <= T_RDMA; j <= 0;
                 end
                 8'h35: begin                                     // WRITE DMA EXT
-                  rem <= (rxb[3][15:0] == 16'd0) ? 65536 : rxb[3][15:0]; j <= 0;
+                  rem <= (cbx[3][15:0] == 16'd0) ? 65536 : cbx[3][15:0]; j <= 0;
                   txb[0] <= 32'h00000039; txn <= 1; tx_go <= 1'b1; ts <= T_TX; after_tx <= T_WDATA;
                 end
                 default: begin                                   // unsupported: ABRT
-                  txb[0] <= {8'h04, 8'h51, 8'h40, 8'h34}; txb[1] <= {8'h40, 24'h000000}; txb[2] <= 32'd0; txb[3] <= {16'h0000, rxb[3][15:0]}; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
+                  txb[0] <= {8'h04, 8'h51, 8'h40, 8'h34}; txb[1] <= {8'h40, 24'h000000}; txb[2] <= 32'd0; txb[3] <= {16'h0000, cbx[3][15:0]}; txb[4] <= 32'd0; txn <= 5; tx_go <= 1'b1;
                   ts <= T_TX; after_tx <= T_IDLE;
                 end
               endcase
             end
           end
+          end else if (nq_n > 0 && quiet >= THINK && !tx_req && ls == L_IDLE && !tx_done) begin
+            // execute the oldest queued command: DFPDMAQ3 (read) / DFPDMAQ4 .. 6 (write) transmit the DMA Setup FIS with the Buffer Identifier = TAG
+            nt = nq_fifo[nq_h];
+            cur_tag <= nt[4:0]; nq_h <= (nq_h + 1) % 32; nq_n <= nq_n - 1;
+            cur_rem <= (f_zero_cnt && !nq_wr[nt]) ? 0 : nq_cnt[nt] * 128; cur_off <= 0; cur_base <= {nq_lba[nt][7:0], 7'd0};
+            // byte 1 of the FIS: A (bit 7), I (bit 6), D (bit 5)
+            txb[0] <= {16'h0000, nq_wr[nt] ? ((feat_auto || f_auto_unasked) ? 8'h80 : 8'h00) : (8'h20 | (f_rd_auto ? 8'h80 : 8'h00)), 8'h41} | (f_setup_irq ? 32'h4000 : 32'd0);
+            txb[1] <= {27'd0, nt[4:0]} | (f_setup_buf ? 32'h20 : 32'd0); txb[2] <= 32'd0; txb[3] <= 32'd0; txb[4] <= 32'd0;
+            txb[5] <= (f_zero_cnt && !nq_wr[nt]) ? 32'd0 : {nq_cnt[nt], 9'd0}; txb[6] <= 32'd0; txn <= 7; tx_go <= 1'b1;
+            ts <= T_TX;
+            after_tx <= nq_wr[nt] ? ((feat_auto || f_auto_unasked) ? T_NQ_WDATA : T_NQ_ACT) : T_NQ_RDATA;
+          end else if (act_done != 32'd0 && nq_n == 0 && !tx_req && ls == L_IDLE && !tx_done) begin
+            // DFPDMAQ10: Set Device Bits with ERR clear, I set and the ACT bit of every TAG that completed since the last status return
+            txb[0] <= {8'h00, 8'h50, 8'h40, 8'hA1}; txb[1] <= act_done | (f_stray ? 32'h80000000 : 32'd0); txn <= 2; tx_go <= 1'b1;
+            act_done <= 32'd0; ts <= T_TX; after_tx <= T_IDLE;
+          end
+        end
+        T_NQ_RDATA: if (!tx_req && ls == L_IDLE && !tx_done) begin       // DFPDMAQ8: Data FISes until the transfer count is exhausted
+          if (cur_rem == 0) begin
+            act_done[cur_tag] <= 1'b1; nq_busy[cur_tag] <= 1'b0; ts <= T_IDLE; quiet <= THINK;
+          end else begin
+            nn = (cur_rem > 2048) ? 2048 : cur_rem;
+            txb[0] <= 32'h00000046;
+            for (k = 0; k < 2048; k = k + 1) if (k < nn) txb[k + 1] <= mem[cur_base + cur_off + k];
+            txn <= nn + 1; tx_go <= 1'b1; cur_rem <= cur_rem - nn; cur_off <= cur_off + nn; ts <= T_TX; after_tx <= T_NQ_RDATA;
+          end
+        end
+        T_NQ_ACT: if (!tx_req && ls == L_IDLE && !tx_done) begin         // DFPDMAQ7: DMA Activate
+          txb[0] <= 32'h00000039; txn <= 1; tx_go <= 1'b1; ts <= T_TX; after_tx <= T_NQ_WDATA;
+        end
+        T_NQ_WDATA: if (rx_fis && rxb[0][7:0] == 8'h46) begin            // DFPDMAQ9: Data FIS from the host
+          nn = rxn - 2;
+          for (k = 0; k < 2048; k = k + 1) if (k < nn) mem[cur_base + cur_off + k] <= rxb[k + 1];
+          cur_off <= cur_off + nn;
+          if (cur_rem <= nn) begin
+            cur_rem <= 0; act_done[cur_tag] <= 1'b1; nq_busy[cur_tag] <= 1'b0; ts <= T_IDLE; quiet <= THINK;
+          end else begin
+            cur_rem <= cur_rem - nn; ts <= T_NQ_ACT;
+          end
+        end
+        T_PO_SETUP: if (!tx_req && ls == L_IDLE && !tx_done) begin       // DPIOO1: PIO Setup, D = 0, DRQ set, BSY clear; ending status BSY set, DRQ clear
+          // byte 1: I (bit 6), D (bit 5); the Interrupt bit is clear on the first block and set on the others
+          txb[0] <= {8'h00, f_pio_busy ? 8'hD8 : (f_pio_nodrq ? 8'h50 : 8'h58), ((po_i == 0) ? (f_pio_first_irq ? 8'h40 : 8'h00) : 8'h40), 8'h5F};
+          txb[1] <= cbx[1]; txb[2] <= {8'h00, cbx[2][23:0]}; txb[3] <= {f_pio_estat ? 8'h50 : 8'hD0, 8'h00, cbx[3][15:0]};
+          txb[4] <= {16'h0000, f_pio_count ? 16'd256 : 16'd512}; txn <= 5; tx_go <= 1'b1;
+          ts <= T_TX; after_tx <= T_PO_DATA;
+        end
+        T_PO_DATA: if (rx_fis && rxb[0][7:0] == 8'h46) begin             // DPIOO2: the Data FIS of the block
+          for (k = 0; k < 128; k = k + 1) mem[po_base + po_i * 128 + k] <= rxb[k + 1];
+          po_i <= po_i + 1;
+          ts <= (po_i + 1 >= po_n) ? T_PO_STATUS : T_PO_SETUP;
+        end
+        T_PO_STATUS: if (!tx_req && ls == L_IDLE && !tx_done) begin      // DPIOO3: Register Device to Host with the Interrupt bit set
+          txb[0] <= {8'h00, 8'h50, f_pio_last_noirq ? 8'h00 : 8'h40, 8'h34}; txb[1] <= cbx[1]; txb[2] <= {8'h00, cbx[2][23:0]}; txb[3] <= {16'h0000, cbx[3][15:0]}; txb[4] <= 32'd0;
+          txn <= 5; tx_go <= 1'b1; ts <= T_TX; after_tx <= T_IDLE;
         end
         T_PIODATA: if (!tx_req && ls == L_IDLE && !tx_done) begin
           txb[0] <= 32'h00000046;

@@ -102,6 +102,10 @@ pub struct DevFaults {
     pub ncq_irq_clear: bool,
     pub ncq_setup_bad_buf: bool,
     pub ncq_setup_irq: bool,
+    /// The DMA Setup of a queued read has the Auto-Activate bit set (13.6.2.2).
+    pub ncq_read_auto: bool,
+    /// The DMA Setup of a queued read has a DMA Transfer Count of 0 (13.6.2.2).
+    pub ncq_read_zero_count: bool,
     pub ncq_no_clear_bsy: bool,
     pub sdb_stray_act: bool,
     pub dma_setup_bad_offset: bool,
@@ -822,9 +826,10 @@ impl Device {
             self.phase = Phase::NcqWrite { tag: q.tag, left_bytes: bytes };
             // the Data FIS of a write is limited to 2 048 Dwords: the transfer count is fed in pieces
         } else {
-            let ds = DmaSetup { pm: 0, a: false, i: self.faults.ncq_setup_irq, d: true, buf_id: buf, offset, count: bytes };
+            let ds = DmaSetup { pm: 0, a: self.faults.ncq_read_auto, i: self.faults.ncq_setup_irq, d: true, buf_id: buf, offset, count: if self.faults.ncq_read_zero_count { 0 } else { bytes } };
             self.send(Fis::DmaSetup(ds));
-            let mut left = q.count;
+            // a transfer count of 0 announces no data (the defect)
+            let mut left = if self.faults.ncq_read_zero_count { 0 } else { q.count };
             let mut lba = q.lba;
             while left > 0 {
                 let k = (left as usize).min(MAX_FIS_SECTORS) as u32;

@@ -78,6 +78,8 @@ can be stated, and none is claimed. Every rule cites the Revision 3.2 numbering.
 | SATA-C11 | SoftResetFlow | SATA 3.2 11.4; 13.1.2 | 2.5 or earlier (consolidated base; clause 1 names no change) |
 | SATA-C12 | Signature | SATA 3.2 11.2 (Figures 307, 308) | 2.6: robust reception of the Signature FIS; 3.0: TP015 Remove Device Register from Signature |
 | SATA-C13 | PacketSequence | SATA 3.2 11.12 | 3.0: ECN014 PACKET State Names |
+| SATA-C14 | NcqReadAutoActivate | SATA 3.2 13.6.2.2 (field A), 10.5.9.1 (A) | 2.5 or earlier (consolidated base; clause 1 names no change) |
+| SATA-C15 | NcqSetupCount | SATA 3.2 13.6.2.2 (DMA Transfer Count) | 2.5 or earlier (consolidated base; clause 1 names no change) |
 | SATA-D1 | IdSataCaps | SATA 3.2 13.2.2.17 - 13.2.2.20 | 3.0: ECN035 Clarification of Words 76 to 79; 3.1: ECN046 words 63, 78 and 79 |
 | SATA-D2 | IdQueueDepth | SATA 3.2 13.2.2.16 | 3.0: TP004 NCQ Clarifications |
 | SATA-D3 | IdMajorRev | SATA 3.2 13.2.2.26 | 3.2: ECN065 Identify Modification |
@@ -90,4 +92,4 @@ can be stated, and none is claimed. Every rule cites the Revision 3.2 numbering.
 | SATA-D11 | DevsleepReducedNeedsSupport | SATA 3.2 13.7.9.2.23 b; 13.2.2.18, 13.2.2.19 | 3.2: TPR038 Device Sleep (word 77 bit 7) |
 | SATA-D8 | IdSpeed | SATA 3.2 13.2.2.18 | 3.0: TP005 SATA Speed Indicator in ID String; ECN035 |
 
-81 rules; 49 with a history named by clause 1.
+83 rules; 49 with a history named by clause 1.

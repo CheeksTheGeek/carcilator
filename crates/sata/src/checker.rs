@@ -1359,6 +1359,12 @@ impl Checker {
         if d.buf_id > 31 || self.cx.ncq >> tag & 1 == 0 || d.d == write || d.i {
             self.report(Rule::NcqSetup, t, format!("buffer {:X} D {} I {}", d.buf_id, d.d, d.i));
         }
+        if d.d && d.a {
+            self.report(Rule::NcqReadAutoActivate, t, format!("buffer {:X}: A set on a device to host transfer", d.buf_id));
+        }
+        if d.count == 0 {
+            self.report(Rule::NcqSetupCount, t, format!("buffer {:X}: DMA Transfer Count 0", d.buf_id));
+        }
         if d.a && !self.cx.feat_auto {
             self.report(Rule::AutoActivateEnabled, t, "A bit set without SET FEATURES 02h".to_string());
         }

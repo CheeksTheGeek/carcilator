@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build every Serial ATA end-to-end configuration with Carcilator and run the host partner (OOB, Link, transport, commands, rule checker on the pins) against the device:
 #   model*   the Rust device partner (crates/sata) with the full program (queued commands, PIO, ATAPI-free)
-#   ref*     the independent SV reference device (rtl/sata_ref/sata_dev_ref.sv) with the basic program (IDENTIFY, SET FEATURES, DMA write and read, FLUSH)
+#   ref*     the independent SV reference device (rtl/sata_ref/sata_dev_ref.sv) with the reference program (IDENTIFY, SET FEATURES, DMA write and read, eight NCQ
+#            commands with auto-activate and several outstanding, FLUSH, a two-block PIO data-out and its DMA read-back)
 # Outcomes (one per run):
 #   PASS          "SATA E2E PASS", an empty "SATA RULES" line, no VIOLATION line, every counter named for the run satisfied (name>=N, plain name: positive) and the negotiated
 #                 speed `gen` equal to the lower of the two highest speeds of the configuration
@@ -42,7 +43,7 @@ CONFIGS=(
 )
 
 CNT_MODEL="frames>=40,completed>=8,ncq>=6,gen,data_ok"
-CNT_REF="frames>=10,completed>=5,gen,data_ok"
+CNT_REF="frames>=40,completed>=6,gen,data_ok,ncq_ok,pio_ok,maxq>=3"
 RUNS=()
 for s in $(seq 1 "$SEEDS"); do
   RUNS+=("model|PASS|+SATA_SEED=$s +SATA_STALL +SATA_CONT|$CNT_MODEL")
@@ -76,6 +77,17 @@ while IFS=$'\t' read -r name rule side; do
     fi
   done
 done < "$HERE/tools/sata/faults.tsv"
+# defects of the SV reference device itself (rtl/sata_ref/sata_dev_ref.sv, plusarg +SATA_RF_<name>): tools/sata/ref_dev_faults.tsv  name <TAB> rule <TAB> extra plusargs
+n=0
+while IFS=$'\t' read -r name rule extra; do
+  case "$name" in '#'*|'') continue ;; esac
+  if [ -n "${FAULT_ONLY:-}" ]; then case " $FAULT_ONLY " in *" $name "*) ;; *) n=$((n + 1)); continue ;; esac; fi
+  n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+  if [ -n "${FAULT_SWEEP:-}" ]; then seeds=$(seq 1 "$SEEDS"); else seeds=$seed; fi
+  for seed in $seeds; do
+    RUNS+=("ref|FAIL:$rule|+SATA_RF_$name +SATA_SEED=$seed ${extra:-}|")
+  done
+done < "$HERE/tools/sata/ref_dev_faults.tsv"
 
 want=("$@")
 selected() {

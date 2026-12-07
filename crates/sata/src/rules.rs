@@ -84,6 +84,8 @@ rule_enum! {
         SoftResetFlow => ("SATA-C11", "SATA 3.2 11.4; 13.1.2", "the device sends its signature after the FIS that clears SRST and not before"),
         Signature => ("SATA-C12", "SATA 3.2 11.2 (Figures 307, 308)", "the device signature has Count 01h, LBA 01h and 00h 00h (14h EBh with PACKET), Error 01h and Status bits 7, 3:0 clear"),
         PacketSequence => ("SATA-C13", "SATA 3.2 11.12", "the PIO Setup that follows the PACKET command receives the command packet: D = 0, Transfer Count 12 or 16"),
+        NcqReadAutoActivate => ("SATA-C14", "SATA 3.2 13.6.2.2 (field A), 10.5.9.1 (A)", "the DMA Setup of a queued command with direction device to host (D = 1) has the Auto-Activate bit clear"),
+        NcqSetupCount => ("SATA-C15", "SATA 3.2 13.6.2.2 (DMA Transfer Count)", "the DMA Transfer Count of the DMA Setup of a queued command is not zero"),
         // ---- D: IDENTIFY DEVICE and SET FEATURES (13.2, 13.3) ----------------------------------------------------------------------------------
         IdSataCaps => ("SATA-D1", "SATA 3.2 13.2.2.17 - 13.2.2.20", "IDENTIFY word 76 bit 0 is 0 and a speed bit (3:1) is set; bit 0 of words 77, 78 and 79 is 0"),
         IdQueueDepth => ("SATA-D2", "SATA 3.2 13.2.2.16", "IDENTIFY word 75 is at most 31 (NCQ supports at most 32 queued commands)"),

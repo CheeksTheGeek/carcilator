@@ -130,6 +130,8 @@ pub struct HostStats {
     pub crc_errors: u64,
     pub discarded: u64,
     pub ncq_errors: u64,
+    /// The most queued commands that were outstanding at once.
+    pub ncq_max: u32,
 }
 
 impl Host {
@@ -365,6 +367,7 @@ impl Host {
                 }
                 self.ncq[tag as usize & 31] = Some(NcqSlot { addr });
                 self.sactive |= 1 << tag;
+                self.stats.ncq_max = self.stats.ncq_max.max(self.sactive.count_ones());
                 let mut r = self.cmd_fis(if read { op::READ_FPDMA } else { op::WRITE_FPDMA });
                 r.features = n as u16;
                 r.count = u16::from(tag) << 3;

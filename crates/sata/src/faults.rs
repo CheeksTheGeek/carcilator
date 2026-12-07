@@ -555,6 +555,8 @@ pub const FAULTS: &[Fault] = &[
     } },
     Fault { name: "NcqSetupWrongBuffer", rule: "SATA-C8", side: "device", apply: |s| s.df.ncq_setup_bad_buf = true },
     Fault { name: "NcqStatusStrayTag", rule: "SATA-C9", side: "device", apply: |s| s.df.sdb_stray_act = true },
+    Fault { name: "NcqReadAutoActivate", rule: "SATA-C14", side: "device", apply: |s| s.df.ncq_read_auto = true },
+    Fault { name: "NcqSetupZeroCount", rule: "SATA-C15", side: "device", apply: |s| s.df.ncq_read_zero_count = true },
     Fault { name: "NcqNoLogRead", rule: "SATA-C10", side: "host", apply: |s| {
         s.hf.cmd_before_log = true;
         s.cmds = Some(vec![Cmd::ReadNcq { tag: 1, lba: 100_000, n: 1, addr: 0x4000 }, Cmd::Flush]);

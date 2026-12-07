@@ -79,6 +79,8 @@ Every row has a negative test, an at-limit test and a picosecond-exact test (the
 | SATA-C11 | SoftResetFlow | SATA 3.2 11.4; 13.1.2 | the device sends its signature after the FIS that clears SRST and not before |
 | SATA-C12 | Signature | SATA 3.2 11.2 (Figures 307, 308) | the device signature has Count 01h, LBA 01h and 00h 00h (14h EBh with PACKET), Error 01h and Status bits 7, 3:0 clear |
 | SATA-C13 | PacketSequence | SATA 3.2 11.12 | the PIO Setup that follows the PACKET command receives the command packet: D = 0, Transfer Count 12 or 16 |
+| SATA-C14 | NcqReadAutoActivate | SATA 3.2 13.6.2.2 (field A), 10.5.9.1 (A) | the DMA Setup of a queued command with direction device to host (D = 1) has the Auto-Activate bit clear |
+| SATA-C15 | NcqSetupCount | SATA 3.2 13.6.2.2 (DMA Transfer Count) | the DMA Transfer Count of the DMA Setup of a queued command is not zero |
 | SATA-D1 | IdSataCaps | SATA 3.2 13.2.2.17 - 13.2.2.20 | IDENTIFY word 76 bit 0 is 0 and a speed bit (3:1) is set; bit 0 of words 77, 78 and 79 is 0 |
 | SATA-D2 | IdQueueDepth | SATA 3.2 13.2.2.16 | IDENTIFY word 75 is at most 31 (NCQ supports at most 32 queued commands) |
 | SATA-D3 | IdMajorRev | SATA 3.2 13.2.2.26 | IDENTIFY word 222 bits 15:12 are 1h |

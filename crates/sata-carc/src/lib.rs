@@ -60,6 +60,8 @@ struct Common {
     done: bool,
     fault: Option<String>,
     prog: i64,
+    /// The host runs the program of the SV reference device (`basic_program`): the counters `ncq_ok` and `pio_ok` apply.
+    ref_prog: bool,
     /// Ask the device for Partial at this time (the fault of the power state runs).
     pm_at: Option<Ps>,
     wake_at: Option<Ps>,
@@ -109,7 +111,7 @@ impl Common {
                 *b = (i as u32).wrapping_mul(97).wrapping_add(i as u32 >> 8) as u8;
             }
             let basic = init.test_plusarg("SATA_BASIC") || (fault.is_none() && prog != 1);
-            let program = if scn.cmds.is_none() && basic { basic_program() } else { scn.program() };
+            let program = if scn.cmds.is_none() && basic { basic_program(!init.test_plusarg("SATA_NOAUTO")) } else { scn.program() };
             if init.test_plusarg("SATA_STALL") {
                 // random HOLD / FIFO pressure on the host link (the seed varies the pattern)
                 host.link.cfg.tx_stall = 24;
@@ -160,6 +162,8 @@ impl Common {
         let devslp_at = scn.devslp.map(|hold| (devslp_start, devslp_start + hold));
         let devslp_extra = scn.devslp.map_or(0, |hold| hold + scn.devslp_tail);
         let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { sata::faults::PM_SETTLE + scn.wake_tail } else { 0 } + devslp_extra;
+        let scn_cmds_none = scn.cmds.is_none();
+        let fault_is_none = fault.is_none();
         let pin = |p: &str, out: bool| {
             let f = |n: &str| format!("{p}_{n}");
             if out {
@@ -183,6 +187,7 @@ impl Common {
             done: false,
             fault,
             prog,
+            ref_prog: host_side && scn_cmds_none && (init.test_plusarg("SATA_BASIC") || (fault_is_none && prog != 1)),
             pm_at,
             wake_at,
             pm_slumber,
@@ -258,12 +263,24 @@ impl Common {
         if let Some(h) = self.ep.host_mut() {
             let data_ok = h.mem[0x1000..0x1000 + 2048] == h.mem[0x4000..0x4000 + 2048];
             counters = format!("frames={} completed={} ncq={} gen={} data_ok={}", self.tap.chk.frames, h.stats.completed, h.stats.ncq_completed, gen_, u8::from(data_ok));
+            // the program of the SV reference device: the queued reads return what the queued writes stored (also a transfer of two Data FISes), the PIO block
+            // written is read back by a DMA read, and several queued commands were outstanding at once
+            let mut ncq_ok = (0..3usize).all(|t| h.mem[0x1000..0x1400] == h.mem[0x10000 + 0x1000 * t..0x10000 + 0x1000 * t + 0x400]);
+            ncq_ok &= h.mem[0x2000..0x2000 + 17 * 512] == h.mem[0x22000..0x22000 + 17 * 512];
+            let pio_ok = (0..1024usize).all(|i| h.mem[0x6000 + i] == (i as u32 * 5) as u8);
+            if self.ref_prog {
+                counters += &format!(" ncq_ok={} pio_ok={} maxq={}", u8::from(ncq_ok), u8::from(pio_ok), h.stats.ncq_max);
+            }
             if self.fault.is_none() {
-                let want = if self.prog == 1 { 8 } else { 5 };
+                let want = if self.prog == 1 { 8 } else if self.ref_prog { 6 } else { 5 };
                 if h.stats.completed < want {
                     why.push(format!("only {} commands completed (want {})", h.stats.completed, want));
                 }
-                if self.prog == 1 && h.stats.ncq_completed < 6 {
+                if self.ref_prog && !(ncq_ok && pio_ok) {
+                    why.push("the queued or PIO data read back differs from the data written".into());
+                }
+                let want_ncq = if self.ref_prog { 8 } else if self.prog == 1 { 6 } else { 0 };
+                if h.stats.ncq_completed < want_ncq {
                     why.push(format!("only {} queued commands completed", h.stats.ncq_completed));
                 }
                 if !data_ok {
@@ -293,14 +310,27 @@ impl Common {
 }
 
 /// The program of the runs against the SV reference device (which implements the non-queued commands): IDENTIFY, SET FEATURES, DMA write and read, FLUSH.
-fn basic_program() -> Vec<Cmd> {
-    vec![
-        Cmd::Identify,
-        Cmd::SetFeatures { feat: 0x10, code: 2 },
-        Cmd::WriteDma { lba: 64, n: 4, addr: 0x1000 },
-        Cmd::ReadDma { lba: 64, n: 4, addr: 0x4000 },
-        Cmd::Flush,
-    ]
+fn basic_program(auto: bool) -> Vec<Cmd> {
+    let mut v = vec![Cmd::Identify];
+    if auto {
+        v.push(Cmd::SetFeatures { feat: 0x10, code: 2 });
+    }
+    v.push(Cmd::WriteDma { lba: 64, n: 4, addr: 0x1000 });
+    v.push(Cmd::ReadDma { lba: 64, n: 4, addr: 0x4000 });
+    // NCQ: six commands outstanding, a write of 17 sectors (two Data FISes) and its read back
+    for t in 0..3u8 {
+        v.push(Cmd::WriteNcq { tag: t, lba: 200 + 8 * u64::from(t), n: 2, addr: 0x1000 });
+    }
+    v.push(Cmd::WriteNcq { tag: 3, lba: 400, n: 17, addr: 0x2000 });
+    for t in 0..3u8 {
+        v.push(Cmd::ReadNcq { tag: t + 8, lba: 200 + 8 * u64::from(t), n: 2, addr: 0x10000 + 0x1000 * u64::from(t) });
+    }
+    v.push(Cmd::ReadNcq { tag: 12, lba: 400, n: 17, addr: 0x22000 });
+    v.push(Cmd::Flush);
+    // PIO data-out of two blocks, read back with a DMA read
+    v.push(Cmd::WritePio { lba: 300, data: (0..1024u32).map(|i| (i * 5) as u8).collect() });
+    v.push(Cmd::ReadDma { lba: 300, n: 2, addr: 0x6000 });
+    v
 }
 
 /// The host partner.

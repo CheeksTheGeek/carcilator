@@ -586,6 +586,63 @@ fn c8_ncq_setup() {
 }
 
 #[test]
+fn c14_ncq_read_has_no_auto_activate() {
+    // A on a host to device setup is the optimization (T9 needs the feature: it is enabled); A on a device to host setup is never allowed
+    for (read, a, bad) in [(true, false, false), (true, true, true), (false, true, false), (false, false, false)] {
+        let mut c = Cv::new();
+        c.h(setfeat(0x10, 2));
+        c.d(regd2h(0x50, 0, true));
+        c.h(ncq_cmd(read, 3, 1));
+        c.d(ack());
+        let at = c.d(dma_setup(3, read, a, 0, 512));
+        if !read && !a {
+            c.d(Fis::DmaActivate { pm: 0 });
+        }
+        if !read {
+            c.h(data(128));
+        } else {
+            c.d(data(128));
+        }
+        c.d(sdb(1 << 3, true, false));
+        if bad {
+            expect(c.out(), &["SATA-C14"], Some(at));
+        } else {
+            clean(c.out());
+        }
+    }
+}
+
+#[test]
+fn c15_ncq_setup_count_is_not_zero() {
+    // the smallest legal count is 2 (bit 0 clear, T7), 0 is the violation; a read and a write
+    for (count, bad) in [(0u32, true), (2, false), (512, false)] {
+        for read in [true, false] {
+            let mut c = Cv::new();
+            c.h(ncq_cmd(read, 3, 1));
+            c.d(ack());
+            let at = c.d(dma_setup(3, read, false, 0, count));
+            if !read {
+                c.d(Fis::DmaActivate { pm: 0 });
+            }
+            let dwords = (count as usize / 4).max(1);
+            if bad {
+                // nothing follows a transfer of no bytes
+                c.d(sdb(1 << 3, true, false));
+                expect(c.out(), &["SATA-C15"], Some(at));
+            } else {
+                if read {
+                    c.d(data(dwords));
+                } else {
+                    c.h(data(dwords));
+                }
+                c.d(sdb(1 << 3, true, false));
+                clean(c.out());
+            }
+        }
+    }
+}
+
+#[test]
 fn c9_ncq_status() {
     // ACT bits of tags that are outstanding, with I
     let mut c = Cv::new();

@@ -48,6 +48,7 @@ fault_tests! {
     f_crc_error_status_wrong => "CrcErrorStatusWrong", f_non_data_no_interrupt => "NonDataNoInterrupt", f_pio_in_no_interrupt => "PioInNoInterrupt",
     f_dma_in_no_interrupt => "DmaInNoInterrupt", f_dma_out_no_interrupt => "DmaOutNoInterrupt", f_ncq_ack_interrupt => "NcqAckInterrupt",
     f_ncq_tag_reused => "NcqTagReused", f_ncq_setup_wrong_buffer => "NcqSetupWrongBuffer", f_ncq_status_stray_tag => "NcqStatusStrayTag",
+    f_ncq_read_auto_activate => "NcqReadAutoActivate", f_ncq_setup_zero_count => "NcqSetupZeroCount",
     f_ncq_no_log_read => "NcqNoLogRead", f_signature_wrong => "SignatureWrong", f_id_word76_bit0 => "IdWord76Bit0", f_id_queue_depth32 => "IdQueueDepth32",
     f_id_major_revision => "IdMajorRevision", f_id_udma_modes => "IdUdmaModes", f_id_hardware_config => "IdHardwareConfig",
     f_devslp_too_short => "DevslpTooShort", f_host_wake_in_devslp => "HostWakeInDevslp", f_cont_after_pmnak => "ContAfterPmnak",

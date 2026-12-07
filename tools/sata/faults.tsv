@@ -73,6 +73,8 @@ NcqAckInterrupt	SATA-C6	device
 NcqTagReused	SATA-C7	host
 NcqSetupWrongBuffer	SATA-C8	device
 NcqStatusStrayTag	SATA-C9	device
+NcqReadAutoActivate	SATA-C14	device
+NcqSetupZeroCount	SATA-C15	device
 NcqNoLogRead	SATA-C10	host
 SignatureWrong	SATA-C12	device
 IdWord76Bit0	SATA-D1	device

@@ -91,11 +91,76 @@ pub struct LinkCfg {
     pub pmack_count: u32,
     /// Dwords between the two ALIGNP pairs: ALIGNP are inserted every 254 + 2 = 256 Dwords (9.4.7.3).
     pub align_interval: u32,
+    /// Defects (fault injection; one rule of the checker each).
+    pub f: LinkFaults,
+}
+
+/// Link layer defects: each one makes exactly one rule of the checker speak.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkFaults {
+    /// XOR into the CRC Dword (E3)
+    pub crc_xor: u32,
+    /// no X_RDYP before SOFP (L2)
+    pub skip_xrdy: bool,
+    /// SOFP one Dword after X_RDYP without waiting for R_RDYP (L1)
+    pub no_rrdy_wait: bool,
+    /// HOLDP is never answered (L4)
+    pub no_holda: bool,
+    /// the sender answers HOLDP only after this many more Dwords (L4)
+    pub holda_delay: u32,
+    /// R_OKP for every frame (L7)
+    pub status_ok: bool,
+    /// SYNCP straight after EOFP (L6)
+    pub no_wtrm: bool,
+    /// WTRMP goes on this many Dwords after the status (L8)
+    pub wtrm_extra: u32,
+    /// the sender ignores SYNCP in the middle of a frame (L9)
+    pub ignore_escape: bool,
+    /// the receiver escapes (SYNCP) after this many data Dwords (legal; 0: never)
+    pub escape_at: u32,
+    /// R_IPP goes on for 16 Dwords after a frame (L10)
+    pub idle_prim: bool,
+    /// one data Dword in L_IDLE after this many Dwords (L3; 0: never)
+    pub stray_data: u32,
+    /// the CRC Dword is left out (L5 for a one Dword FIS)
+    pub no_crc: bool,
+    /// single ALIGNP instead of a pair (E5)
+    pub align_odd: bool,
+    /// slots of a repeated primitive before CONTP (3: two copies then CONTP; 2 sends CONTP after one copy) (E7)
+    pub cont_repeat: u32,
+    /// CONTP also for primitives that are not on the list (E8)
+    pub cont_any: bool,
+    /// CONTP right after link-up (E9)
+    pub cont_no_guard: bool,
+}
+
+impl Default for LinkFaults {
+    fn default() -> Self {
+        LinkFaults {
+            crc_xor: 0,
+            skip_xrdy: false,
+            no_rrdy_wait: false,
+            no_holda: false,
+            holda_delay: 0,
+            status_ok: false,
+            no_wtrm: false,
+            wtrm_extra: 0,
+            ignore_escape: false,
+            escape_at: 0,
+            idle_prim: false,
+            stray_data: 0,
+            no_crc: false,
+            align_odd: false,
+            cont_repeat: 3,
+            cont_any: false,
+            cont_no_guard: false,
+        }
+    }
 }
 
 impl LinkCfg {
     pub fn new(host: bool) -> LinkCfg {
-        LinkCfg { host, cont: false, pm_enabled: true, tx_stall: 0, rx_stall: 0, fifo_busy: 0, seed: 1, pmack_count: 4, align_interval: 254 }
+        LinkCfg { host, cont: false, pm_enabled: true, tx_stall: 0, rx_stall: 0, fifo_busy: 0, seed: 1, pmack_count: 4, align_interval: 254, f: LinkFaults::default() }
     }
 }
 
@@ -129,6 +194,11 @@ pub struct Link {
     tx_repeat: u32,
     tx_in_cont: bool,
     stash: Option<Dword>,
+    hold_wait: u32,
+    wait_extra: u32,
+    idle_junk: u32,
+    idle_n: u64,
+    rx_count: u32,
     align_pending: u32,
     since_align: u32,
     no_cont_until: u32,
@@ -181,6 +251,11 @@ impl Link {
             tx_repeat: 0,
             tx_in_cont: false,
             stash: None,
+            hold_wait: 0,
+            wait_extra: 0,
+            idle_junk: 0,
+            idle_n: 0,
+            rx_count: 0,
             align_pending: 0,
             since_align: 0,
             no_cont_until: 0,
@@ -269,7 +344,18 @@ impl Link {
     /// The Dword the current state transmits.
     fn out(&mut self) -> Dword {
         match self.st {
-            L::Idle | L::SyncEscape | L::RcvWaitFifo | L::NoPmnak => Prim::Sync.dword(),
+            L::Idle => {
+                self.idle_n += 1;
+                if self.idle_junk > 0 {
+                    self.idle_junk -= 1;
+                    Prim::RIp.dword()
+                } else if self.cfg.f.stray_data != 0 && self.idle_n == u64::from(self.cfg.f.stray_data) {
+                    Dword::data(0xA5A5_A5A5)
+                } else {
+                    Prim::Sync.dword()
+                }
+            }
+            L::SyncEscape | L::RcvWaitFifo | L::NoPmnak => Prim::Sync.dword(),
             L::HlSendChkRdy | L::DlSendChkRdy => Prim::XRdy.dword(),
             L::SendSof => Prim::Sof.dword(),
             L::SendData => {
@@ -280,12 +366,14 @@ impl Link {
             L::RcvrHold | L::RcvHold => {
                 if self.st == L::RcvHold && self.rx_abort_dmatp {
                     Prim::Dmat.dword()
+                } else if self.cfg.f.no_holda {
+                    Prim::Sync.dword()
                 } else {
                     Prim::HoldA.dword()
                 }
             }
             L::SendHold | L::Hold => Prim::Hold.dword(),
-            L::SendCrc => Dword::data(self.tx_crc ^ self.tx_scr.next_dword()),
+            L::SendCrc => Dword::data((self.tx_crc ^ self.cfg.f.crc_xor) ^ self.tx_scr.next_dword()),
             L::SendEof => Prim::Eof.dword(),
             L::Wait => Prim::Wtrm.dword(),
             L::RcvChkRdy => Prim::RRdy.dword(),
@@ -298,7 +386,13 @@ impl Link {
             }
             L::RcvEof | L::GoodCrc => Prim::RIp.dword(),
             L::GoodEnd => Prim::ROk.dword(),
-            L::BadEnd => Prim::RErr.dword(),
+            L::BadEnd => {
+                if self.cfg.f.status_ok {
+                    Prim::ROk.dword()
+                } else {
+                    Prim::RErr.dword()
+                }
+            }
             L::TpmPartial => Prim::PmReqP.dword(),
             L::TpmSlumber => Prim::PmReqS.dword(),
             L::PmOff => Prim::PmAck.dword(),
@@ -352,7 +446,9 @@ impl Link {
         }
         match self.st {
             L::Idle => {
-                if self.tx_req.is_some() {
+                if self.tx_req.is_some() && self.cfg.f.skip_xrdy {
+                    self.start_sof();
+                } else if self.tx_req.is_some() {
                     // L1:1: a request of the Transport layer comes before the X_RDYP of the other end (L1:4)
                     self.st = if self.cfg.host { L::HlSendChkRdy } else { L::DlSendChkRdy };
                 } else if self.pm_req.is_some() {
@@ -377,6 +473,7 @@ impl Link {
             }
             L::SendAlign => self.st = if phyrdy { L::Idle } else { L::NoCommErr },
             // ---- transmit (9.6.3)
+            L::HlSendChkRdy | L::DlSendChkRdy if self.cfg.f.no_rrdy_wait => self.start_sof(),
             L::HlSendChkRdy => {
                 if is(Prim::RRdy) {
                     self.start_sof();
@@ -404,7 +501,7 @@ impl Link {
                     self.escape = false;
                     self.fail_tx();
                     self.st = L::SyncEscape;
-                } else if is(Prim::Sync) {
+                } else if is(Prim::Sync) && !self.cfg.f.ignore_escape {
                     self.fail_tx();
                     self.st = L::Idle;
                 } else if is(Prim::Dmat) {
@@ -414,7 +511,11 @@ impl Link {
                     // data transmit complete
                     self.st = L::SendCrc;
                 } else if self.st == L::SendData {
-                    self.st = if is(Prim::Hold) {
+                    self.st = if is(Prim::Hold) && self.hold_wait < self.cfg.f.holda_delay {
+                        self.hold_wait += 1;
+                        L::SendData
+                    } else if is(Prim::Hold) {
+                        self.hold_wait = 0;
                         L::RcvrHold
                     } else if !self.ready() {
                         L::SendHold
@@ -450,12 +551,21 @@ impl Link {
                 if is(Prim::Sync) {
                     self.fail_tx();
                     self.st = L::Idle;
+                } else if self.st == L::SendEof && self.cfg.f.no_wtrm {
+                    // a defective sender that does not wait for the status
+                    self.reset_frame();
+                    self.tx_req = None;
+                    self.events.push_back(LinkEvent::TxDone { ok: true });
+                    self.st = L::Idle;
                 } else {
                     self.st = if self.st == L::SendCrc { L::SendEof } else { L::Wait };
                 }
             }
             L::Wait => {
-                if is(Prim::ROk) || is(Prim::RErr) {
+                if (is(Prim::ROk) || is(Prim::RErr)) && self.wait_extra < self.cfg.f.wtrm_extra {
+                    self.wait_extra += 1;
+                } else if is(Prim::ROk) || is(Prim::RErr) {
+                    self.wait_extra = 0;
                     let ok = is(Prim::ROk);
                     self.reset_frame();
                     self.tx_req = None;
@@ -471,6 +581,7 @@ impl Link {
             L::RcvChkRdy => {
                 if is(Prim::Sof) {
                     self.rx_buf.clear();
+                    self.rx_count = 0;
                     self.rx_scr.reset();
                     self.st = L::RcvData;
                 } else if !is(Prim::XRdy) {
@@ -544,7 +655,7 @@ impl Link {
             }
             L::PmOff => {
                 self.pmack_sent += 1;
-                if self.pmack_sent >= self.cfg.pmack_count.clamp(4, 16) {
+                if self.pmack_sent >= self.cfg.pmack_count {
                     self.events.push_back(LinkEvent::PmAccepted(!self.pm_kind));
                     if self.pm_kind {
                         self.slumber = true;
@@ -646,6 +757,10 @@ impl Link {
                 } else if let Rx::Data(v) = rx {
                     let w = v ^ self.rx_scr.next_dword();
                     self.rx_buf.push(w);
+                    self.rx_count += 1;
+                    if self.cfg.f.escape_at != 0 && self.rx_count == self.cfg.f.escape_at {
+                        self.escape = true;
+                    }
                     if !self.fifo_space() {
                         self.st = L::Hold;
                     }
@@ -746,14 +861,20 @@ impl Link {
         if matches!(st0, L::SendAlign | L::WakeUp2) && self.st == L::Idle {
             self.no_cont_until = self.nonalign_sent + 10;
         }
+        if matches!(st0, L::GoodEnd | L::BadEnd) && self.st == L::Idle && self.cfg.f.idle_prim {
+            self.idle_junk = 16;
+        }
+        if self.st != L::Idle {
+            self.idle_n = 0;
+        }
         // CONTP for sustained primitives (9.4.7.1: at least twice before CONTP; not in the first 10 Dwords after link-up)
         if self.cfg.cont {
             if let Rx::Prim(p) = classify(w) {
-                if p.contable() && self.tx_prev == Some(p) {
+                if (p.contable() || self.cfg.f.cont_any) && self.tx_prev == Some(p) {
                     self.tx_repeat += 1;
                     if self.tx_in_cont {
                         w = Dword::data(self.cont_scr.next_dword());
-                    } else if self.tx_repeat >= 3 && self.nonalign_sent >= self.no_cont_until {
+                    } else if self.tx_repeat >= self.cfg.f.cont_repeat && (self.nonalign_sent >= self.no_cont_until || self.cfg.f.cont_no_guard) {
                         w = Prim::Cont.dword();
                         self.tx_in_cont = true;
                     }
@@ -778,7 +899,7 @@ impl Link {
         self.since_align += 1;
         if self.since_align >= self.cfg.align_interval && !matches!(st0, L::NoComm | L::NoCommErr) {
             self.since_align = 0;
-            self.align_pending = 2;
+            self.align_pending = if self.cfg.f.align_odd { 1 } else { 2 };
         }
         self.sent(w)
     }

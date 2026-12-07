@@ -131,6 +131,15 @@ name = "gddr7"
 version = "0.1.0"
 
 [[package]]
+name = "gts-axis"
+version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+ "pcie4-axis",
+ "ptile-axis",
+]
+
+[[package]]
 name = "hbm2"
 version = "0.1.0"
 

@@ -187,8 +187,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   Figures 3-12 / 3-13 are known-answer tests) whenever nothing is left to send, before every replay (UC-AD14) and a data stream is never paused in its middle (UC-AD15, gap of 16 UI
   "defined here"). Rules UC-AD10 .. AD13 (PDS header conditions 1 .. 3, sequence field, token length, zero padding) are reported by the deframer `fmt2::Stream2Rx`, which the Adapter
   and the checker share; the SV reference module has its own implementation, so the two sides agree only if both read the text the same way. The Protocol Layer stub is bursty for
-  Format 2 (700 ticks of data, 700 ticks without, so that PDS tokens occur). Not modelled: Format 2 without Retry (Table 3-2; the header decode of `fmt2` exists, the link does not
-  negotiate it; `spec-review.md` settles that it is mandatory when the partner has no Retry), Test flits, Retimer credits, CXL / PCIe Non-Flit protocol identifiers 10b / 11b over the link.
+  Format 2 (700 ticks of data, 700 ticks without, so that PDS tokens occur). Formats 2 .. 6 without Retry (Tables 3-2 / 3-4) are modelled since round 7 (section 7e). Not modelled: Test flits, Retimer credits, CXL / PCIe Non-Flit protocol identifiers 10b / 11b over the link.
 * **RDI / FDI** (`ifc.rs`): state status arcs of Figure 10-6 (rules UC-RD1 / UC-FD1), the Reset to Active entry rule (UC-RD2), `lp_irdy` / `pl_trdy` gating (UC-RD3, UC-RD4), PM entry
   (UC-RD5), the Rx_active_req / Rx_active_sts handshake and FDI Active entry (UC-FD2, UC-FD3), and since round 5 the `pl_stallreq` / `lp_stallack` handshake (UC-RD6 / UC-FD4: the
   four phases and `lp_irdy`; UC-RD7 / UC-FD5: no exit from Active to Retrain, PM, LinkReset or Disabled without it). The die models derive the interface signals (`Adapter::rdi_sample`, `fdi_sample`;
@@ -208,7 +207,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (120 rules: SB 16, LT 10, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 4, RD 7, FD 5, RG 6, PM 7, SH 3, ST 3, CX 4, MG 7, MX 1, CP 6, LD 2, RC 2). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (126 rules: SB 16, LT 10, PN 4, MB 8, TR 4, LN 3, AD 19, PR 2, MT 4, RD 7, FD 5, RG 6, PM 7, SH 3, ST 3, CX 4, MG 7, MX 1, CP 6, LD 2, RC 2, RL 3). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
@@ -216,7 +215,7 @@ x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight 
 
 Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
 PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RG 1 .. 4 (faults 110 .. 113); RD 2, 3, 4; FD 2, 3, 1; round 3: SH 1 .. 3 (faults 120 .. 124, `+UCIE_ADV_*`), AD 1 in Formats 5 / 6 (fault 125), ST 1 .. 3 (faults 130 .. 132, `+UCIE_MUX=1`),
-CX 1 .. 4 (faults 133 .. 137, `+UCIE_CXL=1`), LN 3 (fault 140, `+UCIE_STUCKSV=n` and, since round 5, `+UCIE_LATESV=n` / `+UCIE_LATERUST=n`), round 5: CP 6 (fault 180), CP 2 (181, after a Force Link Reset), RG 1 (182, 183, registers reset by a Force Link Reset), LD 1 (190), LD 2 (191), SB 13 (192) with `+UCIE_COMP=5 / 6` and `+UCIE_LD=1 .. 4`, round 5 second part: PM 7 (193), SB 16 (194, `+UCIE_LD=5 / 6`), RD 7 (195), RD 6 (196), PM 6 (197), FD 5 (198), FD 4 (199) with `+UCIE_PM=1`, RC 1 / RC 2 (200 / 201, `+UCIE_RECAL=1`), MG 5 / MG 6 / MG 7 (202 / 203 / 204, `+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=<ms>`), RG 6 (205, `+UCIE_LC_SV` / `+UCIE_LC_RUST`), RG 5 (206), RG 1 (fault 141) and MX 1 (fault 142) with `+UCIE_MBX=1`; the Management Transport rules MG 1 .. MG 4 run Rust-to-Rust
+CX 1 .. 4 (faults 133 .. 137, `+UCIE_CXL=1`), LN 3 (fault 140, `+UCIE_STUCKSV=n` and, since round 5, `+UCIE_LATESV=n` / `+UCIE_LATERUST=n`), round 5: CP 6 (fault 180), CP 2 (181, after a Force Link Reset), RG 1 (182, 183, registers reset by a Force Link Reset), LD 1 (190), LD 2 (191), SB 13 (192) with `+UCIE_COMP=5 / 6` and `+UCIE_LD=1 .. 4`, round 5 second part: PM 7 (193), SB 16 (194, `+UCIE_LD=5 / 6`), RD 7 (195), RD 6 (196), PM 6 (197), FD 5 (198), FD 4 (199) with `+UCIE_PM=1`, RC 1 / RC 2 (200 / 201, `+UCIE_RECAL=1`), MG 5 / MG 6 / MG 7 (202 / 203 / 204, `+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=<ms>`), RG 6 (205, `+UCIE_LC_SV` / `+UCIE_LC_RUST`), RG 5 (206), RG 1 (fault 141) and MX 1 (fault 142) with `+UCIE_MBX=1`, round 7: AD 17 (209, `+UCIE_ADV_SV=1000090`), AD 18 (208, `+UCIE_LD=7`), AD 19 (207, `+UCIE_NOFMT=2`), RL 1 .. RL 3 (210 .. 213, `+UCIE_RLT=n`); the Management Transport rules MG 1 .. MG 4 run Rust-to-Rust
 (`mgmt` config, `+UCIE_MGFAULT=` / `+UCIE_SBFAULT=`). Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1, UC-LN2 (the
 reference module has no repair; its degrade is what UC-LN3 now exercises), UC-RD1, UC-RD5.
 
@@ -314,6 +313,29 @@ exactly its own rule. Details and clauses in `spec-review.md`; the plusargs are 
 UC-RD7); the module's FDI showed L1 in the clock of the RDI request (UC-FD5); the Track pin was held low in ACTIVE for ever, which an unterminated Link may not do across Runtime Recalibration
 iterations (UC-RC2); a sideband gateway sent nothing once its path was initialised, so its partner's Heartbeat timer could never be satisfied (UC-MG5); a packet with a wrong parity was dropped
 silently (UC-SB16).
+
+## 7e. Round 7: flit formats without Retry, no common format, Runtime Link Testing
+
+Each item has rules (`rules.md`), negative / at-limit / tick-exact tests in the crate, the SV module as the independent implementation, Carcilator runs and fault runs that report exactly
+their own rule. Clauses and decisions in `spec-review.md`.
+
+* **The round 6 "hang"**: the vector of the note, `+UCIE_ADV_SV=1F800B0 ...`, has seven hex digits (bits 19 .. 24, not the flit formats 23 .. 27 = `1F8000B0`): with the enables of
+  the note the dies had **no common flit format**. The fixed vector (sole common format = bit 25) passes; `+UCIE_LC_SV=8000` alone has the same no-format cause. The model bug found
+  behind it: both dies went to ACTIVE with format 0 (the module received nothing). **UC-AD19**: Invalid Parameter Exchange (9.5.3.2 bit 5), the 8 ms timeout of the exchange takes the
+  RDI to LinkError and logs Adapter Timeout encoding 0001b (9.5.3.2 bit 0, Header Log 2 [3:0]); `+UCIE_NOFMT=1` (both dies give up; the run passes when the Link went to TRAINERROR),
+  `+UCIE_NOFMT=2` with fault 207 (the module never gives up, the Rust die does not pull it down either).
+* **Formats 2 .. 6 without Retry** (3.2.1.2, 3.3.2, 3.3.3, Tables 3-2 / 3-4, Table 5-32): when either die does not advertise Retry (`+UCIE_ADV_SV=1000090`, `+UCIE_ADV_RUST=...`, with the
+  format words 800090 / 2000090 / 4000090 / 8000090) both run the headers without Ack / Nak / sequence number fields, an implicit sequence number, no Ack / Nak flits, no replay,
+  no Sequence Number Handshake Phase; a PDS Flit Header is byte 0 bit 4 + byte 1 bit 7 only; a CRC error is an Uncorrectable Internal Error (RDI LinkError, `+UCIE_LD=7` sends a flit
+  with a wrong CRC after the batch, a second batch runs over the retrained Link). UC-AD17 (every reserved bit, tested bit by bit for Formats 2 .. 6), UC-AD18 (8 ms, tick exact), faults
+  208 / 209. `tests/noretry.rs` (15).
+* **Runtime Link Testing using Parity** (3.9; `rlt.rs`): `+UCIE_RLT_RUST=<ctl>` / `+UCIE_RLT_SV=<ctl>` give the Error and Link Testing Control registers (Tx Enable 10h, Rx Enable 20h,
+  N in bits 8:6), `+UCIE_RLT=n` makes the Rust die program them over the sideband (the register test of every run wrote all ones to them), take the Link through a Retrain (with
+  `+UCIE_PM=1` through L1) and run n more flits each way; the inserts, the checks, the Parity Log, the Nak, the 8 ms handshake timeout (`+UCIE_RLTMUTE=1`, the module gives up and logs
+  Adapter Timeout) and `+UCIE_RLT_BAD=1` (the Rust die corrupts one parity byte on purpose, the module must log it) are counted in the PASS line (`rlt_*`, `ato_*`). UC-RL1 .. UC-RL3,
+  faults 210 .. 213. `tests/rlt.rs` (23).
+* **Not done in round 7**: Advanced Package clock / track / Valid repair and sideband repair (see the OPEN table of `spec-review.md` for what it takes and why no part of it is claimed);
+  the SV reference stays a Standard Package module.
 
 ## 8. Scope: what is not modelled, and why
 

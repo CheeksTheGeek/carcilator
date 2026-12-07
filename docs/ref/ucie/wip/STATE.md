@@ -17,8 +17,14 @@ environment, `runq.sh` runs one quick E2E run, `lint.sh` is a fast SV lint), tar
 * 123 rules (120 + AD17 .. AD19, RL1 .. RL3 = 126; see `rules.md`).
 
 ## Left (exactly)
-1. **Item 2** (Advanced Package clock / track / Valid repair, sideband repair, register 9.5.3.39): NOT started; see the decision in `spec-review.md`.
-2. `run_all.sh` full run in a fresh OUT_ROOT + `SWEEP=1` (same OUT_ROOT, `SKIP_BUILD=1`), `tools/ucie/test.sh`, cargo test, clippy: not yet run on the final SHA.
-3. The four timeout reruns (advrep run8, advrev run29, mgmt run243, mgmt run247) with `RUN_TIMEOUT=3600`: pin them by plusargs from the run list, not by index.
-4. Source mutation (copy `/mnt/bulk/carc-scratch-models/ucie6/mut_all.sh`, retarget REPO / target / TMPDIR / output to ucie7, <= 8 workers, add `rlt` / `noretry` to the stage map) and
-   `tools/ucie/mutate.sh`; `mutation-report.md` and README section 5 counts.
+Cheap checks done on the current tree: `cargo test -p ucie` 241 tests ok (tools/ucie/test.sh rc=0 incl. clippy of ucie and ucie-carc), rules.md regenerated (126 rules).
+E2E spot runs passed on the quick config (no-Retry formats 2/4/5/6 +LD=7, no-format, RLT retrain / L1 / one-direction / Nak / mute, faults 207..213); NOT yet run through run_all.sh.
+1. **Item 2** (Advanced Package clock/track/Valid + sideband repair): NOT started, see OPEN row in spec-review.md; needs an Advanced Package SV module for a real reference.
+2. **Final gates** (one SHA, fresh OUT_ROOT, RUN_TIMEOUT=3600): `/mnt/bulk/carc-scratch-models/ucie7/b.sh tools/ucie/run_all.sh` with OUT_ROOT set, then `SWEEP=1 SKIP_BUILD=1` with the SAME OUT_ROOT,
+   then `b.sh tools/ucie/test.sh`. Item 5 reruns are pinned by plusargs: run8 = `advrep|PASS||$NEED_SELF`, run29 = `advrev|PASS||$NEED_SELF`; the old mgmt run243/247 do not exist at those
+   indices (mgmt runs are 267..284): the full gate with RUN_TIMEOUT=3600 covers them. Update README section 5 counts (run total now 331 + SWEEP).
+3. **Mutation**: `/mnt/bulk/carc-scratch-models/ucie7/mut_all.sh <name> <=8 workers> [files]` (`LISTONLY=1` lists: 8399 mutants incl. rlt.rs). Measured ~6 mutants/min with 8 workers, so the full
+   set is ~20 h: run it per file (`chk`, `d2d`, `phy`, ...), `--only <tsv>` to rerun survivors. Sample done: rlt.rs 52 run, 51 KILLED, 1 SURVIVED (`rlt.rs:57 lit 1->0`, `self.acc[x] ^= b & 1 == 1`
+   in `Rx::chunk`: needs a test whose data byte parity matters at the receiver, or an equivalence note). Then `tools/ucie/mutate.sh` and mutation-report.md.
+4. Known limits listed in spec-review.md (round 7 section); SV mute-responder not E2E-tested (RLTMUTE makes the Rust die mute, the module times out).
+Target dirs were deleted; rebuild with b.sh (it sets CARGO_TARGET_DIR=/mnt/bulk/carc-target/ucie7).

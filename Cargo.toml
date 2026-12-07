@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask", "test_regress_rs"]
+# The model library is its own workspace (own Cargo.lock and profiles), so its dependencies can never move the
+# simulator's versions or release profile.
+exclude = ["models"]
 
 [workspace.package]
 version = "0.1.0"

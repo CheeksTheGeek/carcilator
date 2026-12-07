@@ -7,3 +7,5 @@ out[0-9]*/
 *.pyc
 crates/carc-codegen-native/*.tmp
 xtask/*.tmp
+rustc-ice-*.txt
+*.profraw

@@ -103,8 +103,18 @@ DPI-C and VPI are available through C ABIs ([`docs/dpi.md`](docs/dpi.md), [`docs
 | `tools/bench/` | RTLMeter harness and profiling scripts |
 | `xtask/` | `cargo xtask regress` and other developer commands |
 | `docs/` | design, semantics and measurement notes ([index](docs/README.md)) |
+| `models/` | **carc-models**: the Rust verification model library (protocols, buses, memories) that runs under Carcilator; its own Cargo workspace. See [`models/README.md`](models/README.md) |
+
+The repository holds two Cargo workspaces: the simulator at the root and the model library in `models/`. Build
+them separately (`cargo build` here, `cd models && cargo build` there); the root workspace excludes `models/`,
+so neither can change the other's dependency versions or release profile.
 
 ## License
 
-LGPL-3.0-only OR Artistic-2.0, like Verilator, from which parts are ported. See
-[`LGPL-3.0-only.txt`](LGPL-3.0-only.txt) and [`Artistic-2.0.txt`](Artistic-2.0.txt).
+Per directory:
+
+- **The simulator** (everything outside `models/`): LGPL-3.0-only OR Artistic-2.0, like Verilator, from which parts
+  are ported. See [`LGPL-3.0-only.txt`](LGPL-3.0-only.txt) and [`Artistic-2.0.txt`](Artistic-2.0.txt).
+- **The model library** (`models/`): per crate, as listed in [`models/LICENSE.md`](models/LICENSE.md). The
+  pcieVhost-derived crates are GPL-3.0-or-later; the others are proprietary (all rights reserved), and publishing
+  the source does not grant a licence to use it.

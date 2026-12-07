@@ -14,5 +14,5 @@ cd "$SCR" && rm -f pvh_trace_*.txt
 timeout ${B2B_TIMEOUT:-600} "$CARGO_TARGET_DIR/release/b2b" "$S" --trace . > run.log 2>&1 || echo "b2b exit $?"
 tail -1 run.log
 grep -a "SCOREBOARD" run.log || true
-echo "oracle: $(grep -a 'SCOREBOARD\|finish at' /root/lab/carc-models/oracle/runs/$S/log.txt | tr '\n' ' ')"
-python3 -I "$HERE/oracle/compare.py" /root/lab/carc-models/oracle/runs/$S .
+echo "oracle: $(grep -a 'SCOREBOARD\|finish at' $HERE/oracle/runs/$S/log.txt | tr '\n' ' ')"
+python3 -I "$HERE/oracle/compare.py" $HERE/oracle/runs/$S .

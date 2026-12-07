@@ -1,6 +1,6 @@
 # carc-models: protocol, bus and memory models for Carcilator
 
-Status: plan, 2026-11-26. Owner: Chaitanya Sharma. Home: `/root/lab/carc-models`.
+Status: plan, 2026-11-26. Owner: Chaitanya Sharma. Home: `models/` of the Carcilator repository.
 
 ## 1. Why
 

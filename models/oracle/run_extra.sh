@@ -3,12 +3,12 @@
 # run_oracle.sh runs the fork's own, in a PRIVATE copy of the oracle and VProc (the shared trees are never touched).
 # Usage: oracle/run_extra.sh [scenario ...]    (default: every directory of oracle/extra-scenarios)
 # Env:   SCR  scratch dir that holds the private copy (default /mnt/bulk/carc-scratch-models/gen7)
-#        OUT  where the golden runs go (default /root/lab/carc-models/oracle/runs, gitignored; g3.sh reads it)
+#        OUT  where the golden runs go (default models/oracle/runs, gitignored; g3.sh reads it)
 # Any oracle/extra-scenarios/patches/*.patch is applied (patch -p1, in the private pcievhost-oracle copy only).
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 SCR=${SCR:-/mnt/bulk/carc-scratch-models/gen7}
-OUT=${OUT:-/root/lab/carc-models/oracle/runs}
+OUT=${OUT:-$HERE/oracle/runs}
 SRC=$SCR/pcievhost-oracle
 VT=$SRC/verilog/test
 mkdir -p "$SCR" "$OUT"

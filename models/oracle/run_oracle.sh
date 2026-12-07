@@ -4,9 +4,10 @@
 # Needs the oracle worktree /root/lab/pcievhost-oracle (detached at the fork's gen6-si head, PVH_TRACE patch in
 # verilog/pcieVHost/pcieVHost.v) and VProc at /root/lab/vproc.
 set -u
-SRC=/root/lab/pcievhost-oracle
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SRC=${SRC:-/root/lab/pcievhost-oracle}
 VT=$SRC/verilog/test
-OUT=/root/lab/carc-models/oracle/runs
+OUT=${OUT:-$HERE/oracle/runs}
 mkdir -p $OUT
 cd $VT
 scen=("$@")

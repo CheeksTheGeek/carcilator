@@ -19,7 +19,7 @@ Each idea has the same sections:
 | **Carcilator** | `/root/carcilator` | A Rust, Verilator-style SystemVerilog simulator on slang. It turns SV into Rust, compiles it with rustc, and uses an interpreter only as a reference. |
 | **sv-lang** | `/root/lab/slang` | Our Rust bindings to the slang SV front end, published on crates.io. |
 | **vj** | `/root/vj` | A second Rust simulator: four-state and event-driven, on LLVM. |
-| **carc-models** | `/root/lab/carc-models` | 112 crates, about 710k lines of Rust, about 1,130+ cited rules, fault isolation, mutation testing, SV references, version history. Covers PCIe, CXL, USB 2/3/4/PD/host controllers/classes, DP, HDMI, Ethernet, DDR1–5, LPDDR1–6, GDDR4–7, HBM2–4, SPHBM4, DDR5 modules, NVMe, SD and the on-chip buses. |
+| **carc-models** | `models/` | 112 crates, about 710k lines of Rust, about 1,130+ cited rules, fault isolation, mutation testing, SV references, version history. Covers PCIe, CXL, USB 2/3/4/PD/host controllers/classes, DP, HDMI, Ethernet, DDR1–5, LPDDR1–6, GDDR4–7, HBM2–4, SPHBM4, DDR5 modules, NVMe, SD and the on-chip buses. |
 | **vfio-user + QEMU loop** | `crates/vfio-user`, `tools/guest` | A real Linux driver in a QEMU guest drives RTL through our own vfio-user server and the Rust PCIe core. |
 | **Open-source design harness** | `tools/oss` | 17+ unmodified open-source designs passing: Corundum, verilog-pcie, LitePCIe, LiteDRAM, OpenNIC, SD controllers and others. |
 | **AMD Alveo U250** | Currently off the bus; the RTX 3090 has its slot | A big FPGA with 64 GB DDR4 and a proven custom-RTL flow, plus NANDi and the Qwen/LFM accelerators already run on it. It needs re-seating, or a second host, to be used again. |

@@ -122,7 +122,7 @@ spelled out; check each call's overload/argument order against `pcieModelClass.h
 `pcie.e.<snake_name>` on the `Engine`.
 
 **Done = G3 PASS:** `oracle/g3.sh <name>` (b2b harness + `oracle/compare.py` against the golden run in
-`/root/lab/carc-models/oracle/runs/<name>`) prints `G3 PASS`, and the scenario's own verdict lines (`SCOREBOARD: ...`, the
+`models/oracle/runs/<name>`) prints `G3 PASS`, and the scenario's own verdict lines (`SCOREBOARD: ...`, the
 `PASS`/`FAIL` prints) match the oracle `log.txt`. Lane traces must be equal on every compared edge of both nodes, and the
 run must end on the same edge.
 

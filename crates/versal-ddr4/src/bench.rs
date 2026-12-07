@@ -34,7 +34,7 @@ pub enum Op {
 
 pub struct Rng(pub u64);
 impl Rng {
-    pub fn next(&mut self) -> u64 {
+    pub fn step(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -140,14 +140,14 @@ impl Driver {
                 }
                 if self.lw_aw_done && self.lw_w_done {
                     self.st = St::LB;
-                    self.delay = (self.rng.next() % 4) as i32;
+                    self.delay = (self.rng.step() % 4) as i32;
                 }
             }
             St::LB if lo.bvalid && l.bready => self.st = St::Wait(1),
             St::LB if self.delay < -40 => self.st = St::Wait(1),
             St::LAr if l.arvalid && lo.arready => {
                 self.st = St::LR;
-                self.delay = (self.rng.next() % 4) as i32;
+                self.delay = (self.rng.step() % 4) as i32;
             }
             St::LR if lo.rvalid && l.rready => {
                 if let Some(Op::Lr { off }) = self.cur {
@@ -223,7 +223,7 @@ impl Driver {
                 a.arburst = burst;
                 a.arid = 2;
             }
-            (St::R, _) => a.rready = self.rng.next() % 4 != 0,
+            (St::R, _) => a.rready = !self.rng.step().is_multiple_of(4),
             (St::LAw, Some(Op::Lw { off, v, skew })) => {
                 let t = self.delay;
                 self.delay += 1;

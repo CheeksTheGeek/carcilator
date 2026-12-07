@@ -139,7 +139,7 @@ impl VersalCore {
         let (axi_out, app) = self.ad.step(&axi, &nat);
 
         // fault injection: the register file's FI_D / FI_ECC XOR into the next write; they clear once it has been applied
-        self.mc.fi = self.regs.injection().map(|(d, e)| (d, e));
+        self.mc.fi = self.regs.injection();
         let (app_out, ctl) = self.mc.cycle(&self.app_prev, rsp);
         if self.mc.fi_done {
             self.mc.fi_done = false;

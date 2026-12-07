@@ -1,20 +1,20 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
-# Memory-controller shells (lane vshell2): state and resume note
+# Memory-controller shells (lane memshell): state and resume note
 
-Task: port-exact shells + controller behaviour + checker + tests + E2E + mutation + sweep + version history for
-Agilex 5 EMIF (UG-817467), Agilex 7 M-Series EMIF (UG-772538), Agilex 7 F/I-Series EMIF (UG-683216), Versal Soft DDR4 (PG353), Versal NoC / DDRMC (PG313).
-The PG194 AXI Bridge family (done first, `docs/design/axipcie3-shell.md`) consumed the lane; **none of the five memory shells exists yet.** What is on disk:
+Task order: (1) Versal Soft DDR4 (PG353), (2) Agilex 5 EMIF + Agilex 7 M-Series EMIF (AXI4, DDR4 first), (3) Agilex 7 F/I-Series EMIF (Avalon-MM), (4) PG313 NoC DDRMC user refresh,
+(5) DDR5 / LPDDR4 / LPDDR5 controller cores on `crates/dfi-phy`. Port tables of all five are in `docs/ref/memshell/*-ports.{json,md}` (`tools/memshell/ports_{amd,altera}.py`).
 
-## Done
+## Step 1: Versal Soft DDR4 (PG353): DONE (see docs/design/versal-ddr4-shell.md)
 
-* `tools/memshell/ports_altera.py`, `tools/memshell/ports_amd.py` and their outputs `docs/ref/memshell/*-ports.{json,md}`: the guides' own interface tables as port lists
-  (names, directions, interface, table number; widths where the guide writes them). Counts: Agilex 5 DDR4 79 / DDR5 120 / LPDDR4 238 / LPDDR5 242 ports (per-channel
-  repetitions included), Agilex 7 M DDR4 62 / DDR5 60 / LPDDR5 77, Agilex 7 F/I DDR4 96 (+ QDR-IV 64), Versal Soft DDR4 85 (Tables 15, 32, 34), Versal NoC DDRMC 4 (Table 14 user refresh).
+* `crates/versal-ddr4-ecc` (register file, rules V4-ECC-1..11, 14 faults), `crates/versal-ddr4` (shell core `core.rs`, port monitor `chk.rs`, 25 faults `fault.rs`, rules `rules.rs`,
+  bench `bench.rs`, scripts `scenario.rs`), `crates/ddr4-mig-carc/src/versal.rs` (foreign module `VersalMc`), `rtl/versal_ddr4/` (foreign decl, `tb_versal.sv` = the SV reference),
+  `tools/memshell/{gen_shell.py,check_ports.py,test_check_ports.py,build_versal.sh,run_all.sh,versal_faults.txt}`.
+* Gates: `cargo test --release -p versal-ddr4 -p versal-ddr4-ecc -p ddr4-mig`, `python3 -I tools/memshell/test_check_ports.py`, `tools/memshell/run_all.sh <scratch>`.
+* The pattern for steps 2-4: a pure-Rust core (front end + controller wrapper) + a port monitor with its OWN shadow + a `Fault` enum with one fault per rule + a Carcilator foreign module +
+  an SV bench whose expectations are derived by hand from the guide + `run_all.sh` (port check both directions, clean composed / fast, one run per fault, 20-seed sweep).
+  The monitor attributes a mismatch to a rule by the hypothesis the observation fits and then adopts the faulty behaviour in its shadow (one fault = one report): reuse `chk.rs` structure.
 
-* `crates/versal-ddr4-ecc` (workspace member): the PG353 ECC control / status register file behind `s_axi_ctrl_*` (Tables 35-50) as a pure model: 9 rules `V4-ECC-1..9` (`versal-ddr4-ecc-rules.md`),
-  12 faults each caught by exactly its rule (`tests/rules.rs`), boundary tests, mutation 156 killed / 7 equivalent (`versal-ddr4-ecc-mutation-report.md`). Not yet wired to a controller: no foreign module, no shell, no E2E.
-
-## Facts read from the guides (primary source, for the rules)
+## Facts read from the guides (primary source, for the rules of steps 2-4)
 
 * **Agilex 5** (UG-817467): the user port is **AXI4** (`s0_axi4_*`, 256-bit data, up to 7-bit ARID/AWID), not Avalon; `s0_axi4_reset_n` (interface `s0_axi4_ctrl_ready`) = calibration complete;
   `s0_axi4_clock_out` (SYNC) / `s0_axi4_clock_in` (ASYNC) user clocks; `core_init_n`; `s0_axi4lite_*` is the sideband to the IOSSM; pins `mem_0_*`, `mem_0_ck_t/c`, `mem_0_reset_n`, `oct_rzqin_0`, `ref_clk`.
@@ -24,20 +24,25 @@ The PG194 AXI Bridge family (done first, `docs/design/axipcie3-shell.md`) consum
   `ref_clk`; DDR4 / DDR5 / LPDDR5 sections.
 * **Agilex 7 F/I-Series** (UG-683216): Avalon-MM `ctrl_amm_*` (Table 28) with `local_cal_success`/`local_cal_fail`, `emif_usr_clk`, `emif_usr_reset_n`, ECC interface `ctrl_ecc_*` (Tables 32-34),
   `ctrl_mmr_slave`, AFI interface (Table 25), `local_reset_req/status`.
-* **Versal Soft DDR4** (PG353): the native `app_*` interface (Table 15) and AXI4 slave (Table 32: "Only INCR/WRAP supported", an unsupported awburst "defaults to an INCR burst type" -- the MIG AXI adapter
-  of `crates/ddr4-mig` implements FIXED, so this is a behavioural difference), AXI4-Lite ECC control (Table 34) with the register map of Tables 35-47 (ECC status, interrupt enable, on/off control,
-  correctable error counter, first failing address / data / ECC; reads of reserved or write-only registers return 0xDEADDEAD) -- the MIG shell's control port is a stub, this is real work.
 * **Versal NoC + DDRMC** (PG313): the guide tabulates the DDR pin configurations (Tables 1-3), AXI feature support of the NMU (Table 6), the user refresh ports (Table 14: `ref_rank_en_<channel>_<controller>[3:0]`,
   `ref_ack_*`, `ref_usr_port_available/cal_done`; refresh is internal until the PS switches to user refresh mode through `DDRMC_MAIN.reg_config1`), ECC error injection / reporting (Tables 8-13).
   The NoC ports are the AXI NoC IP's NMU / NSU interfaces, whose signal lists are not in this guide.
 
-## Plan (what a continuation does, in order)
+## RESUME: what is left, in order
 
-1. A generic generator `tools/memshell/gen_shell.py <family> <config>`: a port-exact SV wrapper (the table above, widths from the configuration) around the existing MIG shells
-   (`tools/mig/gen_shell.py mig_x64_axi` / `mig_x72_axi` / `mig_x64_native`), so the DDR4 controller, DFI PHY and DDR4 device models are reused unchanged. Mismatch to resolve first: the MIG AXI data width is
-   512 bit (x64 BL8) while Agilex 5 is 256 bit (x32 BL8; x64 needs the lockstep pair) -- either a width converter in the wrapper or an x32 lane count in `ddr4-mig-carc`.
-2. Versal Soft DDR4 first (nearest to the MIG): FIXED -> INCR remap, ECC register file Tables 35-47 as a pure crate with rule IDs (`V4-ECC-*`) and faults, in the `axipcie3` pattern
-   (`rules.rs` / `fault.rs` / `conformance.rs` / `chk.rs`); the controller must expose `ecc_single`, `ecc_multiple`, `ecc_err_addr` on the AXI variant (`MigAxiMc` has no such ports today).
-3. Agilex 5 and M-Series AXI4 front ends (same wrapper, rules from the quoted limits), then the F/I-Series Avalon-MM front end (new: `ctrl_amm_*` -> `app_*`), then the PG313 user-refresh port.
-4. DDR5 / LPDDR4 / LPDDR5 variants of the Altera guides need controllers on top of `crates/dfi-phy` (DDR5, LPDDR5, LPDDR6 PHYs exist, no controller crate does): out of reach of a wrapper.
-5. For each shell: E2E on the DDR4 device models (`tools/mig/run_all.sh` pattern), `tools/<family>/run_all.sh`, 20-seed sweep, mutation to zero unexplained, version history from the guide revision history.
+2. **Agilex 5 / Agilex 7 M-Series EMIF, DDR4.** Reuse `ddr4-mig` + `AxiAdapter` behind a new crate `crates/emif-axi` (rules from the quoted limits: FIXED unsupported (M-Series: 'b00 reserved), unaligned address
+   rule (Agilex 5 Table 13), narrow reads unsupported in lockstep, awlen 0..255 on the M-Series; 256-bit data on Agilex 5 = a 256-bit view of the 512-bit adapter (x32 BL8 = 32-byte word: either a width
+   converter or an x32 lane count in `ddr4-mig-carc`; the first is cheaper); calibration-complete as reset (`s0_axi4_reset_n`); the AXI4-Lite sideband `s0_axi4lite_*` (32-bit aligned only). First: extend
+   `tools/memshell/ports_altera.py` with the pins and clocks the guide names (`mem_0_*`, `ref_clk`, `oct_rzqin_0`, `core_init_n`), then `gen_shell.py agilex5_ddr4 | agilex7m_ddr4`, a monitor, faults, `tb_*.sv`, `run_all.sh`.
+   NOTE `AxiAdapter` implements FIXED; the M-Series does not support it: decide (guide silent) between "treated as INCR like PG353" and "protocol violation reported" and write it as "defined here".
+3. **Agilex 7 F/I-Series EMIF, DDR4:** new Avalon-MM front end (`ctrl_amm_*` -> `app_*`: `amm_ready`, `amm_read`, `amm_write`, `amm_address`, `amm_burstcount`, `amm_byteenable`, `amm_readdatavalid`; the
+   `crates/avalon` crate has the Avalon-MM rules/checker to reuse) + `ctrl_ecc_*` reporting + `local_cal_success`. Same bar.
+4. **PG313 Versal NoC DDRMC user refresh port:** `ref_rank_en_*[3:0]` / `ref_ack_*` / `ref_usr_port_available` / `ref_usr_port_cal_done` (Table 14) on top of the MIG controller's user refresh (`app_ref_req`
+   refreshes every rank in series, tRFC/2 apart); refresh internal until `DDRMC_MAIN.reg_config1` switches to user mode (a register model is needed: the PS register block is not in PG313's tables, read AM012 first).
+5. **DDR5 / LPDDR4 / LPDDR5 controllers** on `crates/dfi-phy` (DDR5, LPDDR5, LPDDR6 PHYs exist; no controller crate does): each needs the JEDEC command encoding (device crates `ddr5`, `lpddr4`, `lpddr5`),
+   timing from the device models' `DramParams`-like tables, init/MRS scripts, refresh, ZQ/training handshakes, a checker and a Carcilator E2E against the existing device models. Largest item by far.
+6. For every shell: mutation to zero unexplained (workers <= 8, delete `/mnt/bulk/carc-target/memshell-mut*` after each round), version history, compliance map.
+
+## Open items of step 1
+
+* Mutation of `crates/versal-ddr4/src/chk.rs` and of `crates/versal-ddr4-ecc/src/lib.rs` (the old 156/7 report is stale after V4-ECC-10/11): see docs/ref/memshell/versal-ddr4-mutation-report.md if present, else not run.

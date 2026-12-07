@@ -6,6 +6,7 @@
 //!
 //! Register compares are made when the shell is settled (no AXI transfer outstanding for `settle` cycles): an ECC error of a read-modify-write
 //! is logged some cycles after the write response (defined here).
+#![allow(clippy::needless_range_loop)]
 
 use crate::core::{LiteIn, LiteOut};
 use ddr4_mig::axi::{AxiIn, AxiOut, beat_addrs};

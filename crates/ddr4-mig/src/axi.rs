@@ -136,6 +136,9 @@ pub fn beat_addrs(addr: u64, len: u8, size: u8, burst: u8) -> Vec<u64> {
     v
 }
 
+/// A read beat waiting for the master: (data, unknown bits, id, last, rresp).
+type RBeat = ([u8; WORD], [u8; WORD], u32, bool, u8);
+
 #[derive(Debug, Default)]
 pub struct AxiAdapter {
     /// x72 channel: a write with partial strobes is issued as `wr_bytes` (read-modify-write).
@@ -146,7 +149,7 @@ pub struct AxiAdapter {
     ar: VecDeque<Burst>,
     b: VecDeque<u32>,
     r_tags: VecDeque<(u32, bool)>,
-    r_out: VecDeque<([u8; WORD], [u8; WORD], u32, bool, u8)>,
+    r_out: VecDeque<RBeat>,
     // the native command / data being presented
     cmd: Option<(bool, u64)>,
     data: Option<([u8; WORD], [u8; WORD], u64)>,

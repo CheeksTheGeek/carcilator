@@ -30,20 +30,20 @@ pub fn data_script(seed: u64, n: usize) -> Vec<Op> {
     let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut v = vec![];
     for k in 0..n {
-        let burst = [0u8, 1, 1, 2, 3][(r.next() % 5) as usize];
-        let size = 3 + (r.next() % 4) as u8;
-        let len = if burst == 2 { [1u8, 3, 7][(r.next() % 3) as usize] } else { (r.next() % 6) as u8 };
-        let mut addr = (r.next() % 200) * 64 + 0x10_0000;
+        let burst = [0u8, 1, 1, 2, 3][(r.step() % 5) as usize];
+        let size = 3 + (r.step() % 4) as u8;
+        let len = if burst == 2 { [1u8, 3, 7][(r.step() % 3) as usize] } else { (r.step() % 6) as u8 };
+        let mut addr = (r.step() % 200) * 64 + 0x10_0000;
         if burst == 1 {
-            addr += r.next() % 64;
+            addr += r.step() % 64;
         } else {
-            addr += (r.next() % (64 >> size)) << size;
+            addr += (r.step() % (64 >> size)) << size;
         }
         if burst != 1 {
             addr = (addr >> size) << size;
         }
-        if r.next() % 2 == 0 {
-            let strb = if size == 6 { [Strb::Full, Strb::Window, Strb::Hole][(r.next() % 3) as usize] } else { [Strb::Window, Strb::Hole][(r.next() % 2) as usize] };
+        if r.step().is_multiple_of(2) {
+            let strb = if size == 6 { [Strb::Full, Strb::Window, Strb::Hole][(r.step() % 3) as usize] } else { [Strb::Window, Strb::Hole][(r.step() % 2) as usize] };
             v.push(Op::Wr { addr, len, size, burst, strb, seed: k as u32 + 1 });
         } else {
             v.push(Op::Rd { addr, len, size, burst });

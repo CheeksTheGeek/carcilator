@@ -24,3 +24,8 @@ session and the 69 fault runs observe, and the checker rules above are mutated; 
 * `tools/mutate/mutate.py ... --filter` on the changed regions of `checker.rs` (lines 420-470, 550-670, 1050-1070, 1180-1190, 1260-1280, 1460-1480 of the new file: the DEVSLP episode, the COMINIT
   handler, the SET FEATURES completion, the IDENTIFY words), 8 workers, `--cap-as 8589934592`, stage 1 = rule tests (`tools/sata/mutation-source-results-ds.tsv`): **162 mutants, 162 killed, 0 survived**. The
   unchanged remainder of the checker keeps the 548-mutant result above (its line numbers have moved, its code has not).
+
+## sata6 (rules C14, C15; 83 rules)
+
+* `tools/sata/mutate.sh` on the full tree (`tools/sata/mutation-results.tsv`): 28 limits x 2 + 83 rules off = **139 mutants, 139 killed, 0 survived, 0 not reached, `unexplained: 0`** (`off:SATA-C14` by `c14_ncq_read_has_no_auto_activate`, `off:SATA-C15` by `c15_ncq_setup_count_is_not_zero`).
+* `tools/mutate/mutate.py ... --filter 'checker.rs:13(6[0-9])[:@]'` on the two new checks of `on_dma_setup` (`tools/sata/mutation-source-results-ncq.tsv`, stage 1 = rule tests): **11 mutants, 11 killed, 0 survived**.

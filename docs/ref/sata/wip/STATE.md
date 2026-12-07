@@ -1,6 +1,26 @@
-# SATA lane state (updated 2026-12-07 by lane sata5)
+# SATA lane state (updated 2026-12-07 by lane sata6)
 
-## Done in sata5 (both items of the list)
+## Done in sata6 (two items: NCQ, then PIO-out, in the SV reference device)
+* `rtl/sata_ref/sata_dev_ref.sv` (independent, written from SATA 3.2 11.15 DFPDMAQ1-10, 13.6.2 / 13.6.4 / 13.6.5, 10.5.7 / 10.5.9 / 10.5.11, 11.9 DPIOO0-3) now implements: READ / WRITE FPDMA QUEUED (TAG in Count 7:3, queue of up to 32 in arrival order, executed oldest first after 1500 clocks of quiet so several commands are outstanding at once), the acknowledging Register FIS, DMA Setup (Buffer ID = TAG, D, A when auto-activate is supported and enabled, otherwise DMA Activate), several Data FISes per transfer (DMA Activate for each next one on a write), one Set Device Bits FIS with the ACT bits of every TAG completed since the last status (aggregated while more commands wait), a TAG in use answered with the DFPDMAQ12 Register FIS; WRITE SECTORS EXT (PIO Setup per sector: D 0, status 58h, E_Status D0h, I clear on the first block and set on the others, Data FIS, final Register FIS with I). IDENTIFY words 75 (31), 76 bit 8, 78 bit 2, 79 bit 2 (= enabled). A received command FIS is latched (cbx) so it survives a data phase.
+* Not in the SV reference (stated): queued command errors (DFPDMAQ11 / 13), NCQ NON-DATA, ATAPI, PM (Partial / Slumber / DevSleep), PIO data-in for commands other than IDENTIFY, non-zero buffer offsets (word 78 bit 1 clear), an SV host.
+* SV device defects, plusarg `+SATA_RF_<Name>`, table `tools/sata/ref_dev_faults.tsv` (name, rule, extra plusargs), each fires exactly its rule against the Rust host: NcqAckInterrupt, NcqAckBusy (C6); NcqSetupWrongBuffer (buffer id 20h + TAG), NcqSetupInterrupt (C8); NcqStatusStrayTag (C9); AutoActivateUnasked (T9, with `+SATA_NOAUTO`: the host program omits SET FEATURES 02h); NcqReadAutoActivate (C14); NcqSetupZeroCount (C15, a read with count 0 and no data); PioOutFirstIrq, PioOutLastNoIrq, PioOutSetupBusy, PioOutSetupNoDrq, PioOutEStatusIdle (C3); PioOutCountWrong (T12). run_all.sh adds them to the `ref` config; `FAULT_SWEEP=1 FAULT_ONLY="<names>"` runs them at 20 seeds.
+* Two missing rules found by the SV defects (the checker passed them) and added, cited, with tests: **C14 NcqReadAutoActivate** (13.6.2.2 field A: D = 1 needs A = 0) and **C15 NcqSetupCount** (13.6.2.2: DMA Transfer Count not 0). Tests `c14_ncq_read_has_no_auto_activate`, `c15_ncq_setup_count_is_not_zero` (negative, at-limit: count 2 / 512 and A on a write, ps-exact: the time of the DMA Setup), Rust faults NcqReadAutoActivate, NcqSetupZeroCount (83 rules, 89 faults in faults.tsv). Model: `HostStats.ncq_max` (most queued commands outstanding; the ref run prints `maxq`).
+* The reference program of the host against the SV device (`basic_program` in crates/sata-carc, 8 NCQ commands (tags 0-3, 8-10, 12; a 17-sector write and read of two Data FISes), PIO write of two blocks + DMA read-back) prints `ncq_ok pio_ok maxq` and the PASS needs ncq_ok, pio_ok, maxq >= 3 (seen: maxq 8). SATA_NOAUTO drops SET FEATURES 02h.
+* Opcode note: 34h (WRITE SECTORS EXT), 25h, 35h, 24h, EA, EC, EF are ACS values; the SATA text only names 60h / 61h, so they are taken from the existing model (not re-verifiable on disk).
+
+## Gates (final tree, sata6)
+* `tools/sata/test.sh`: rc 0, `tests passed: 201` (faults 89, rules_fis 35, others unchanged), clippy -D warnings clean for sata and sata-carc.
+* `tools/sata/run_all.sh` (default, 20 seeds): "runs matching their expectation: 164, not: 0" (148 before + 2 model runs of the new faults + 14 SV device fault runs); ref runs alone: 54 of 54 (21 PASS + 4 speed pairs + 15 host faults + 14 SV device faults); SV device defects at 20 seeds each: 280 of 280.
+* Mutation: `tools/sata/mutate.sh` 139 mutants (28 limits x 2 + 83 rules off) 139 killed, `unexplained: 0`; source mutants of the new checker lines 11 of 11 killed (docs/ref/sata/mutation-report.md).
+
+## Still missing against the LANE-RULES bar (in order)
+1. SV reference has no ATAPI / PM / DevSleep (and NCQ error flow, NCQ NON-DATA, non-zero offsets, PIO data-in other than IDENTIFY), and there is no SV host (bar 5).
+2. Four-state (X/Z) pin rules absent (bar 1).
+3. Models (phy/link/device/host) not mutated (the mutation report covers checker.rs only).
+4. LiteSATA RTL at the pins (needs a Dword-level PHY shim).
+5. Open modelling: DevSleep entry while a command is outstanding, MDAT / DETO from the Identify Device data log. README.md run table still says 69 defects in places (faults.tsv has 89).
+
+## Done in sata5 (kept for reference) (both items of the list)
 * **P8 DevslpExit** (SATA 3.2 8.5.1.2 a, b; Table 79 DETO): the device sends COMINIT within 20 ms of the DEVSLP negation (the start of the COMINIT is compared; a COMINIT at exactly negation + 20 ms is fine; no COMINIT at all is reported at negation + 20 ms at `finish`). Applies when the device entered DevSleep from DR_Ready (it went quiet while DEVSLP was asserted) or was enabled and idle in Partial / Slumber. Tests `p8_cominit_within_deto_of_the_negation` (-1, 0, +1, +1 us ps-exact, absent, Partial / Slumber), fault DevslpExitLate (device exit time 25 ms), at the pins in the Session and in Carcilator.
 * **P7 extended** (8.5.1.1 b): a host that keeps its Link up through DEVSLP is reported once, at assertion + DMDT + 1 ps (at the negation or at the first tx change after the limit), fault HostLinkInDevslp (host Phy `keep_link_in_devslp`); test `p7_host_link_through_devslp`. The old P7 test now stops its D10.2 at once (a transmission that goes on past DMDT is the new case).
 * **Device Sleep enable** (8.5.1.2, 13.3.10, 13.2.2.19 / .20): the device Phy enters DevSleep only when `Device::devsleep_enabled()` (SET FEATURES 10h / 90h Count 09h, IDENTIFY word 79 bit 8); the setting survives COMRESET and DevSleep exit (13.5.1 SSP default; only a power on reset clears it, a model bug: `Device::reset` cleared it). `PhyIn.devsleep_enabled`. SET FEATURES 09h now aborts when `DevCfg.devsleep` is false (model bug: it completed OK).
@@ -9,19 +29,6 @@
 * 8 new system faults (83 in the table), each exactly its rule in the Session and in Carcilator: HostLinkInDevslp P7, DevslpExitLate P8, DevslpNotEnabled P9, DevslpDeaf P9, DevslpReducedReturn P10 (device advertises the feature but resumes in DR_Reset), DevsleepWordClear D9, DevsleepEnableUnsupported D10, DevsleepReducedNoSupport D11. DevslpTooShort / HostWakeInDevslp now enable Device Sleep first (IDENTIFY, SET FEATURES 09h, FLUSH). Carcilator: `crates/sata-carc` schedules DEVSLP PM_SETTLE after the PM request when `scn.pm`. The new DEVSLP holds are 12 ms (`DS_HOLD`) so the run ends inside the testbench watchdog (RUN_US + 60 ms): a longer fault run reports `watchdog=1` in run_all.sh (not a model problem).
 * Not rules (by design): the host "should" conditions of 8.5.1.1 (a, b: assert only when supported and enabled) are not checked: they are recommendations, and the P9 fault needs a host that asserts without the enable.
 * Not modelled: the MDAT / DETO overrides of the Identify Device data log (13.7.9), the DETO limit is the 20 ms default; the SV reference device ignores DEVSLP.
-
-## Gates (final tree, sata5)
-* `cargo test --release -p sata`: 197 passed, 0 failed (sata unit 0, catalogue 3, bench 6, code 8, faults 87, phy 10, rules_fis 33, rules_link 23, rules_oob 22, session 5); `tools/sata/test.sh`: rc 0, "tests passed: 197", clippy `-D warnings` clean (sata and sata-carc).
-* Default `tools/sata/run_all.sh`: "runs matching their expectation: 148, not: 0".
-* `FAULT_SWEEP=1 FAULT_ONLY="HostLinkInDevslp DevslpExitLate DevslpNotEnabled DevslpDeaf DevslpReducedReturn DevsleepWordClear DevsleepEnableUnsupported DevsleepReducedNoSupport" tools/sata/run_all.sh model`: 160 runs (8 faults x 20 seeds), 160 matching, 0 not. Not re-run: the full `FAULT_SWEEP=1` of every fault (about 1850 + 160 runs; the old faults only changed their program by IDENTIFY + SET FEATURES for DevslpTooShort / HostWakeInDevslp).
-* Mutation: `tools/sata/mutate.sh` 137 mutants (28 limits x 2 + 81 rules off), 137 killed, `unexplained: 0`; `tools/mutate/mutate.py` on the changed regions of checker.rs: 162 mutants, 162 killed, 0 survived (see docs/ref/sata/mutation-report.md).
-
-## Still missing against the LANE-RULES bar (in order)
-1. SV reference has no NCQ / PIO-out / ATAPI / PM / DevSleep, and there is no SV host (bar 5).
-2. Four-state (X/Z) pin rules absent (bar 1).
-3. Models (phy/link/device/host) not mutated (the mutation report covers checker.rs only; sata5 re-ran the full limits + rules driver and the changed regions of the source driver).
-4. LiteSATA RTL at the pins (needs a Dword-level PHY shim).
-5. Open modelling: DevSleep entry while a command is outstanding (the model assumes the host asserts only when idle), MDAT / DETO from the Identify Device data log.
 
 ## Earlier lanes (sata1 - sata4)
 * sata4: DEVSLP at the pins (`Session::set_devslp`, Carcilator `devslp` pin), faults DevslpTooShort P6, HostWakeInDevslp P7, ContAfterPmnak E8, PioOutFirstIrq C3, SignatureBeforeClear C11, PacketCountWrong C13; model bugs fixed: DevSleep exit time counted from the entry, the device Phy answering a COMRESET / the Endpoint a COMWAKE in DevSleep, the host sending 12 CDB bytes whatever the PIO Setup Transfer Count announced.

@@ -39,6 +39,8 @@ off:SATA-C10	killed	rules_fis:c10_ncq_error_flow
 off:SATA-C11	killed	rules_fis:c11_soft_reset_flow
 off:SATA-C12	killed	rules_fis:c12_signature
 off:SATA-C13	killed	rules_fis:c13_packet_sequence
+off:SATA-C14	killed	rules_fis:c14_ncq_read_has_no_auto_activate
+off:SATA-C15	killed	rules_fis:c15_ncq_setup_count_is_not_zero
 off:SATA-C2	killed	rules_fis:c2_pio_in_sequence
 off:SATA-C3	killed	rules_fis:c3_pio_out_sequence
 off:SATA-C4	killed	rules_fis:c4_c5_dma_status

@@ -72,7 +72,7 @@ fault table (all 69 defects against the model, the host-side ones against the SV
 | Configuration | Runs | Result |
 |---------------|------|--------|
 | `model` (Rust host + Rust device, full program: IDENTIFY, SET FEATURES, DMA write / read, 3 NCQ writes + 3 NCQ reads, FLUSH, PIO write / read) | 20 seeds PASS (HOLD / FIFO pressure + CONTP follow the seed) + 1 plain PASS + 69 fault runs (each exactly its rule) | 90 of 90 match |
-| `ref` (Rust host + SV reference device, basic program) at Gen3 | 20 seeds PASS (HOLD / FIFO pressure) + 1 plain PASS + 15 host-side fault runs against the SV device | 36 of 36 match |
+| `ref` (Rust host + SV reference device, reference program: 8 NCQ commands outstanding at once, PIO data-out) at Gen3 | 20 seeds PASS (HOLD / FIFO pressure) + 1 plain PASS + 15 host-side fault runs + 14 SV device fault runs against the Rust host | 50 of 50 match; the 14 SV device defects at 20 seeds each: 280 of 280 |
 | speed pairs: host Gen2 / Gen1, device Gen2 / Gen1 (model and SV device) | 8 PASS | 8 of 8 match |
 
 134 end to end runs, 0 mismatches (129 before the power faults O13, P2 - P5 were added) (the first full run had 128 of 129: the ThreePmack run needed the Partial request of the partner, added afterwards; the model configuration was rebuilt and rerun: 85 of 85).

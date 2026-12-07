@@ -139,6 +139,7 @@ struct Req {
     to_pd: u8,
     status_seen: bool,
     status_t: Ps,
+    bad_start: bool,
     /// For a rate request: PCLK Rate changed, handshake observed.
     pclk_changed: bool,
     ok_seen: bool,
@@ -364,7 +365,8 @@ impl Checker {
     }
 
     /// CFG-03..06 for the encodings in `m`; `rate`, `width`, `pclk` select which of the pins changed.
-    fn check_rate_width(&mut self, t: Ps, m: &MacPins, e: &Env, rate: bool, width: bool, pclk: bool) {
+    /// CFG-03..06; returns whether Rate, Width and PCLK Rate are all defined encodings (a PHY ignores a reserved one and owes no PhyStatus).
+    fn check_rate_width(&mut self, t: Ps, m: &MacPins, e: &Env, rate: bool, width: bool, pclk: bool) -> bool {
         let mode = self.cfg.mode;
         let mut ok = true;
         let rate_kbps = match tables::rate_enc(mode, m.rate) {
@@ -410,7 +412,7 @@ impl Checker {
                 let ten_orig = ten && !m.serdes_arch;
                 let carries = if ten_orig {
                     // EncodeDecodeBypass in the original architecture: 10 / 20 / 40-bit words of line bits
-                    tables::capacity_milli(mode, true, r, p, w) >= 970
+                    tables::capacity_milli(mode, true, r, p, w) >= 1000
                 } else {
                     tables::bandwidth_ok(mode, arch, r, p, w)
                 };
@@ -419,6 +421,7 @@ impl Checker {
                 }
             }
         }
+        ok
     }
 
     // ------------------------------------------------------------------ the call
@@ -865,11 +868,14 @@ impl Checker {
             self.power_request(t, m, pm, rate_changed, e);
         } else if rate_changed {
             // ---- rate change
-            self.rate_checks(t, m, e, pm);
+            let defined = self.rate_checks(t, m, e, pm);
             let r_ch = m.rate != pm.rate;
             let p_ch = mode != Mode::Usb4 && m.pclk_rate != pm.pclk_rate;
             self.status_ctx = Some((Kind::Rate, false));
-            self.req = Some(Req { kind: Kind::Rate, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: p_ch || r_ch && false, ok_seen: false, ack_seen: false });
+            // a reserved encoding is ignored by the PHY: no request, no PhyStatus owed
+            if defined {
+                self.req = Some(Req { kind: Kind::Rate, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: p_ch || r_ch && false, ok_seen: false, ack_seen: false, bad_start: false });
+            }
         }
         // ---- receiver detect
         self.detect(t, m, pm, open);
@@ -946,7 +952,7 @@ impl Checker {
         }
         let off = self.pclk_off(m.power_down) || self.pclk_off(pm.power_down);
         self.status_ctx = Some((Kind::Power, off));
-        self.req = Some(Req { kind: Kind::Power, t0: t, from_pd: pm.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false });
+        self.req = Some(Req { kind: Kind::Power, t0: t, from_pd: pm.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false, bad_start: false });
     }
 
     fn last_dpm_ack_low(&self) -> bool {
@@ -954,7 +960,7 @@ impl Checker {
     }
 
     /// RATE-01, RATE-02 and CFG-03..06 for the changed pins.
-    fn rate_checks(&mut self, t: Ps, m: &MacPins, e: &Env, pm: &MacPins) {
+    fn rate_checks(&mut self, t: Ps, m: &MacPins, e: &Env, pm: &MacPins) -> bool {
         let mode = self.cfg.mode;
         let r_ch = m.rate != pm.rate;
         let w_ch = m.width != pm.width || m.rx_width != pm.rx_width;
@@ -974,7 +980,7 @@ impl Checker {
         if mode == Mode::Usb && (r_ch as u8 + w_ch as u8 + p_ch as u8) == 1 {
             self.flag(Rule::RateTwoOfThree, t, format!("only one of Rate ({r_ch}), Width ({w_ch}), PCLK Rate ({p_ch}) changed"));
         }
-        self.check_rate_width(t, m, e, r_ch, w_ch, p_ch);
+        self.check_rate_width(t, m, e, r_ch, w_ch, p_ch)
     }
 
     fn detect(&mut self, t: Ps, m: &MacPins, pm: &MacPins, open: Option<Kind>) {
@@ -991,7 +997,8 @@ impl Checker {
                 self.owed_status += 1;
             } else {
                 self.status_ctx = Some((Kind::Detect, m.power_down == 3));
-                self.req = Some(Req { kind: Kind::Detect, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false });
+                // a detect started with TxElecIdle deasserted is not defined behaviour (Table 8-5: illegal): its result is not judged
+                self.req = Some(Req { kind: Kind::Detect, t0: t, from_pd: m.power_down, to_pd: m.power_down, status_seen: false, status_t: 0, pclk_changed: false, ok_seen: false, ack_seen: false, bad_start: m.tx_elec_idle & 1 == 0 });
                 self.detect_done = false;
             }
         }
@@ -1097,7 +1104,7 @@ impl Checker {
                 let nelb = self.nelb_on;
                 let want_present = if nelb { m.rx_termination } else { e.far_end };
                 let want = if want_present { 3 } else { 0 };
-                if p.rx_status != want {
+                if !r.bad_start && p.rx_status != want {
                     let rule = if nelb { Rule::NelbDetect } else { Rule::DetResult };
                     self.flag(rule, t, format!("detect result RxStatus {:03b}, expected {want:03b}", p.rx_status));
                 }

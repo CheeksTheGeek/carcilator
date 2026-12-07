@@ -31,6 +31,8 @@ macro_rules! fault_tests {
 }
 
 fault_tests! {
+    f_pm_ack_without_accept => "PmAckWithoutAccept", f_pm_before_signature => "PmBeforeSignature", f_slow_partial_exit => "SlowPartialExit",
+    f_slow_slumber_exit => "SlowSlumberExit", f_wake_wrong_speed => "WakeAtWrongSpeed",
     f_burst_long => "BurstLong", f_reset_gap_long => "ResetGapLong", f_wake_gap_long => "WakeGapLong", f_five_bursts => "FiveBursts",
     f_active_after_reset => "ActiveAfterReset", f_align_too_soon => "AlignTooSoon", f_align_too_late => "AlignTooLate", f_cominit_late => "ComInitLate",
     f_d102_late => "D102Late", f_align_dwell_short => "AlignDwellShort", f_host_restarts_early => "HostRestartsEarly", f_speed_skipped => "SpeedSkipped",

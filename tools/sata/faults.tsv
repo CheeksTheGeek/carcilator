@@ -31,6 +31,11 @@ WtrmAfterStatus	SATA-L8	link
 EscapeIgnored	SATA-L9	link
 ReceiverPrimitiveInIdle	SATA-L10	link
 ThreePmack	SATA-P1	link
+PmAckWithoutAccept	SATA-P2	link
+PmBeforeSignature	SATA-P3	host
+SlowPartialExit	SATA-P4	phy
+SlowSlumberExit	SATA-P5	phy
+WakeAtWrongSpeed	SATA-O13	phy
 UnknownFis	SATA-T1	device
 ShortRegisterFis	SATA-T2	device
 ReservedBitSet	SATA-T3	device

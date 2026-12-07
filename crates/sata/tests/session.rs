@@ -73,3 +73,46 @@ fn golden_session_every_speed_pair_is_clean() {
         }
     }
 }
+
+/// Partial or Slumber entered by the host, left again by the host or by the device (9.6.5, 8.4.4.3, Table 78), then commands: clean checker.
+fn power_cycle(slumber: bool, host_wakes: bool, h: Speed, d: Speed) {
+    let mut s = session(h, d, false);
+    s.run_until(6_000_000_000);
+    run_commands(&mut s);
+    let done = s.host.host_mut().unwrap().stats.completed;
+    s.host.host_mut().unwrap().request_pm(slumber);
+    let t = s.now + 100_000_000;
+    s.run_until(t);
+    let want = if slumber { sata::phy::St::Slumber } else { sata::phy::St::Partial };
+    assert_eq!((s.host.phy_state(), s.dev.phy_state()), (want, want), "slumber {slumber}: not in low power");
+    assert!(!s.host.phyrdy() && !s.dev.phyrdy());
+    if host_wakes {
+        s.host.wake();
+    } else {
+        s.dev.wake();
+    }
+    let t = s.now + 40_000_000_000;
+    while s.now < t && !(s.host.phyrdy() && s.dev.phyrdy()) {
+        s.clock();
+    }
+    assert!(s.host.phyrdy() && s.dev.phyrdy(), "slumber {slumber} host_wakes {host_wakes}: host {:?} dev {:?} (links {:?} {:?})", s.host.phy_state(), s.dev.phy_state(), s.host.host_mut().unwrap().link.st, s.dev.dev_mut().unwrap().link.st);
+    assert_eq!(s.host.negotiated(), s.dev.negotiated());
+    s.host.host_mut().unwrap().issue(Cmd::Flush);
+    s.host.host_mut().unwrap().issue(Cmd::ReadDma { lba: 64, n: 4, addr: 0x4000 });
+    let t = s.now + 1_000_000_000;
+    s.run_until(t);
+    s.finish();
+    assert_eq!(s.host.host_mut().unwrap().stats.completed, done + 2, "commands after the wake");
+    assert!(s.tap.chk.violations.is_empty(), "slumber {slumber} host_wakes {host_wakes}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+}
+
+#[test]
+fn golden_power_cycles_are_clean() {
+    use Speed::*;
+    for slumber in [false, true] {
+        for host_wakes in [true, false] {
+            power_cycle(slumber, host_wakes, G3, G3);
+            power_cycle(slumber, host_wakes, G2, G3);
+        }
+    }
+}

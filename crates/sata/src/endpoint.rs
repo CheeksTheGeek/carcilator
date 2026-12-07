@@ -156,6 +156,21 @@ impl Endpoint {
         }
     }
 
+    fn link_quiescent(&self) -> bool {
+        match &self.node {
+            Node::Host(h) => h.link.quiescent(),
+            Node::Dev(d) => d.link.quiescent(),
+        }
+    }
+
+    /// The Transport layer of this end asks to leave Partial / Slumber (9.6.5 LPM: the Link layer goes to WakeUp, the Phy sends COMWAKE).
+    pub fn wake(&mut self) {
+        match &mut self.node {
+            Node::Host(h) => h.link.wakeup(),
+            Node::Dev(d) => d.link.wakeup(),
+        }
+    }
+
     /// One clock: `rx` is what the other end drove in the previous clock.
     pub fn step(&mut self, now: Ps, rx: &Pins) -> Pins {
         self.clk += 1;
@@ -185,6 +200,7 @@ impl Endpoint {
             self.rx_seen += 1;
         } else if rx.mode != 3 {
             self.rx_prims = 0;
+            self.last_rx = None;
             self.dec = Dec::default();
         }
         let rx_spd = match rx.spd {
@@ -192,6 +208,10 @@ impl Endpoint {
             2 => Speed::G2,
             _ => Speed::G3,
         };
+        // a COMWAKE from the far end wakes this end's Link layer as well (9.6.5: the Phy leaves Partial / Slumber when the Link layer releases the request)
+        if self.det_wake.asserted && self.link_quiescent() {
+            self.wake();
+        }
         let inp = PhyIn {
             reset: now < self.reset_until,
             rx_reset_init: self.det_reset.asserted,
@@ -264,6 +284,18 @@ impl Endpoint {
             };
             pins.dwv = true;
             pins.sym = self.enc.dword(w);
+        }
+        // in Partial / Slumber no word is on the line, but the Link layer still runs: ChkPhyRdy -> NoCommPower -> WakeUp
+        if !on_stream && !out.phyrdy && self.link_quiescent() && self.clk % 40 == 0 {
+            let idle = Prim::Align.dword();
+            match &mut self.node {
+                Node::Host(h) => {
+                    h.step(idle, false);
+                }
+                Node::Dev(d) => {
+                    d.step(idle, false);
+                }
+            }
         }
         self.was_ready = out.phyrdy;
         pins

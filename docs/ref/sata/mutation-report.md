@@ -16,4 +16,4 @@ Two drivers, both run on the tree of this report. **0 unexplained survivors; no 
    it is compared with, not counted), **0 survived**. The stage 1 test binaries are the rule tests; a mutant that none of them kills runs the whole suite (session, fault isolation, bench).
 
 Scope: the checker is where the 75 rules live, so it is the mutation target. The models (`phy.rs`, `link.rs`, `device.rs`, `host.rs`) are the stimulus side: a defect there changes behaviour the full-stack
-session and the 64 fault runs observe, and the checker rules above are mutated; mutating the models themselves was not done.
+session and the 69 fault runs observe, and the checker rules above are mutated; mutating the models themselves was not done.

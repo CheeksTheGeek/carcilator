@@ -680,6 +680,11 @@ impl Link {
             }
             L::ChkPhyRdy => {
                 if !phyrdy {
+                    // the Phy has lost the line: the elastic buffer and the CONTP state are flushed (a sustained PMREQ must not be replayed after the wake)
+                    self.rxq.clear();
+                    self.last_rx = Rx::Prim(Prim::Align);
+                    self.cont_on = false;
+                    self.cont_prim = None;
                     self.st = L::NoCommPower;
                 }
             }

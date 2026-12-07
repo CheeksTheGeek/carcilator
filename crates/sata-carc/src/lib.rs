@@ -62,6 +62,8 @@ struct Common {
     prog: i64,
     /// Ask the device for Partial at this time (the fault of the power state runs).
     pm_at: Option<Ps>,
+    wake_at: Option<Ps>,
+    pm_slumber: bool,
 }
 
 fn read_pins(io: &Io<'_>, p: &PinIdx) -> Pins {
@@ -139,8 +141,17 @@ impl Common {
         let mut cc: CheckCfg = scn.check;
         cc.device_present = true;
         let run_us = init.plusarg("SATA_RUN_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("RUN_US", 2500) as u64);
-        let pm_at = if scn.pm && host_side { Some(scn.run_ps) } else { None };
-        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { 200_000_000 } else { 0 };
+        let pm_at = if scn.pm_early && host_side {
+            Some(0)
+        } else if scn.pm && host_side {
+            Some(scn.run_ps)
+        } else {
+            None
+        };
+        // the wake request of the end that asks for it (the host side partner or the device partner), 200 us after the power management request
+        let wake_at = if scn.pm && ((scn.wake == 1 && host_side) || (scn.wake == 2 && !host_side)) { Some(scn.run_ps + sata::faults::PM_SETTLE) } else { None };
+        let pm_slumber = scn.pm_slumber;
+        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { sata::faults::PM_SETTLE + scn.wake_tail } else { 0 };
         let pin = |p: &str, out: bool| {
             let f = |n: &str| format!("{p}_{n}");
             if out {
@@ -165,6 +176,8 @@ impl Common {
             fault,
             prog,
             pm_at,
+            wake_at,
+            pm_slumber,
         }
     }
 
@@ -173,8 +186,12 @@ impl Common {
         if self.pm_at.is_some_and(|t| now >= t) {
             self.pm_at = None;
             if let Some(h) = self.ep.host_mut() {
-                h.request_pm(false);
+                h.request_pm(self.pm_slumber);
             }
+        }
+        if self.wake_at.is_some_and(|t| now >= t) {
+            self.wake_at = None;
+            self.ep.wake();
         }
         let mut rx = read_pins(io, &self.rx);
         if let Some(w) = self.wire {

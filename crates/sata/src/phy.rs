@@ -121,6 +121,8 @@ pub struct PhyCfg {
     pub junk_after_reset: bool,
     pub early_align: bool,
     pub skip_speed: bool,
+    /// Defect: the device restarts at its highest speed after Partial / Slumber instead of the negotiated one (O13).
+    pub wake_speed_max: bool,
 }
 
 impl PhyCfg {
@@ -144,6 +146,7 @@ impl PhyCfg {
             junk_after_reset: false,
             early_align: false,
             skip_speed: false,
+            wake_speed_max: false,
         }
     }
 }
@@ -158,6 +161,8 @@ pub struct HostPhy {
     speed: Speed,
     resume_pending: bool,
     wake_seen: bool,
+    /// The exit latency of Partial / Slumber runs from the wake request (own Link layer released, or COMWAKE detected), not from the entry.
+    waking: bool,
     /// The speed negotiated at power-on (kept across Partial / Slumber).
     pub negotiated: Option<Speed>,
     /// The COMINIT answered a COMRESET of ours (HP1 .. HP2B), as opposed to an unsolicited one.
@@ -167,12 +172,13 @@ pub struct HostPhy {
 
 impl HostPhy {
     pub fn new(cfg: PhyCfg) -> HostPhy {
-        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, negotiated: None, solicited: true, wake_idle_until: 0 }
+        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, waking: false, negotiated: None, solicited: true, wake_idle_until: 0 }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
         self.st = st;
         self.t_enter = now;
+        self.waking = false;
         match st {
             St::Reset => {
                 self.oob.sched = signal_bursts(Oob::ResetInit, now, self.cfg.bursts, self.cfg.burst, self.cfg.reset_gap);
@@ -280,10 +286,14 @@ impl HostPhy {
                 if i.rx_wake {
                     self.wake_seen = true;
                 }
+                if !self.waking && (i.rx_wake || !(i.partial || i.slumber)) {
+                    self.waking = true;
+                    self.t_enter = now;
+                }
                 let exit = if self.st == St::Partial { self.cfg.exit_partial } else { self.cfg.exit_slumber };
                 if self.st == St::Partial && i.slumber && !i.partial {
                     self.st = St::Slumber;
-                } else if !(i.partial || i.slumber) && now - self.t_enter >= exit {
+                } else if !(i.partial || i.slumber) && (self.wake_seen || (self.waking && now - self.t_enter >= exit)) {
                     if self.wake_seen && !i.rx_wake {
                         self.wake_seen = false;
                         self.enter(St::AwaitAlign, now);
@@ -332,6 +342,7 @@ pub struct DevPhy {
     speed: Speed,
     por: bool,
     wake_seen: bool,
+    waking: bool,
     pub negotiated: Option<Speed>,
     t_idle_from: Ps,
     started: bool,
@@ -342,12 +353,13 @@ pub struct DevPhy {
 
 impl DevPhy {
     pub fn new(cfg: PhyCfg) -> DevPhy {
-        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false }
+        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, waking: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
         self.st = st;
         self.t_enter = now;
+        self.waking = false;
         match st {
             St::Reset => {
                 self.por = true;
@@ -413,7 +425,7 @@ impl DevPhy {
                 if self.oob.done(now) {
                     let go = if self.cfg.early_align { self.oob.end() + 100_000 } else { self.oob.end() + IDLE_AFTER_WAKE + self.cfg.start_delay };
                     if now >= go {
-                        if self.resume {
+                        if self.resume && !self.cfg.wake_speed_max {
                             self.speed = self.negotiated.unwrap_or(self.cfg.max);
                         } else {
                             self.speed = self.cfg.max;
@@ -429,7 +441,7 @@ impl DevPhy {
                     self.resume = false;
                     self.enter(St::Ready, now);
                 } else if now - self.t_idle_from >= self.cfg.align_dwell {
-                    match (self.resume, self.speed.lower()) {
+                    match (self.resume && !self.cfg.wake_speed_max, self.speed.lower()) {
                         (false, Some(_)) => self.enter(St::ReduceSpeed, now),
                         _ => self.enter(St::Error, now),
                     }
@@ -458,10 +470,14 @@ impl DevPhy {
                 if i.rx_wake {
                     self.wake_seen = true;
                 }
+                if !self.waking && (i.rx_wake || !(i.partial || i.slumber)) {
+                    self.waking = true;
+                    self.t_enter = now;
+                }
                 let exit = if self.st == St::Partial { self.cfg.exit_partial } else { self.cfg.exit_slumber };
                 if self.st == St::Partial && i.slumber && !i.partial {
                     self.st = St::Slumber;
-                } else if !(i.partial || i.slumber) && now - self.t_enter >= exit {
+                } else if !(i.partial || i.slumber) && self.waking && now - self.t_enter >= exit {
                     if self.wake_seen && !i.rx_wake {
                         self.wake_seen = false;
                         self.por = false;

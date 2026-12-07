@@ -22,6 +22,9 @@ pub fn mix_seed(s: u32) -> u32 {
     x | 1
 }
 
+/// Time the power management handshake has to complete before the wake request (ps).
+pub const PM_SETTLE: Ps = 200_000_000;
+
 /// The wire hook: `(time, direction index, pins)`.
 pub type Wire = fn(Ps, usize, &mut Pins);
 
@@ -42,8 +45,14 @@ pub struct Scn {
     pub cmds: Option<Vec<Cmd>>,
     pub run_ps: Ps,
     pub dev_reset_until: Ps,
-    /// Ask for Partial at the end of the program.
+    /// Ask for Partial at the end of the program (Slumber when `pm_slumber`).
     pub pm: bool,
+    pub pm_slumber: bool,
+    /// Ask at time 0, before the device signature (P3).
+    pub pm_early: bool,
+    /// Wake request 200 us after the power management request: 0 none, 1 the host, 2 the device; the run goes on `wake_tail` after it.
+    pub wake: u8,
+    pub wake_tail: Ps,
     pub wire: Option<Wire>,
     pub seed: u32,
 }
@@ -66,6 +75,10 @@ impl Scn {
             run_ps: 2_500_000_000,
             dev_reset_until: 4_000_000,
             pm: false,
+            pm_slumber: false,
+            pm_early: false,
+            wake: 0,
+            wake_tail: 0,
             wire: None,
             seed: 1,
         }
@@ -135,10 +148,20 @@ impl Scn {
         if trace {
             s.tap.trace = Some(vec![]);
         }
+        if self.pm_early {
+            s.host.host_mut().unwrap().request_pm(self.pm_slumber);
+        }
         if self.pm {
             s.run_until(self.run_ps);
-            s.host.host_mut().unwrap().request_pm(false);
-            let end = s.now + 200_000_000;
+            s.host.host_mut().unwrap().request_pm(self.pm_slumber);
+            let end = s.now + PM_SETTLE;
+            s.run_until(end);
+            match self.wake {
+                1 => s.host.wake(),
+                2 => s.dev.wake(),
+                _ => {}
+            }
+            let end = s.now + self.wake_tail;
             s.run_until(end);
         } else {
             s.run_until(self.run_ps);
@@ -287,6 +310,43 @@ pub const FAULTS: &[Fault] = &[
     Fault { name: "ThreePmack", rule: "SATA-P1", side: "link", apply: |s| {
         s.dev.link.pmack_count = 3;
         s.pm = true;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "PmAckWithoutAccept", rule: "SATA-P2", side: "link", apply: |s| {
+        s.check.pm_accept = false;
+        s.pm = true;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "PmBeforeSignature", rule: "SATA-P3", side: "host", apply: |s| {
+        s.hf.pm_before_sig = true;
+        s.pm_early = true;
+        s.cmds = Some(vec![Cmd::Flush]);
+    } },
+    Fault { name: "SlowPartialExit", rule: "SATA-P4", side: "phy", apply: |s| {
+        s.dphy.exit_partial = 30_000_000;
+        s.pm = true;
+        s.wake = 1;
+        s.wake_tail = 3_000_000_000;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "SlowSlumberExit", rule: "SATA-P5", side: "phy", apply: |s| {
+        s.dphy.exit_slumber = 15_000_000_000;
+        s.pm = true;
+        s.pm_slumber = true;
+        s.wake = 1;
+        s.wake_tail = 30_000_000_000;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "WakeAtWrongSpeed", rule: "SATA-O13", side: "phy", apply: |s| {
+        s.hphy = PhyCfg::new(Speed::G2);
+        s.dphy.wake_speed_max = true;
+        s.pm = true;
+        s.wake = 1;
+        s.wake_tail = 3_000_000_000;
         s.cmds = Some(vec![Cmd::Flush]);
         s.run_ps = 6_000_000_000;
     } },

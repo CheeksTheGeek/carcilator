@@ -25,7 +25,7 @@ coverage `compliance-map.md`, the mutation report `mutation-report.md`, the open
 | `fis.rs` | 10.5 | all FIS types (27h 34h 39h 41h 46h 58h 5Fh A1h), layouts, reserved fields, direction, BIST modes |
 | `device.rs`, `host.rs` | 10.6, 10.7, 11.2 - 11.12, 11.15, 12.2, 13.2, 13.3, 13.6 | device and host transport + command layer: non-data, PIO in / out, DMA in / out, FPDMA QUEUED (NCQ read / write, out-of-order, auto-activate, the NCQ error log), SRST, signature, IDENTIFY, SET FEATURES, ATAPI PACKET (INQUIRY, TEST UNIT READY, READ CAPACITY, READ (10)) |
 | `rules.rs`, `checker.rs` | all | the 75 cited rules and the passive checker on the cable |
-| `endpoint.rs`, `bench.rs`, `sim.rs`, `faults.rs` | | the pin-level endpoint (one OOB unit interval = 667 ps per clock) and tap, the Dword bench, the Phy pair, the fault table (64 defects) |
+| `endpoint.rs`, `bench.rs`, `sim.rs`, `faults.rs` | | the pin-level endpoint (one OOB unit interval = 667 ps per clock) and tap, the Dword bench, the Phy pair, the fault table (69 defects) |
 
 ## What the checker looks at
 
@@ -42,13 +42,15 @@ against Table 59 (the table says shall-not-detect at 525 ns and 175 ns, the pros
 * `cargo test --release -p sata`: known answers (`code.rs`), Phy back to back (`phy.rs`), Dword bench (`bench.rs`, golden runs are clean for the checker incl. HOLD / FIFO pressure / CONTP),
   the rule tests (`rules_oob.rs` O1 - O13 P1 - P7, `rules_link.rs` E1 - E9 L1 - L10, `rules_fis.rs` T1 - T15 C1 - C13 D1 - D8: a **negative**, an **at-limit** and a
   **picosecond-exact** test per rule: the violation's time stamp is asserted, and for timed rules the limit is moved by one ps both ways), the catalogue gate,
-  `session.rs` (full stack at the pins for every speed pair, with the checker) and `faults.rs` (**fault isolation**: 64 defects, each must be reported by exactly its own rule on a full session).
+  `session.rs` (full stack at the pins for every speed pair, with the checker) and `faults.rs` (**fault isolation**: 69 defects, each must be reported by exactly its own rule on a full session).
 * `tools/sata/test.sh`: cargo test + clippy `-D warnings` for both crates.
 * `tools/sata/run_all.sh`: the Carcilator end to end runs (see below); `tools/sata/mutate.sh` and `tools/mutate/mutate.py`: mutation.
 
-Rules without a system level fault run (their fault isolation is the negative trace test, which asserts exactly that rule): O13 WakeSpeed, E8 ContPrimitive, P2 PmNakDeny, P3 PmAfterReset,
-P4 / P5 exit latency, P6 / P7 DevSleep, C3 PioOutSequence (for the device side), C11 SoftResetFlow, C13 PacketSequence. They need Partial / Slumber / DevSleep wake sequences, a PIO write
-with a defective device, or an ATAPI device in the session; the models implement the behaviour but the session fault table does not drive it.
+Power at the pins: the Endpoint steps its Link layer while the Phy is in Partial / Slumber and wakes it on a COMWAKE from the far end (`Endpoint::wake` for a local request); `tests/session.rs` runs
+Partial and Slumber cycles woken by either end at Gen3 and Gen2 with commands before and after (clean checker), and the fault table has O13 (WakeAtWrongSpeed), P2 (PmAckWithoutAccept), P3 (PmBeforeSignature),
+P4 (SlowPartialExit) and P5 (SlowSlumberExit) as system level faults. The exit latency of the Phy is counted from the wake request (own Link layer released or COMWAKE detected), as Table 78 reads.
+Rules still without a system level fault run (their fault isolation is the negative trace test, which asserts exactly that rule): E8 ContPrimitive, P6 / P7 DevSleep (the Session has no DEVSLP
+wake sequence), C3 PioOutSequence (for the device side), C11 SoftResetFlow, C13 PacketSequence.
 
 ## End to end under Carcilator (`tools/sata/run_all.sh`)
 
@@ -60,15 +62,15 @@ READ / WRITE DMA EXT). **Not in the SV reference (stated):** queued commands, PI
 The host stays Rust on both sides of every run (the reference device is the independent implementation under test).
 
 Run table: the model with the full program and 20 seeds (random HOLD / FIFO pressure and CONTP on the host link follow the seed), the SV device with the basic program and 20 seeds, speed pairs, and the
-fault table (all 64 defects against the model, the host-side ones against the SV device). Every run prints one of `PASS` (clean checker, every counter positive) or `FAIL:<ID>`
+fault table (all 69 defects against the model, the host-side ones against the SV device). Every run prints one of `PASS` (clean checker, every counter positive) or `FAIL:<ID>`
 (exactly the injected rule). The script prints the run counts.
 
 ## Results of the last full run (`tools/sata/run_all.sh`)
 
 | Configuration | Runs | Result |
 |---------------|------|--------|
-| `model` (Rust host + Rust device, full program: IDENTIFY, SET FEATURES, DMA write / read, 3 NCQ writes + 3 NCQ reads, FLUSH, PIO write / read) | 20 seeds PASS (HOLD / FIFO pressure + CONTP follow the seed) + 1 plain PASS + 64 fault runs (each exactly its rule) | 85 of 85 match |
+| `model` (Rust host + Rust device, full program: IDENTIFY, SET FEATURES, DMA write / read, 3 NCQ writes + 3 NCQ reads, FLUSH, PIO write / read) | 20 seeds PASS (HOLD / FIFO pressure + CONTP follow the seed) + 1 plain PASS + 69 fault runs (each exactly its rule) | 90 of 90 match |
 | `ref` (Rust host + SV reference device, basic program) at Gen3 | 20 seeds PASS (HOLD / FIFO pressure) + 1 plain PASS + 15 host-side fault runs against the SV device | 36 of 36 match |
 | speed pairs: host Gen2 / Gen1, device Gen2 / Gen1 (model and SV device) | 8 PASS | 8 of 8 match |
 
-129 end to end runs, 0 mismatches (the first full run had 128 of 129: the ThreePmack run needed the Partial request of the partner, added afterwards; the model configuration was rebuilt and rerun: 85 of 85).
+134 end to end runs, 0 mismatches (129 before the power faults O13, P2 - P5 were added) (the first full run had 128 of 129: the ThreePmack run needed the Partial request of the partner, added afterwards; the model configuration was rebuilt and rerun: 85 of 85).

@@ -64,7 +64,7 @@ module hmc_cube #(
   logic [4:0]  rel_n;
 
   hmc_link #(.RXTOK(RXTOK), .IRTX(IRTX), .IRRX(IRRX), .NULLHOLD(32), .FAULT(LFAULT)) link (
-    .clk(clk), .rst_n(rst_n), .restart(restart), .rx_d(rx_d), .rx_v(active && rx_k == 2'd3),
+    .clk(clk), .rst_n(rst_n), .hold(!active), .restart(restart), .rx_d(rx_d), .rx_v(active && rx_k == 2'd3),
     .tx_d(l_tx_d), .tx_v(l_tx_v), .uq_wr(uq_wr), .uq_d(uq_d),
     .ur_v(l_ur_v), .ur_d(l_ur_d), .ur_first(l_ur_first), .ur_last(l_ur_last), .ur_good(l_ur_good),
     .rel_v(rel_v), .rel_n(rel_n), .failed(link_failed), .err_abort(err_abort), .n_retry(n_retry));

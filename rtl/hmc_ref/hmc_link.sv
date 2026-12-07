@@ -22,6 +22,7 @@ module hmc_link #(
 ) (
   input  logic         clk,
   input  logic         rst_n,
+  input  logic         hold,            // the link layer is not active (training, sleep): nothing is transmitted and no transmit state advances
   input  logic         restart,         // a (re)training finished: NULLHOLD NULL FLITs follow
   input  logic [127:0] rx_d,
   input  logic         rx_v,
@@ -265,7 +266,9 @@ module hmc_link #(
       end
       // ---------------------------------------------------------- transmit
       txf = 128'd0;
-      if (cur_i < cur_n) begin
+      if (hold) begin
+        txf = 128'd0;
+      end else if (cur_i < cur_n) begin
         txf = cur[cur_i]; cur_i = cur_i + 1;
       end else if (null_left > 0) begin
         null_left = null_left - 1;

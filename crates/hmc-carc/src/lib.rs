@@ -1,0 +1,439 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The `hmc` models as a Carcilator foreign module.
+//!
+//! [`HmcHostMon`]: CLOCKED on the link clock. It is the HOST of the link: it drives the pins of the SV reference cube (`rtl/hmc_ref/hmc_cube.sv`), trains the link
+//! (Power-On and Initialization steps 4 and 5), runs the seeded traffic of `hmc::host::Host` through its link end, optionally corrupts FLITs on the wire, performs
+//! a link retraining pulse and a sleep (LxRXPS) and judges BOTH directions with `hmc::chk::Checker`. It ends the run with `$finish`.
+//!
+//! Time frame: the host's own outputs are attributed to the edge they are set at; the cube's outputs sampled at the edge T were launched at T - CLK_PS.
+//! Every output is set on EVERY evaluation. An unknown (X / Z) input is counted and fails the run (never indexed or trusted).
+//!
+//! Output lines: `HMC VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`; at the end `HMC E2E PASS [<instance>] <counters>` or
+//! `HMC E2E FAIL [<instance>]: <reason>`, then `HMC RULES [<instance>] <sorted ids>`, then `$finish`.
+//!
+//! Parameters (longint): CLK_PS, DENS, BLOCK, CUBE_ID, TOTAL (requests), WINDOW, PWR (0 none, 1 retraining pulse, 2 sleep, 3 both), LRP_NS, SLEEP_NS, OP_NS (high time before the
+//! sleep), MAXC (watchdog in clocks), RXTOK. Plusargs: +SEED=n, +FLIPH=c / +FLIPC=c (corrupt the first non-NULL FLIT of that direction from clock c on), +HQ=n (host link
+//! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +HMC_QUIET.
+
+#![allow(clippy::too_many_arguments, clippy::collapsible_if)]
+
+use carcilator_rt::foreign::{Foreign, Init, Io};
+use hmc::addr::{Density, MaxBlock};
+use hmc::chk::{C2H, ChkCfg, Checker, H2C, Pin};
+use hmc::cube::CubeCfg;
+use hmc::host::{Host, HostCfg};
+use hmc::pkt::{Flit, Rev};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ph {
+    /// waiting for the end of reset
+    Reset,
+    /// idle clocks before the first beat
+    Pre(u32),
+    /// host NULL FLITs (Figure 9); leaves when the cube's NULL FLITs were seen and `n` clocks passed
+    Null1(u32),
+    /// host TS1; leaves when the cube's TS1 was seen and `n` clocks passed
+    Ts1(u32),
+    /// host NULL FLITs after TS1 until the cube's NULL FLITs after its TS1 arrive
+    Null2,
+    /// link layer active, traffic; the host link keeps running
+    Run,
+    /// quiet clocks after the traffic (link running)
+    Quiet(u32),
+    /// LxRXPS low pulse
+    Low(u32),
+    /// LxRXPS high, a few idle clocks, then retraining
+    Wake(u32),
+    /// LxRXPS high for this many clocks (tOP) before the next low (link running)
+    High(u32),
+    /// sleep (LxRXPS low) and the clocks left
+    Sleep(u32),
+    Done(u32),
+}
+
+pub struct HmcHostMon {
+    name: String,
+    quiet: bool,
+    chk: Checker,
+    host: Host,
+    ph: Ph,
+    pwr: u32,
+    pulse_done: bool,
+    op_done: bool,
+    sleep_done: bool,
+    clk: u64,
+    lrp: u32,
+    sleep: u32,
+    op: u32,
+    maxc: u64,
+    cyc: u64,
+    seed: u64,
+    flip: [Option<(u64, u128)>; 2],
+    hits: u64,
+    seen_cube_null: bool,
+    seen_cube_ts1: bool,
+    rxps: bool,
+    txps_prev: bool,
+    rst_prev: bool,
+    rst_seen_low: bool,
+    printed: usize,
+    xs: u64,
+    i: [usize; 9],
+    o: [usize; 6],
+    trains: u32,
+    done: bool,
+    link_failed_seen: bool,
+    trace: u32,
+}
+
+fn idx_in(init: &Init<'_>, n: &str) -> usize {
+    init.input_index(n).unwrap_or_else(|| panic!("hmc: instance {} has no input port `{n}`", init.instance))
+}
+
+fn idx_out(init: &Init<'_>, n: &str) -> usize {
+    init.output_index(n).unwrap_or_else(|| panic!("hmc: instance {} has no output port `{n}`", init.instance))
+}
+
+fn param(init: &Init<'_>, n: &str, d: i64) -> i64 {
+    init.param_int(n).unwrap_or(d)
+}
+
+fn plus(init: &Init<'_>, n: &str) -> Option<u64> {
+    init.plusarg(n).and_then(|v| v.parse().ok())
+}
+
+impl Foreign for HmcHostMon {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let clk = param(init, "CLK_PS", 640) as u64;
+        let rev = Rev::V2_1;
+        let seed = plus(init, "SEED=").unwrap_or(0);
+        let mut cc = CubeCfg::new(rev);
+        cc.cube_id = param(init, "CUBE_ID", 1) as u8;
+        cc.density = if param(init, "DENS", 0) == 0 { Density::G4 } else { Density::G8 };
+        cc.block = [MaxBlock::B32, MaxBlock::B64, MaxBlock::B128, MaxBlock::B256][(param(init, "BLOCK", 1) & 3) as usize];
+        cc.link.rx_tokens = param(init, "RXTOK", 128) as u32;
+        let mut hc = HostCfg::new(rev);
+        hc.seed = seed.wrapping_add(1);
+        hc.total = param(init, "TOTAL", 300) as usize;
+        hc.window = param(init, "WINDOW", 16) as usize;
+        hc.cub = cc.cube_id;
+        hc.density = cc.density;
+        hc.block = cc.block;
+        hc.link.rx_tokens = param(init, "RXTOK", 128) as u32;
+        let mut k = ChkCfg::new(rev);
+        k.cube = cc.clone();
+        k.cube_id = cc.cube_id;
+        k.irtry_tx = [hc.link.irtry_tx, cc.link.irtry_tx];
+        k.rx_cap = [cc.link.rx_tokens, hc.link.rx_tokens];
+        k.clk_ps = clk;
+        k.max_resp_flits = 9;
+        let mut host = Host::new(hc);
+        match plus(init, "HQ=").unwrap_or(0) {
+            1 => host.link.quirks.no_start_retry = true,
+            2 => host.link.quirks.no_clear_error = true,
+            3 => host.link.quirks.replay_alter = true,
+            4 => host.link.quirks.new_before_replay = true,
+            _ => {}
+        }
+        let clocks = |ns: i64| ((ns as u64 * 1000) / clk) as u32;
+        let mut flip = [None, None];
+        if let Some(c) = plus(init, "FLIPH=") {
+            flip[H2C] = Some((c, 1u128 << 70));
+        }
+        if let Some(c) = plus(init, "FLIPC=") {
+            flip[C2H] = Some((c, 1u128 << 70));
+        }
+        HmcHostMon {
+            name: init.instance.to_string(),
+            quiet: init.test_plusarg("HMC_QUIET"),
+            chk: Checker::new(k),
+            host,
+            ph: Ph::Reset,
+            pwr: param(init, "PWR", 0) as u32,
+            pulse_done: false,
+            op_done: false,
+            sleep_done: false,
+            clk,
+            lrp: clocks(param(init, "LRP_NS", 160)),
+            sleep: clocks(param(init, "SLEEP_NS", 1_100_000)),
+            op: clocks(param(init, "OP_NS", 1_100_000)),
+            maxc: param(init, "MAXC", 8_000_000) as u64,
+            cyc: 0,
+            seed,
+            flip,
+            hits: 0,
+            seen_cube_null: false,
+            seen_cube_ts1: false,
+            rxps: true,
+            txps_prev: true,
+            rst_prev: false,
+            rst_seen_low: false,
+            printed: 0,
+            xs: 0,
+            i: ["rst_n", "tx_k", "tx_lo", "tx_hi", "txps", "obs_v", "obs_vault", "obs_bank", "link_failed"].map(|n| idx_in(init, n)),
+            o: ["rx_k", "rx_lo", "rx_hi", "rxps", "done", "viol"].map(|n| idx_out(init, n)),
+            trains: 0,
+            done: false,
+            link_failed_seen: false,
+            trace: plus(init, "HMC_TRACE=").unwrap_or(0) as u32,
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        self.drive(io, 0, 0);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        if self.done {
+            self.drive(io, 0, 0);
+            return;
+        }
+        let t = io.time();
+        let rst_x = io.input_has_x(self.i[0]);
+        let rst = !rst_x && io.input_u64(self.i[0]) & 1 == 1;
+        // P_RST_N of the testbench, observed at clock granularity
+        if !rst && !rst_x && !self.rst_seen_low {
+            self.rst_seen_low = true;
+            self.chk.pin(t, Pin::Rst, false);
+        }
+        if rst && !self.rst_prev && self.rst_seen_low {
+            self.chk.pin(t, Pin::Rst, true);
+            self.ph = Ph::Pre(20);
+        }
+        self.rst_prev = rst;
+        if !rst {
+            self.drive(io, 0, 0);
+            return;
+        }
+        self.cyc += 1;
+        // ---- sample the cube: launched one clock ago
+        let tc = t.saturating_sub(self.clk);
+        // an unknown value counts only on a pin that carries information this clock: k, txps and link_failed always, the FLIT in a FLIT beat, vault / bank in an observation
+        let xk = [1usize, 4, 5, 8].iter().any(|&j| io.input_has_x(self.i[j]));
+        let xd = !xk && io.input_u64(self.i[1]) & 3 == 3 && (io.input_has_x(self.i[2]) || io.input_has_x(self.i[3]));
+        let xo = !xk && io.input_u64(self.i[5]) & 1 == 1 && (io.input_has_x(self.i[6]) || io.input_has_x(self.i[7]));
+        let x = xk || xd || xo;
+        let (mut ck, mut cf) = (0u8, 0u128);
+        if x {
+            self.xs += 1;
+        } else {
+            ck = (io.input_u64(self.i[1]) & 3) as u8;
+            cf = io.input_u64(self.i[2]) as u128 | (io.input_u64(self.i[3]) as u128) << 64;
+            if io.input_u64(self.i[8]) & 1 == 1 {
+                self.link_failed_seen = true;
+            }
+            let txps = io.input_u64(self.i[4]) & 1 == 1;
+            if txps != self.txps_prev {
+                self.txps_prev = txps;
+                self.chk.pin(tc, Pin::Txps, txps);
+            }
+            if io.input_u64(self.i[5]) & 1 == 1 {
+                self.chk.obs(tc, io.input_u64(self.i[6]) as u8, io.input_u64(self.i[7]) as u8);
+            }
+        }
+        if ck == 3 && cf == 0 && matches!(self.ph, Ph::Null1(_)) {
+            self.seen_cube_null = true;
+        }
+        if ck == 2 {
+            self.seen_cube_ts1 = true;
+        }
+        if self.trace > 0 && ck == 3 && cf != 0 {
+            self.trace -= 1;
+            io.print(&format!("HMC TRACE C2H t={tc} {cf:032x}\n"));
+        }
+        self.chk.beat(tc, C2H, ck, cf);
+        // the receiver sees the wire (possibly corrupted); the checker the transmitter's FLIT
+        let mut rx: Flit = if ck == 3 { cf } else { 0 };
+        if let Some((at, m)) = self.flip[C2H] {
+            if self.cyc >= at && rx != 0 && matches!(self.ph, Ph::Run | Ph::Quiet(_) | Ph::High(_)) {
+                rx ^= m;
+                self.flip[C2H] = None;
+                self.hits += 1;
+                self.chk.wire_hit(tc, C2H);
+            }
+        }
+        // ---- host side
+        let (mut hk, mut hf) = (0u8, 0u128);
+        let mut rxps = self.rxps;
+        match self.ph {
+            Ph::Reset => {}
+            Ph::Pre(n) => self.ph = if n == 0 { Ph::Null1(100) } else { Ph::Pre(n - 1) },
+            Ph::Null1(n) => {
+                hk = 3;
+                if n > 0 {
+                    self.ph = Ph::Null1(n - 1);
+                } else if self.seen_cube_null {
+                    self.ph = Ph::Ts1(100);
+                }
+            }
+            Ph::Ts1(n) => {
+                hk = 2;
+                if n > 0 {
+                    self.ph = Ph::Ts1(n - 1);
+                } else if self.seen_cube_ts1 {
+                    self.ph = Ph::Null2;
+                }
+            }
+            Ph::Null2 => {
+                hk = 3;
+                if ck == 3 && self.seen_cube_ts1 {
+                    // the cube's link layer is active: this host's link starts
+                    self.trains += 1;
+                    self.host.link.restart();
+                    self.ph = Ph::Run;
+                }
+            }
+            Ph::Run => {
+                hk = 3;
+                hf = self.host.step(rx);
+                if self.host.done() && self.host.link.idle() {
+                    self.ph = Ph::Quiet(400);
+                }
+            }
+            Ph::Quiet(n) => {
+                hk = 3;
+                hf = self.host.step(rx);
+                self.ph = if n > 0 { Ph::Quiet(n - 1) } else { self.after_traffic() };
+            }
+            Ph::High(n) => {
+                hk = 3;
+                hf = self.host.step(rx);
+                self.ph = if n > 0 { Ph::High(n - 1) } else { self.after_traffic() };
+            }
+            Ph::Low(n) => {
+                rxps = false;
+                if n > 0 {
+                    self.ph = Ph::Low(n - 1);
+                } else {
+                    rxps = true;
+                    self.ph = Ph::Wake(4);
+                }
+            }
+            Ph::Sleep(n) => {
+                rxps = false;
+                if n > 0 {
+                    self.ph = Ph::Sleep(n - 1);
+                } else {
+                    rxps = true;
+                    self.ph = Ph::Wake(4);
+                }
+            }
+            Ph::Wake(n) => {
+                if n > 0 {
+                    self.ph = Ph::Wake(n - 1);
+                } else {
+                    self.seen_cube_null = false;
+                    self.seen_cube_ts1 = false;
+                    self.ph = Ph::Null1(100);
+                }
+            }
+            Ph::Done(n) => {
+                hk = 3;
+                hf = self.host.step(rx);
+                if n > 0 {
+                    self.ph = Ph::Done(n - 1);
+                } else {
+                    self.finish(io, t, None);
+                    return;
+                }
+            }
+        }
+        if rxps != self.rxps {
+            self.rxps = rxps;
+            self.chk.pin(t, Pin::Rxps, rxps);
+        }
+        // host to wire
+        let mut wire = hf;
+        if let Some((at, m)) = self.flip[H2C] {
+            if self.cyc >= at && wire != 0 {
+                wire ^= m;
+                self.flip[H2C] = None;
+                self.hits += 1;
+                self.chk.wire_hit(t, H2C);
+            }
+        }
+        if self.trace > 0 && hk == 3 && hf != 0 {
+            self.trace -= 1;
+            io.print(&format!("HMC TRACE H2C t={t} {hf:032x}\n"));
+        }
+        self.chk.beat(t, H2C, hk, hf);
+        self.drive(io, hk, wire);
+        if self.cyc >= self.maxc && !self.done {
+            let why = format!("watchdog: {} clocks without the run finishing (phase {:?}, {} of {} requests completed)", self.cyc, self.ph, self.host.completed, self.host.cfg.total);
+            self.finish(io, t, Some(why));
+        }
+        self.print_new(io);
+    }
+}
+
+impl HmcHostMon {
+    /// What follows the traffic (or a retrain): the power script (pulse, tOP of high time, sleep).
+    fn after_traffic(&mut self) -> Ph {
+        if self.pwr & 1 != 0 && !self.pulse_done {
+            self.pulse_done = true;
+            return Ph::Low(self.lrp);
+        }
+        if self.pwr & 2 != 0 && !self.sleep_done {
+            if self.pulse_done && !self.op_done {
+                self.op_done = true;
+                return Ph::High(self.op);
+            }
+            self.sleep_done = true;
+            return Ph::Sleep(self.sleep);
+        }
+        Ph::Done(300)
+    }
+
+    fn drive(&mut self, io: &mut Io<'_>, k: u8, f: u128) {
+        io.set_output(self.o[0], u64::from(k));
+        io.set_output(self.o[1], f as u64);
+        io.set_output(self.o[2], (f >> 64) as u64);
+        io.set_output(self.o[3], u64::from(self.rxps));
+        io.set_output(self.o[4], u64::from(self.done));
+        io.set_output(self.o[5], self.chk.violations.len().min(0xFFFF) as u64);
+    }
+
+    fn print_new(&mut self, io: &mut Io<'_>) {
+        while self.printed < self.chk.violations.len() {
+            let v = &self.chk.violations[self.printed];
+            self.printed += 1;
+            if !self.quiet && self.printed <= 40 {
+                io.print(&format!("HMC VIOLATION [{}] {v}\n", self.name));
+            }
+        }
+    }
+
+    fn finish(&mut self, io: &mut Io<'_>, t: u64, why: Option<String>) {
+        self.done = true;
+        let watchdog = why.is_some();
+        if !watchdog {
+            let wd = self.chk.cfg.watchdog_ps;
+            self.chk.finish(t + 10 * wd);
+        }
+        self.print_new(io);
+        let mut why: Vec<String> = why.into_iter().collect();
+        if self.xs > 0 {
+            why.push(format!("{} clocks with X / Z on the cube's pins", self.xs));
+        }
+        if self.link_failed_seen {
+            why.push("the cube's link layer reported link failure".into());
+        }
+        let ids = self.chk.ids();
+        let st = &self.chk.stats;
+        let counters = format!(
+            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={}",
+            self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc
+        );
+        if why.is_empty() && !ids.is_empty() {
+            io.print(&format!("HMC E2E FAIL [{}]: rule violations ({counters})\n", self.name));
+        } else if why.is_empty() {
+            io.print(&format!("HMC E2E PASS [{}] {counters}\n", self.name));
+        } else {
+            io.print(&format!("HMC E2E FAIL [{}]: {} ({counters})\n", self.name, why.join("; ")));
+        }
+        io.print(&format!("HMC RULES [{}] {}\n", self.name, ids.join(" ")));
+        io.finish();
+    }
+}

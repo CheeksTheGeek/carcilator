@@ -21,6 +21,7 @@ fn fault_of(name: &str) -> DevFault {
         "tchz" => DevFault::TchzLate,
         "tfeat" => DevFault::TfeatLate,
         "trst" => DevFault::TrstLate,
+        "tzq" => DevFault::TzqLate,
         "trloh" => DevFault::TrlohEarly,
         "rdy" => DevFault::RdyStuck,
         "tdqsd" => DevFault::TdqsdLate,
@@ -102,6 +103,7 @@ pub struct OnfiNand {
     o_dqs: usize,
     o_dqs_oe: usize,
     o_rb: usize,
+    o_wake: usize,
 }
 
 impl Foreign for OnfiNand {
@@ -131,6 +133,7 @@ impl Foreign for OnfiNand {
             o_dqs: idx_out(init, "dqs_o"),
             o_dqs_oe: idx_out(init, "dqs_oe"),
             o_rb: idx_out(init, "rb_n"),
+            o_wake: idx_out(init, "wake_at"),
         }
     }
 
@@ -153,6 +156,8 @@ impl Foreign for OnfiNand {
         io.set_output(self.o_dqs, u64::from(o.dqs));
         io.set_output(self.o_dqs_oe, u64::from(o.dqs_oe));
         io.set_output(self.o_rb, u64::from(o.rb_n));
+        // exact wake: the testbench changes `kick` at this time (the device's own next output event)
+        io.set_output(self.o_wake, self.dev.wake(t).unwrap_or(0));
     }
 }
 
@@ -166,6 +171,7 @@ pub struct OnfiMon {
     d_dqs_oe: usize,
     d_rb: usize,
     o_viol: usize,
+    o_wake: usize,
     done: bool,
 }
 
@@ -193,12 +199,14 @@ impl Foreign for OnfiMon {
             d_dqs_oe: idx_in(init, "d_dqs_oe"),
             d_rb: idx_in(init, "d_rb_n"),
             o_viol: idx_out(init, "viol"),
+            o_wake: idx_out(init, "wake_at"),
             done: false,
         }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
         io.set_output(self.o_viol, 0);
+        io.set_output(self.o_wake, 0);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -225,6 +233,9 @@ impl Foreign for OnfiMon {
             self.rep.violation(io, &v);
         }
         io.set_output(self.o_viol, self.rep.total);
+        // a deadline is judged one ps after it: an output that arrives exactly at the deadline (the limit) is processed first, by the
+        // input change it causes, so that the arrival check judges it and the deadline does not report a missing edge
+        io.set_output(self.o_wake, self.ck.wake(t).map_or(0, |w| w + 1));
     }
 }
 

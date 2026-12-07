@@ -2,17 +2,18 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV declarations of the onfi foreign modules (crates/onfi-carc).  Usage: gen_shell.py --out FILE
 Modules are combinational (no carc_clock): evaluated on every input change, time from the simulation; `wake` is a free-running
-clock so that the target's timers run at least every WAKE_PS."""
+clock so that the target's timers run at least every WAKE_PS; `wake_at` (ps, 0 = none) is the time the module wants its next
+evaluation and `kick` an input the testbench changes at exactly that time (exact wake: no 500 ps grid)."""
 import argparse
 
 COMMON = {'TIME_UNIT_FS': 1000, 'WAKE_PS': 0}
-BUS = [('input', 'wake', 1), ('input', 'ce_n', 1), ('input', 'cle', 1), ('input', 'ale', 1), ('input', 'we_n', 1), ('input', 're_n', 1),
+BUS = [('input', 'wake', 1), ('input', 'kick', 32), ('input', 'ce_n', 1), ('input', 'cle', 1), ('input', 'ale', 1), ('input', 'we_n', 1), ('input', 're_n', 1),
        ('input', 'wp_n', 1), ('input', 'dq', 8), ('input', 'dqs', 1), ('input', 'h_dq_oe', 1), ('input', 'h_dqs_oe', 1)]
 MODULES = {
     'onfi_nand': ('OnfiNand', {'FAULT_PS': 5000, 'VCCQ_1V2': 0, 'HOST_PERIOD_PS': 0},
-                  BUS + [('output', 'dq_o', 8), ('output', 'dq_oe', 1), ('output', 'dqs_o', 1), ('output', 'dqs_oe', 1), ('output', 'rb_n', 1)]),
+                  BUS + [('output', 'dq_o', 8), ('output', 'dq_oe', 1), ('output', 'dqs_o', 1), ('output', 'dqs_oe', 1), ('output', 'rb_n', 1), ('output', 'wake_at', 64)]),
     'onfi_mon': ('OnfiMon', {'HOST_PERIOD_PS': 0, 'TCCS_PS': 500000, 'VCCQ_1V2': 0},
-                 BUS + [('input', 'd_dq_oe', 1), ('input', 'd_dq_x', 8), ('input', 'd_dqs_oe', 1), ('input', 'd_rb_n', 1), ('output', 'viol', 32)]),
+                 BUS + [('input', 'd_dq_oe', 1), ('input', 'd_dq_x', 8), ('input', 'd_dqs_oe', 1), ('input', 'd_rb_n', 1), ('output', 'viol', 32), ('output', 'wake_at', 64)]),
 }
 
 

@@ -27,6 +27,8 @@ pub struct DdrChk {
     pub t_re_first: Option<Ps>,
     pub dqs_oe_seen: bool,
     pub t_dqs_edge: Option<Ps>,
+    /// ONFI-D10: (time of the last data-latching DQS edge, the last DQ change before it) until the next DQ change judges the window
+    pub win: Option<(Ps, Option<Ps>)>,
     /// NV-DDR state (checker_nvddr.rs)
     pub nv: crate::checker_nvddr::NvChk,
 }
@@ -119,6 +121,9 @@ impl Checker {
             }
             self.ddr.t_last_in = Some(t);
             self.ddr.t_dqs_edge = Some(t);
+            if self.ddr.din == 2 && self.tim.dq_window_fs().is_some() {
+                self.ddr.win = Some((t, self.s.dq_chg));
+            }
         }
         // ---- data output burst (host drives RE_n, the target drives DQS) ----
         if self.ddr.dout {
@@ -238,6 +243,13 @@ impl Checker {
                 if e != Some(t) {
                     self.chk_min(Rule::TdhDq, n, t, e, "DQ hold after DQS edge");
                 }
+            }
+            // ONFI-D10: modes 13..22 have no tDS / tDH, only the width of the window the DQS edge sits in
+            if let (Some(w), Some((e, chg))) = (self.tim.dq_window_fs(), self.ddr.win)
+                && e < t
+            {
+                self.ddr.win = None;
+                self.chk_min_v(Rule::DqWin, "DQ window (tDS+tDH / tDIVW1)", w, t, chg, "DQ-stable window around a DQS edge");
             }
         }
         // postamble: DQS rising to idle (or the burst leaving) less than tWPST after the last falling edge

@@ -60,9 +60,17 @@ available: the compliance-spec map below is the clause -> rule -> test map of th
 * JESD216H 6.9.3 prints bit 24 as "Memory Wrapped" and omits the bit number of Write Register Wrapped: read by position (`sfdp.toml`).
 * Table 24 prints tRQ / tRQH under the Max columns only by layout; the model reads both as maxima (Figure 35).
 * Not modelled (gaps): CK#, RESET#, WP#, INT#, ECS#, RSTO#, XiP mode, Read Configuration Register (15h), Read / Write Register 65h / 71h and the NV register variants
-  (B5h, B1h), Profile 2.0 Write-to-Buffer / Configuration Register Load / Read / Program / Erase, Profile 2.0 write with latency in the end-to-end runs (unit tests only),
+  (B5h, B1h), Profile 2.0 Write-to-Buffer / Configuration Register Load / Read / Program / Erase,
   the SFDP tables other than BFPT / xSPI / CRC (4-byte address instruction, sector map, SCCR, GRAM, SSE, ECC, ...), read of a suspended / erasing sector returning
   undefined data, program/erase suspend nesting.
+
+## Profile 2.0 write with latency (JESD251D 6.10.3.3 Figures 17 / 18, 6.10.3.5.3)
+
+A target that uses DS as a write mask (`DeviceCfg::p2_write_latency`, `-G P2_WLAT=1`) takes the initial latency in every write: it stops driving DS in the latency and
+the controller drives DS during the data (HIGH = the byte is not written). `Script::p2_wl` (`SCRIPT=4`) runs the Profile 2.0 script this way with random byte masks
+on the word programs (unit test `tests/scripts.rs::p2_write_latency_script`; E2E configurations `p2wl`, `p2wl_dbl` with the doubled latency). Model fixes found by it:
+the device ignored the mask (a masked byte was written), and the controller drove write data in the latency (the data units after a dummy phase were placed `hold`
+after the modifier instead of before their own edge). The Rust controller drives DS only for the write data (the mask covers the last data Out phase).
 
 ## Clause -> rule -> test map (the compliance-spec map)
 
@@ -83,8 +91,11 @@ available: the compliance-spec map below is the clause -> rule -> test map of th
 
 * **XSPI-K3 + XSPI-K4**: the table values satisfy tCKMPW = tPERIOD/2 - tCKDCD in every grade, so a CK LOW pulse shorter than tCKMPW inside a cycle of at least tPERIOD
   also distorts the duty cycle by more than tCKDCD; K2 (HIGH pulse) is isolated because the last pulse of a transaction has no following rising edge to measure a cycle from.
-* **XSPI-S3 + XSPI-S5**: DS follows CK with no delay, so a CS# HIGH earlier than tCKLCSH after the last CK fall is also earlier than 0.8 tPERIOD after DS fell (tCKLCSH = tDSLCSH
-  numerically in every grade). S5 alone needs a target whose DS falls later than CK (tests/rules.rs); S3 alone a DS that was already LOW (idle).
+* **XSPI-S3 / XSPI-S5**: in a READ, DS follows CK with no delay, so one CS# edge that rises earlier than tCKLCSH after the last CK fall also rises earlier than
+  0.8 tPERIOD after DS fell (tCKLCSH = tDSLCSH numerically in every grade): one physical edge, two table limits, both correctly reported. The E2E faults
+  (`XSPI_FAULT=ckl_csh`, SV controller `+FAULT=4`) therefore shorten the CK-to-CS# gap only in transactions without a data-in phase (command, erase, program,
+  Write Enable), where the target drives no DS: S3 alone, run_all.sh requires exactly `ONLY:XSPI-S3` (the `:<also>` cascade syntax was removed from run_all.sh).
+  S5 alone needs a target whose DS falls later than CK (`tests/rules.rs`).
 * **XSPI-S7 + XSPI-S8**: a target that starts to drive DS one picosecond before CS# falls is still driving at the fall.
 * **XSPI-K5 / XSPI-S3**: CS# rising 1 ps before CK falls is K5 only (the tCKLCSH measure needs a falling edge in the transaction).
 * The controller's CK-to-CS# margin in the E2E runs is tCKLCSH + 1000 ps so that the zero-delay and delayed-DS models are both legal.

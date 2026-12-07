@@ -25,6 +25,9 @@ pub enum Step {
     Idle(Ps),
 }
 
+/// Label of the Profile 2.0 status poll of the write-with-latency script (`retry` reads it).
+const WL_STATUS: &str = "p2 status wl";
+
 pub struct Script {
     pub steps: VecDeque<Step>,
     cfg: ProtoCfg,
@@ -188,6 +191,17 @@ impl Script {
 
     /// Profile 2.0: register ID, AMD-style sector erase / word program, linear and wrapped reads, SFDP, Enter Default Protocol Mode.
     pub fn p2(seed: u64, n: u32, size: usize, sfdp_len: usize, lat: u32) -> Script {
+        Script::p2_with(seed, n, size, sfdp_len, lat, false)
+    }
+
+    /// The Profile 2.0 script for a target whose writes carry the initial latency (JESD251D 6.10.3.3, Figures 17 / 18): every write has `lat`
+    /// latency cycles (the target stops driving DS, the controller drives it as the byte write mask during the data), and the word programs
+    /// mask a random byte (DS HIGH: the byte is not written).
+    pub fn p2_wl(seed: u64, n: u32, size: usize, sfdp_len: usize, lat: u32) -> Script {
+        Script::p2_with(seed, n, size, sfdp_len, lat, true)
+    }
+
+    fn p2_with(seed: u64, n: u32, size: usize, sfdp_len: usize, lat: u32, wl: bool) -> Script {
         let mut rng = Rng::new(seed);
         let mut s = Script::new(ProtoCfg::new(Mode::S1), size);
         s.x(Op::ReadId, 0, &[], 3, Expect::Bytes(vec![0xEF, 0x40, 0x14]), "id");
@@ -196,10 +210,18 @@ impl Script {
         s.x(Op::WriteCfg2, 0, &[2], 0, Expect::None, "enter 8D");
         s.cfg = ProtoCfg::new(Mode::D8);
         let l = lat;
-        let wr = |s: &mut Script, a: u64, v: u16| s.steps.push_back(Step::X(Xfer::p2(0x3F, a, 0, &[(v >> 8) as u8, v as u8], 0), Expect::None, "p2 write"));
+        let wl_lat = if wl { l } else { 0 };
+        let wrm = |s: &mut Script, a: u64, v: u16, mask: [bool; 2]| {
+            let mut x = Xfer::p2(0x3F, a, wl_lat, &[(v >> 8) as u8, v as u8], 0);
+            if wl {
+                x.ds_mask = Some(mask.to_vec());
+            }
+            s.steps.push_back(Step::X(x, Expect::None, "p2 write"));
+        };
+        let wr = |s: &mut Script, a: u64, v: u16| wrm(s, a, v, [false, false]);
         let sr_ready = |s: &mut Script| {
-            s.steps.push_back(Step::X(Xfer::p2(0x3F, 0x555, 0, &[0x00, 0x70], 0), Expect::None, "sren"));
-            s.steps.push_back(Step::X(Xfer::p2(0xBF, 0, l, &[], 2), Expect::ReadyP2, "p2 status"));
+            wr(s, 0x555, 0x70);
+            s.steps.push_back(Step::X(Xfer::p2(0xBF, 0, l, &[], 2), Expect::ReadyP2, if wl { WL_STATUS } else { "p2 status" }));
         };
         s.steps.push_back(Step::X(Xfer::p2(0xFF, 0, l, &[], 4), Expect::Bytes(vec![0xEF, 0x20, 0x00, 0x14]), "p2 ID registers"));
         // sector erase: 555/AA 2AA/55 555/80 555/AA 2AA/55 SA/30
@@ -214,10 +236,17 @@ impl Script {
             for (a, d) in [(0x555, 0xAA), (0x2AA, 0x55), (0x555, 0xA0)] {
                 wr(&mut s, a, d);
             }
-            wr(&mut s, wa, v);
+            let mask = if wl { [rng.below(3) == 0, rng.below(3) == 0] } else { [false, false] };
+            wrm(&mut s, wa, v, mask);
             let a = wa as usize * 2;
             let old = (s.mirror[a] as u16) << 8 | s.mirror[a + 1] as u16;
-            let new = old & v;
+            let mut new = old & v;
+            if mask[0] {
+                new = (new & 0x00FF) | (old & 0xFF00);
+            }
+            if mask[1] {
+                new = (new & 0xFF00) | (old & 0x00FF);
+            }
             s.mirror[a] = (new >> 8) as u8;
             s.mirror[a + 1] = new as u8;
             sr_ready(&mut s);
@@ -233,7 +262,11 @@ impl Script {
         s.steps.push_back(Step::X(Xfer::p2(0xBF, 0, l, &[], sfdp_len & !1), Expect::Sfdp(sfdp_len & !1), "p2 sfdp"));
         // Enter Default Protocol Mode: register space writes 555/AA, 2AA/55, 555/F5
         for (a, v) in [(0x555, 0xAAu16), (0x2AA, 0x55), (0x555, 0xF5)] {
-            s.steps.push_back(Step::X(Xfer::p2(0x7F, a, 0, &[(v >> 8) as u8, v as u8], 0), Expect::None, "p2 enter default"));
+            let mut x = Xfer::p2(0x7F, a, wl_lat, &[(v >> 8) as u8, v as u8], 0);
+            if wl {
+                x.ds_mask = Some(vec![false, false]);
+            }
+            s.steps.push_back(Step::X(x, Expect::None, "p2 enter default"));
         }
         s.cfg = ProtoCfg::new(Mode::S1);
         s.steps.push_back(Step::Idle(MS / 100));
@@ -292,7 +325,16 @@ pub fn run_on_rig(rig: &mut crate::bench::Rig, mut s: Script) -> Result<usize, S
 /// The steps that repeat a status poll that was still busy: a Profile 2.0 status read needs its Status Register Enable again.
 pub fn retry(st: Step) -> Vec<Step> {
     match &st {
-        Step::X(_, Expect::ReadyP2, _) => vec![Step::X(Xfer::p2(0x3F, 0x555, 0, &[0x00, 0x70], 0), Expect::None, "sren"), st],
+        Step::X(x, Expect::ReadyP2, why) => {
+            // a write-with-latency target needs the latency (and the DS mask) on the Status Register Enable write too
+            let wl = *why == WL_STATUS;
+            let lat = x.phases.iter().find_map(|p| if let crate::controller::Phase::Dummy(n) = p { Some(*n) } else { None }).unwrap_or(0);
+            let mut sren = Xfer::p2(0x3F, 0x555, if wl { lat } else { 0 }, &[0x00, 0x70], 0);
+            if wl {
+                sren.ds_mask = Some(vec![false, false]);
+            }
+            vec![Step::X(sren, Expect::None, "sren"), st]
+        }
         _ => vec![st],
     }
 }

@@ -774,3 +774,127 @@ fn the_sr2_message_names_both_results() {
     assert_eq!(t.len(), 1, "{t:?}");
     assert!(t[0].contains("Result[3:0] = 0101, its Receivers saw 1111"), "{}", t[0]);
 }
+
+// ---- windows without a pattern, Adapter Compliance Mode ---------------------------------------------------------------------------------------------
+
+/// 4.5.3.4: a {Tx Init D to C results req} for which the checker saw no LFSR pattern window (a module that has nothing to compare) opens no window: it is not counted and there is no
+/// pattern rule to break (`chk.rs:2950`, the window of an MBTRAIN state exists only while a pattern is on the pins).
+#[test]
+fn a_results_request_without_a_pattern_is_no_lfsr_window() {
+    for st in [0x31u8, 0x37, 0x3b] {
+        let mut c = Checker::new(Geometry::ADV64, MS);
+        c.assume_state(0, st);
+        c.assume_state(1, st);
+        c.inject(0, "Tx Init D to C results req", 0, 0);
+        assert_eq!(c.lfsr_windows, 0, "state {st:#x}");
+        assert!(!c.rule_ids().contains(&"UC-TR4"), "state {st:#x}: {:?}", c.rule_ids());
+    }
+}
+
+/// 9.5.4.4.1 / UC-CP5: in PHY only Link Training mode (Adapter Compliance Control 01b) the Adapter injects no Link State request; in mode 10b (injection) one per enable is legal
+/// (`chk.rs:2614`).
+#[test]
+fn a_link_state_request_in_phy_only_mode_is_cp5_and_in_injection_mode_it_is_not() {
+    for (mode, want) in [(1u8, vec!["UC-CP5"]), (2, vec![])] {
+        let mut c = Checker::new(Geometry::STD16, MS);
+        for i in 0..2 {
+            c.assume_state(i, S_ACTIVE);
+            c.assume_acm(i, mode);
+        }
+        c.local_write(0, d2d::CI_LSI0, lsi_val(true, 0, 4, 0));
+        c.inject(0, "LinkMgmt.Adapter0.Req.L1", 0, 0);
+        assert_eq!(c.rule_ids(), want, "mode {mode}");
+    }
+}
+
+// ---- CXL parameter exchange order and {FinCap.*} (chk.rs 1862 .. 1928) -----------------------------------------------------------------------------
+
+fn cxl_ids(c: &Checker) -> Vec<&'static str> {
+    c.rule_ids().into_iter().filter(|r| matches!(*r, "UC-CX1" | "UC-CX2" | "UC-AD7")).collect()
+}
+
+/// A CXL pair: module 0 is the Downstream Port, module 1 the Upstream Port; both advertise CXL 256B (and the 68B flit for module 1's side).
+fn cxl_pair() -> (Checker, u64, u64, u64) {
+    let (dp, up) = (d2d::ADV_CXL256 | d2d::ADV_DP | d2d::ADV_RETRY, d2d::ADV_CXL256 | d2d::ADV_UP | d2d::ADV_RETRY);
+    (Checker::new(Geometry::STD16, MS), dp, up, d2d::resolve(dp, up))
+}
+
+fn idle_to(c: &mut Checker, t: u64) {
+    let g = Geometry::STD16;
+    while c.now() < t {
+        let mut d = [Dir::reset(g), Dir::reset(g)];
+        d[0].trk = Level::Lo;
+        d[1].trk = Level::Lo;
+        c.tick(&d[0], &d[1], S_RESET, S_RESET);
+    }
+}
+
+/// 3.2.1.2 Figure 3-4 (UC-CX1 / UC-CX2): the Downstream Port's {AdvCap.Adapter} first, the Upstream Port's at least 635 ticks (its 64 UI packet) after it arrived, only the Downstream
+/// Port sends {FinCap.Adapter} (before any {AdvCap.CXL}) and {FinCap.CXL} (after both {AdvCap.CXL}, equal to the common CXL protocols).
+#[test]
+fn the_cxl_parameter_exchange_order_and_values() {
+    let cxl = (d2d::CXL_IO | d2d::CXL_MEM | d2d::CXL_CACHE) | d2d::CXL_68B_VH;
+    // the whole exchange in order: clean
+    let (mut c, dp, up, f) = cxl_pair();
+    idle_to(&mut c, 10);
+    c.inject(0, "AdvCap.Adapter", 0, dp);
+    idle_to(&mut c, 10 + 700);
+    c.inject(1, "AdvCap.Adapter", 0, up);
+    c.inject(0, "FinCap.Adapter", 0, f);
+    c.inject(0, "AdvCap.CXL", 0, cxl);
+    c.inject(1, "AdvCap.CXL", 0, cxl);
+    c.inject(0, "FinCap.CXL", 0, cxl);
+    assert!(cxl_ids(&c).is_empty(), "{:?}", c.v.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    // the Upstream Port 635 ticks after the Downstream Port's message: legal; one tick earlier: UC-CX1
+    for (gap, want) in [(635u64, vec![]), (634, vec!["UC-CX1"]), (636, vec![])] {
+        let (mut c, dp, up, _) = cxl_pair();
+        idle_to(&mut c, 10);
+        c.inject(0, "AdvCap.Adapter", 0, dp);
+        idle_to(&mut c, 10 + gap);
+        c.inject(1, "AdvCap.Adapter", 0, up);
+        assert_eq!(cxl_ids(&c), want, "gap {gap}");
+    }
+    // the Upstream Port's before any Downstream Port's: UC-CX1
+    let (mut c, _, up, _) = cxl_pair();
+    idle_to(&mut c, 2000);
+    c.inject(1, "AdvCap.Adapter", 0, up);
+    assert_eq!(cxl_ids(&c), vec!["UC-CX1"]);
+    // {FinCap.Adapter} from the Upstream Port
+    let (mut c, dp, up, f) = cxl_pair();
+    idle_to(&mut c, 10);
+    c.inject(0, "AdvCap.Adapter", 0, dp);
+    idle_to(&mut c, 800);
+    c.inject(1, "AdvCap.Adapter", 0, up);
+    c.inject(1, "FinCap.Adapter", 0, f);
+    assert_eq!(cxl_ids(&c), vec!["UC-CX1"]);
+    // {AdvCap.CXL} before {FinCap.Adapter}
+    let (mut c, ..) = cxl_pair();
+    c.inject(0, "AdvCap.CXL", 0, cxl);
+    assert_eq!(cxl_ids(&c), vec!["UC-CX1"]);
+    // {FinCap.Adapter} that is not the resolution of the two advertisements: UC-AD7 (and the right one is clean, above)
+    let (mut c, dp, up, f) = cxl_pair();
+    idle_to(&mut c, 10);
+    c.inject(0, "AdvCap.Adapter", 0, dp);
+    idle_to(&mut c, 800);
+    c.inject(1, "AdvCap.Adapter", 0, up);
+    c.inject(0, "FinCap.Adapter", 0, f ^ d2d::ADV_RETRY);
+    assert_eq!(cxl_ids(&c), vec!["UC-AD7"]);
+    // {FinCap.CXL}: from the Upstream Port, before both {AdvCap.CXL}, or with the wrong protocols
+    let base = |s: &mut dyn FnMut(&mut Checker)| {
+        let (mut c, dp, up, f) = cxl_pair();
+        idle_to(&mut c, 10);
+        c.inject(0, "AdvCap.Adapter", 0, dp);
+        idle_to(&mut c, 800);
+        c.inject(1, "AdvCap.Adapter", 0, up);
+        c.inject(0, "FinCap.Adapter", 0, f);
+        s(&mut c);
+        cxl_ids(&c)
+    };
+    assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(1, "AdvCap.CXL", 0, cxl); c.inject(1, "FinCap.CXL", 0, cxl); }), vec!["UC-CX1"], "from the Upstream Port");
+    assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(0, "FinCap.CXL", 0, cxl); }), vec!["UC-CX1"], "before the partner's {{AdvCap.CXL}}");
+    assert_eq!(base(&mut |c| { c.inject(1, "AdvCap.CXL", 0, cxl); c.inject(0, "FinCap.CXL", 0, cxl); }), vec!["UC-CX1"], "before the own {{AdvCap.CXL}}");
+    assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(1, "AdvCap.CXL", 0, cxl & !d2d::CXL_CACHE); c.inject(0, "FinCap.CXL", 0, cxl); }), vec!["UC-CX2"], "a protocol only one side has");
+    assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(1, "AdvCap.CXL", 0, cxl); c.inject(0, "FinCap.CXL", 0, cxl & !d2d::CXL_MEM); }), vec!["UC-CX2"], "a missing protocol");
+    assert_eq!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl); c.inject(1, "AdvCap.CXL", 0, cxl); c.inject(0, "FinCap.CXL", 0, cxl | 1 << 12); }), vec!["UC-CX2"], "an extra bit");
+    assert!(base(&mut |c| { c.inject(0, "AdvCap.CXL", 0, cxl | 1 << 12); c.inject(1, "AdvCap.CXL", 0, cxl | 1 << 12); c.inject(0, "FinCap.CXL", 0, cxl); }).is_empty(), "bits outside the four protocol bits are not part of the resolution");
+}

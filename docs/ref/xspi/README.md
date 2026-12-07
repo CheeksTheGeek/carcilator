@@ -83,8 +83,11 @@ available: the compliance-spec map below is the clause -> rule -> test map of th
 
 * **XSPI-K3 + XSPI-K4**: the table values satisfy tCKMPW = tPERIOD/2 - tCKDCD in every grade, so a CK LOW pulse shorter than tCKMPW inside a cycle of at least tPERIOD
   also distorts the duty cycle by more than tCKDCD; K2 (HIGH pulse) is isolated because the last pulse of a transaction has no following rising edge to measure a cycle from.
-* **XSPI-S3 + XSPI-S5**: DS follows CK with no delay, so a CS# HIGH earlier than tCKLCSH after the last CK fall is also earlier than 0.8 tPERIOD after DS fell (tCKLCSH = tDSLCSH
-  numerically in every grade). S5 alone needs a target whose DS falls later than CK (tests/rules.rs); S3 alone a DS that was already LOW (idle).
+* **XSPI-S3 / XSPI-S5**: in a READ, DS follows CK with no delay, so one CS# edge that rises earlier than tCKLCSH after the last CK fall also rises earlier than
+  0.8 tPERIOD after DS fell (tCKLCSH = tDSLCSH numerically in every grade): one physical edge, two table limits, both correctly reported. The E2E faults
+  (`XSPI_FAULT=ckl_csh`, SV controller `+FAULT=4`) therefore shorten the CK-to-CS# gap only in transactions without a data-in phase (command, erase, program,
+  Write Enable), where the target drives no DS: S3 alone, run_all.sh requires exactly `ONLY:XSPI-S3` (the `:<also>` cascade syntax was removed from run_all.sh).
+  S5 alone needs a target whose DS falls later than CK (`tests/rules.rs`).
 * **XSPI-S7 + XSPI-S8**: a target that starts to drive DS one picosecond before CS# falls is still driving at the fall.
 * **XSPI-K5 / XSPI-S3**: CS# rising 1 ps before CK falls is K5 only (the tCKLCSH measure needs a falling edge in the transaction).
 * The controller's CK-to-CS# margin in the E2E runs is tCKLCSH + 1000 ps so that the zero-delay and delayed-DS models are both legal.

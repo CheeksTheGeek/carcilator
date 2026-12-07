@@ -59,12 +59,16 @@ module xspi_ctrl_ref #(
   endtask
 
   // ---- transaction framing
+  logic rd_txn;                                      // the running transaction has a data-in phase (the target drives DS)
+  initial rd_txn = 1'b0;
   task automatic txn_begin();
+    rd_txn = 1'b0;
     cs_n = 1'b0;
     #(CSG - Q - (fault == 3 ? 125 : 0));            // now at (first rising edge - T/4)
   endtask
   task automatic txn_end();
-    #(CSG - Q - (fault == 4 ? 125 : 0));            // last falling edge + CSG
+    // fault 4: 125 ps short, only in a transaction without read data (a read has DS falling with CK: the same edge would also break tDSLCSH)
+    #(CSG - Q - (fault == 4 && !rd_txn ? 125 : 0));  // last falling edge + CSG
     cs_n = 1'b1;
     io_oe = 8'h00;
     #(CSG);
@@ -90,7 +94,7 @@ module xspi_ctrl_ref #(
   task automatic read1s(input int n);
     logic r;
     logic [7:0] v;
-    rn = 0;
+    rn = 0; rd_txn = 1'b1;
     for (int b = 0; b < n; b++) begin
       for (int i = 7; i >= 0; i--) begin bit1s(1'b0, 1'b0, r); v[i] = r; end
       rbuf[rn] = v; rn = rn + 1;
@@ -121,7 +125,7 @@ module xspi_ctrl_ref #(
     for (int i = 0; i < n; i++) cyc8(8'h00, 8'h00, 1'b0);
   endtask
   task automatic read8(input int nbytes);
-    rn = 0; cap_en = 1'b1;
+    rn = 0; cap_en = 1'b1; rd_txn = 1'b1;
     for (int i = 0; i < nbytes / 2; i++) cyc8(8'h00, 8'h00, 1'b0);
     cap_en = 1'b0;
   endtask

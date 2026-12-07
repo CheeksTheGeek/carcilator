@@ -90,6 +90,9 @@ pub struct CtlCfg {
     pub cs_ckh: Ps,
     /// Last CK falling edge to CS# HIGH.
     pub ck_csh: Ps,
+    /// Override of `ck_csh` for transactions without a data-in phase (the target drives no DS there, so a short CK-to-CS# gap can only
+    /// break tCKLCSH and never also tDSLCSH). Used by the `ckl_csh` fault of the end-to-end testbench.
+    pub ck_csh_no_ds: Option<Ps>,
     /// IO transition after a DDR sampling edge (setup = period/2 - hold).
     pub hold: Ps,
     /// IO transition after the rising sampling edge in 1S (default: the falling edge).
@@ -100,7 +103,7 @@ impl CtlCfg {
     pub fn new(grade: Grade) -> CtlCfg {
         let tm = Timing::new(grade);
         let p = tm.period_nominal();
-        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh() + 1000, hold: p / 4, sdr_hold: p / 2 }
+        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh() + 1000, ck_csh_no_ds: None, hold: p / 4, sdr_hold: p / 2 }
     }
 }
 
@@ -285,7 +288,8 @@ impl Controller {
             self.cap = (r(cy), r(cy2 + cyc(n2)));
             let _ = n;
         }
-        let end = last_fall + c.ck_csh;
+        let target_drives_ds = x.phases.iter().any(|p| matches!(p, Phase::In(_)));
+        let end = last_fall + if target_drives_ds { c.ck_csh } else { c.ck_csh_no_ds.unwrap_or(c.ck_csh) };
         ev.push((end, CEv::Cs(true)));
         ev.push((end, CEv::End));
         ev.sort_by_key(|e| e.0);

@@ -128,7 +128,7 @@ impl Foreign for XspiController {
                 cc.period -= 250;
                 cc.high = cc.period / 2;
             }
-            Some("ckl_csh") => cc.ck_csh = tm.ckl_csh() - 125,
+            Some("ckl_csh") => cc.ck_csh_no_ds = Some(tm.ckl_csh() - 125),
             Some("csl_ckh") => cc.cs_ckh = tm.csl_ckh() - 125,
             Some("ext") => {
                 for st in s.steps.iter_mut() {

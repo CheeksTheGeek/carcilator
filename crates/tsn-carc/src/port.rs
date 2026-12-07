@@ -16,30 +16,20 @@
 use crate::common::{Reporter, finish, idx_in, idx_out, param, report_new, report_new_eth, seed};
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use eth::mac::{Dir, MacCfg, MacChecker, MaxSize, WireFrame};
-use eth::merge::{MergeChecker, SMD_C, SMD_E, SMD_S};
 use eth::xgmii::{Col, XgmiiCfg, XgmiiChecker};
 use std::collections::HashMap;
 use tsn::bridge::BridgePort;
+use tsn::monitor::{Pkt, Reassembler, decision};
 use tsn::endstation::{StreamSpec, TalkerChecker, check_class_slope};
-use tsn::preempt::{PreCfg, PreChecker, TxFrame};
-use tsn::psfp::{Decision, Drop, Psfp};
+use tsn::preempt::{PreCfg, PreChecker};
+use tsn::psfp::{Decision, Psfp};
 use tsn::rules::{Log, PinRule};
 use tsn::sched::{self, COL_PS, ORIGIN_COLS, Scenario};
 
-/// One frame being reassembled from mPackets.
-struct Cur {
-    data: Vec<u8>,
-    frags: Vec<(u64, u64)>,
-    line_free0: u64,
-}
-
 /// The preemption judges and their state.
 struct Pm {
-    merge: MergeChecker,
+    re: Reassembler,
     pre: PreChecker,
-    cur: Option<Cur>,
-    line_free: u64,
-    express_until: u64,
     hold_at: Vec<u64>,
     rel_at: Vec<u64>,
 }
@@ -90,20 +80,6 @@ pub struct TsnPortMon {
     psfp_mode: bool,
 }
 
-fn decision(dec: u64, ipv: u64, de: bool) -> Decision {
-    match dec {
-        0 => Decision::Pass { ipv: if ipv >= 8 { None } else { Some(ipv as u8) }, de },
-        1 => Decision::Discard(Drop::Oversize),
-        2 => Decision::Discard(Drop::OversizeBlocked),
-        3 => Decision::Discard(Drop::GateClosed),
-        4 => Decision::Discard(Drop::GateClosedPermanent),
-        5 => Decision::Discard(Drop::OctetsExceeded),
-        6 => Decision::Discard(Drop::OctetsPermanent),
-        7 => Decision::Discard(Drop::MeterRed),
-        _ => Decision::Discard(Drop::MeterYellow),
-    }
-}
-
 /// The frames the reference port queues: the frames that pass the reference ingress stage and queueMaxSDU of their class.
 fn expected_frames(scn: &Scenario, seed: usize) -> usize {
     let mut p: Psfp = scn.psfp(seed);
@@ -152,7 +128,7 @@ impl Foreign for TsnPortMon {
             let last = scn.enq.iter().map(|e| e.col).max().unwrap_or(0);
             let until = (ORIGIN_COLS + sched::shift_cols(sd) + last + 600) * COL_PS;
             let list = port.gates.oper_list_at(u64::MAX / 2).cloned();
-            Some(Pm { merge: MergeChecker::new(0), pre: PreChecker::new(cfg, list.as_ref(), until), cur: None, line_free: 0, express_until: 0, hold_at: Vec::new(), rel_at: Vec::new() })
+            Some(Pm { re: Reassembler::new(0), pre: PreChecker::new(cfg, list.as_ref(), until), hold_at: Vec::new(), rel_at: Vec::new() })
         } else {
             None
         };
@@ -343,68 +319,26 @@ impl TsnPortMon {
 
     /// A frame (an express packet, or one mPacket of a preemptable frame) of the preempting Port.
     fn pm_frame(&mut self, io: &mut Io<'_>, f: WireFrame) {
-        let gap = 12 * 800;
         if self.trace {
             io.print(&format!("TSN MPACKET t={} ps end={} sfd={:02x} pre6={:02x?} body={}\n", f.t_first, f.t_end, f.sfd, f.pre.get(6), f.body.len()));
         }
-        let mut complete: Option<(Vec<u8>, Vec<(u64, u64)>, u64)> = None;
-        {
-            let pm = self.pm.as_mut().unwrap();
-            if f.sfd == SMD_E {
+        let pkt = self.pm.as_mut().unwrap().re.mpacket(&f, &self.enq_t);
+        match pkt {
+            Pkt::Express { tx, body } => {
                 self.frames += 1;
                 self.mac.frame(&f, Dir::Tx);
-                if let Some((id, prio, _)) = sched::identify(&f.body) {
-                    let avail = self.enq_t.get(&id).copied().unwrap_or(0);
-                    pm.pre.frame(&TxFrame { prio, express: true, fragments: vec![(f.t_first, f.t_end)], available: avail, line_free: pm.line_free, express_busy_until: pm.express_until });
-                } else {
-                    self.why.push(format!("an express frame of {} octets without the scenario's tag", f.body.len()));
-                }
-                pm.line_free = f.t_end + gap;
-                pm.express_until = f.t_end + gap;
-                self.compare_octets(&f.body.clone());
-            } else {
-                let mut v = f.pre.clone();
-                v.push(f.sfd);
-                v.extend_from_slice(&f.body);
-                pm.merge.mpacket(f.t_first, &v);
-                let is_c = f.pre.get(6).is_some_and(|b| SMD_C.contains(b));
-                let is_s = !is_c && SMD_S.contains(&f.sfd);
-                if is_s {
-                    pm.cur = Some(Cur { data: Vec::new(), frags: Vec::new(), line_free0: pm.line_free });
-                }
-                if let Some(c) = pm.cur.as_mut() {
-                    if is_c || is_s {
-                        c.frags.push((f.t_first, f.t_end));
-                        let n = f.body.len();
-                        if n >= 4 {
-                            c.data.extend_from_slice(&f.body[..n - 4]);
-                            let mut all = c.data.clone();
-                            all.extend_from_slice(&f.body[n - 4..]);
-                            if eth::crc::fcs_ok(&all) {
-                                complete = Some((all, std::mem::take(&mut c.frags), c.line_free0));
-                            }
-                        }
-                    }
-                }
-                if complete.is_some() {
-                    pm.cur = None;
-                }
-                pm.line_free = f.t_end + gap;
+                self.pm.as_mut().unwrap().pre.frame(&tx);
+                self.compare_octets(&body);
             }
-        }
-        if let Some((all, frags, lf0)) = complete {
-            self.frames += 1;
-            let wf = WireFrame { t_first: frags[0].0, t_sfd: frags[0].0 + 7 * 800, t_ts: frags[0].0 + 8 * 800, t_end: frags.last().unwrap().1, pre: vec![0x55; 7], sfd: 0xD5, body: all.clone(), err: false };
-            self.mac.frame(&wf, Dir::Tx);
-            if let Some((id, prio, _)) = sched::identify(&all) {
-                let avail = self.enq_t.get(&id).copied().unwrap_or(0);
-                self.pm.as_mut().unwrap().pre.frame(&TxFrame { prio, express: false, fragments: frags, available: avail, line_free: lf0, express_busy_until: 0 });
-            } else {
-                self.why.push(format!("a preemptable frame of {} octets without the scenario's tag", all.len()));
+            Pkt::Frame { tx, body, wire } => {
+                self.frames += 1;
+                self.mac.frame(&wire, Dir::Tx);
+                self.pm.as_mut().unwrap().pre.frame(&tx);
+                self.compare_octets(&body);
             }
-            self.compare_octets(&all);
+            Pkt::Fragment => {}
+            Pkt::Bad(m) => self.why.push(m),
         }
-        let _ = io;
     }
 
     fn report_all(&mut self, io: &mut Io<'_>) {
@@ -421,7 +355,7 @@ impl TsnPortMon {
         }
         if let Some(pm) = &self.pm {
             report_new(io, &mut self.rep, &pm.pre.log, &mut self.printed[9]);
-            report_new_eth(io, &mut self.rep, &pm.merge.log, &mut self.printed[10]);
+            report_new_eth(io, &mut self.rep, &pm.re.merge.log, &mut self.printed[10]);
         }
     }
 
@@ -429,7 +363,7 @@ impl TsnPortMon {
         if let Some(pm) = self.pm.as_mut() {
             let (h, r) = (pm.hold_at.clone(), pm.rel_at.clone());
             pm.pre.requests(&h, &r);
-            if pm.cur.is_some() || pm.merge.pending() {
+            if pm.re.pending() {
                 self.why.push("a preemptable frame was never completed".into());
             }
         } else {

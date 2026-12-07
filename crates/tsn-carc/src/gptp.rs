@@ -11,7 +11,8 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use eth::frame;
 use eth::mac::{Dir, MacCfg, MacChecker, MaxSize};
 use eth::xgmii::{Col, XgmiiCfg, XgmiiChecker};
-use tsn::bmca::{PortIn, PortState, PriorityVector, SystemId, better, check_announce_timeout, check_announce_with, check_decision_with, check_order, system_vector};
+use tsn::monitor::choice_cmp;
+use tsn::bmca::{PortIn, PortState, PriorityVector, SystemId, check_announce_timeout, check_announce_with, check_decision_with, check_order, system_vector};
 use tsn::gptp::{ANNOUNCE, ETHERTYPE, GptpCfg, GptpChecker, Msg, interval_ps};
 use tsn::rules::{BmcaRule, Log, PinRule};
 
@@ -318,15 +319,5 @@ impl TsnGptpMon {
             self.last_st = st;
             self.dut.restart_intervals();
         }
-    }
-}
-
-/// The comparison of the design as observed: between the own root and the received root the outcome it took, for every other pair the order of 10.3.4.
-fn choice_cmp(ch: Option<(SystemId, SystemId, bool)>, a: &PriorityVector, b: &PriorityVector) -> bool {
-    match ch {
-        // a vector of the received root against a vector of the own root: the outcome the design took (`chose`: the received root is better)
-        Some((own, rcv, chose)) if a.root == rcv && b.root == own => chose,
-        Some((own, rcv, chose)) if a.root == own && b.root == rcv => !chose,
-        _ => better(a, b),
     }
 }

@@ -108,7 +108,7 @@ impl PreChecker {
             // P3: after the release (or when available) a preemptable frame starts within the selection latency, unless it is inside a hold window
             let mut ready = f.available.max(f.line_free);
             for &(hs, he) in &self.windows {
-                if ready + self.cfg.hold_advance + self.cfg.lat >= hs && ready < he {
+                if ((ready + self.cfg.hold_advance + self.cfg.lat) as i64) >= lim("P3.lead", hs as i64) && ready < he {
                     ready = he;
                 }
             }

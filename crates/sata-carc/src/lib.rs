@@ -64,6 +64,10 @@ struct Common {
     pm_at: Option<Ps>,
     wake_at: Option<Ps>,
     pm_slumber: bool,
+    /// The DEVSLP sideband (8.5): the host partner drives `devslp` from this schedule `(assert, negate)`, the device partner reads it from its pin.
+    devslp_at: Option<(Ps, Ps)>,
+    devslp_pin: usize,
+    devslp_level: bool,
 }
 
 fn read_pins(io: &Io<'_>, p: &PinIdx) -> Pins {
@@ -151,7 +155,9 @@ impl Common {
         // the wake request of the end that asks for it (the host side partner or the device partner), 200 us after the power management request
         let wake_at = if scn.pm && ((scn.wake == 1 && host_side) || (scn.wake == 2 && !host_side)) { Some(scn.run_ps + sata::faults::PM_SETTLE) } else { None };
         let pm_slumber = scn.pm_slumber;
-        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { sata::faults::PM_SETTLE + scn.wake_tail } else { 0 };
+        let devslp_at = scn.devslp.map(|hold| (scn.run_ps, scn.run_ps + hold));
+        let devslp_extra = scn.devslp.map_or(0, |hold| hold + scn.devslp_tail);
+        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { sata::faults::PM_SETTLE + scn.wake_tail } else { 0 } + devslp_extra;
         let pin = |p: &str, out: bool| {
             let f = |n: &str| format!("{p}_{n}");
             if out {
@@ -178,6 +184,9 @@ impl Common {
             pm_at,
             wake_at,
             pm_slumber,
+            devslp_at: if host_side { devslp_at } else { None },
+            devslp_pin: if host_side { idx_out(init, "devslp") } else { idx_in(init, "devslp") },
+            devslp_level: false,
         }
     }
 
@@ -192,6 +201,22 @@ impl Common {
         if self.wake_at.is_some_and(|t| now >= t) {
             self.wake_at = None;
             self.ep.wake();
+        }
+        // the DEVSLP sideband: the host drives it, both ends of the cable (and the checker, which sits at the host) see its edges
+        let level = if self.host_side {
+            self.devslp_at.is_some_and(|(on, off)| now >= on && now < off)
+        } else {
+            !io.input_has_x(self.devslp_pin) && io.input_u64(self.devslp_pin) & 1 != 0
+        };
+        if level != self.devslp_level {
+            self.devslp_level = level;
+            self.ep.devslp = level;
+            if self.host_side {
+                self.tap.chk.devslp(now, level);
+            }
+        }
+        if self.host_side {
+            io.set_output(self.devslp_pin, u64::from(level));
         }
         let mut rx = read_pins(io, &self.rx);
         if let Some(w) = self.wire {

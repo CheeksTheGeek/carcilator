@@ -53,6 +53,9 @@ pub struct Scn {
     /// Wake request 200 us after the power management request: 0 none, 1 the host, 2 the device; the run goes on `wake_tail` after it.
     pub wake: u8,
     pub wake_tail: Ps,
+    /// The host asserts DEVSLP at the end of the program for this long (8.5.1.1), then negates it and the run goes on `devslp_tail`.
+    pub devslp: Option<Ps>,
+    pub devslp_tail: Ps,
     pub wire: Option<Wire>,
     pub seed: u32,
 }
@@ -79,6 +82,8 @@ impl Scn {
             pm_early: false,
             wake: 0,
             wake_tail: 0,
+            devslp: None,
+            devslp_tail: 0,
             wire: None,
             seed: 1,
         }
@@ -163,6 +168,14 @@ impl Scn {
             }
             let end = s.now + self.wake_tail;
             s.run_until(end);
+        } else if let Some(hold) = self.devslp {
+            s.run_until(self.run_ps);
+            s.set_devslp(true);
+            let end = s.now + hold;
+            s.run_until(end);
+            s.set_devslp(false);
+            let end = s.now + self.devslp_tail;
+            s.run_until(end);
         } else {
             s.run_until(self.run_ps);
         }
@@ -185,6 +198,17 @@ pub struct Fault {
     /// Where the defect sits: `phy`, `link`, `host`, `device` or `wire`.
     pub side: &'static str,
     pub apply: fn(&mut Scn),
+}
+
+/// Hold time of DEVSLP in the runs that need it asserted for longer than MDAT (10 ms): 20 ms.
+const MDAT_HOLD: Ps = 20_000_000_000;
+
+/// INQUIRY (12h) of an ATAPI device: 36 bytes back.
+fn packet_inquiry() -> Cmd {
+    let mut cdb = [0u8; 12];
+    cdb[0] = 0x12;
+    cdb[4] = 36;
+    Cmd::Packet { cdb, len: 36 }
 }
 
 fn vendor_long() -> Vec<u32> {
@@ -276,6 +300,14 @@ pub const FAULTS: &[Fault] = &[
         s.hlink.cont = true;
         s.hlink.f.cont_repeat = 2;
     } },
+    Fault { name: "ContAfterPmnak", rule: "SATA-E8", side: "link", apply: |s| {
+        s.dev.link.pm_enabled = false;
+        s.dev.link.cont = true;
+        s.dev.link.f.cont_any = true;
+        s.pm = true;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
     Fault { name: "ContAtStartup", rule: "SATA-E9", side: "link", apply: |s| {
         s.hlink.cont = true;
         s.hlink.f.cont_no_guard = true;
@@ -338,6 +370,19 @@ pub const FAULTS: &[Fault] = &[
         s.pm_slumber = true;
         s.wake = 1;
         s.wake_tail = 30_000_000_000;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevslpTooShort", rule: "SATA-P6", side: "host", apply: |s| {
+        s.devslp = Some(5_000_000_000);
+        s.devslp_tail = 40_000_000_000;
+        s.cmds = Some(vec![Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "HostWakeInDevslp", rule: "SATA-P7", side: "phy", apply: |s| {
+        s.hphy.wake_in_devslp = true;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 40_000_000_000;
         s.cmds = Some(vec![Cmd::Flush]);
         s.run_ps = 6_000_000_000;
     } },
@@ -409,7 +454,19 @@ pub const FAULTS: &[Fault] = &[
         s.cmds = Some(vec![Cmd::WriteDma { lba: 0, n: 2, addr: 0x1000 }]);
     } },
     // ---- C ----
-    Fault { name: "NonDataNoInterrupt", rule: "SATA-C1", side: "device", apply: |s| {
+    Fault { name: "PioOutFirstIrq", rule: "SATA-C3", side: "device", apply: |s| {
+        s.df.pio_out_first_irq = true;
+        s.cmds = Some(vec![Cmd::WritePio { lba: 0, data: vec![0x5A; 1024] }]);
+    } },
+    Fault { name: "SignatureBeforeClear", rule: "SATA-C11", side: "device", apply: |s| {
+        s.df.sig_before_clear = true;
+        s.cmds = Some(vec![Cmd::Flush, Cmd::SoftReset, Cmd::Flush]);
+    } },
+    Fault { name: "PacketCountWrong", rule: "SATA-C13", side: "device", apply: |s| {
+        s.df.packet_count_wrong = true;
+        s.dev.packet = true;
+        s.cmds = Some(vec![packet_inquiry()]);
+    } },    Fault { name: "NonDataNoInterrupt", rule: "SATA-C1", side: "device", apply: |s| {
         s.df.nondata_no_irq = true;
         s.cmds = Some(vec![Cmd::Flush]);
     } },

@@ -19,6 +19,7 @@ FrameTooLong	SATA-E4	host
 SingleAlign	SATA-E5	link
 AlignLate	SATA-E6	link
 ContAfterOne	SATA-E7	link
+ContAfterPmnak	SATA-E8	link
 ContAtStartup	SATA-E9	link
 SofWithoutRrdy	SATA-L1	link
 SofWithoutXrdy	SATA-L2	link
@@ -35,6 +36,8 @@ PmAckWithoutAccept	SATA-P2	link
 PmBeforeSignature	SATA-P3	host
 SlowPartialExit	SATA-P4	phy
 SlowSlumberExit	SATA-P5	phy
+DevslpTooShort	SATA-P6	host
+HostWakeInDevslp	SATA-P7	phy
 WakeAtWrongSpeed	SATA-O13	phy
 UnknownFis	SATA-T1	device
 ShortRegisterFis	SATA-T2	device
@@ -51,6 +54,9 @@ PioCountWrong	SATA-T12	device
 FisInDataPhase	SATA-T13	host
 CommandWhileBusy	SATA-T14	host
 CrcErrorStatusWrong	SATA-T15	device
+PioOutFirstIrq	SATA-C3	device
+SignatureBeforeClear	SATA-C11	device
+PacketCountWrong	SATA-C13	device
 NonDataNoInterrupt	SATA-C1	device
 PioInNoInterrupt	SATA-C2	device
 DmaInNoInterrupt	SATA-C4	device

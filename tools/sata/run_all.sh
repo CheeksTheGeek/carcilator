@@ -13,7 +13,7 @@
 # The seed sweep (SEEDS, default 20): PASS runs of the model and of the SV device with +SATA_SEED=1..SEEDS, where the host's HOLD / FIFO pressure pattern follows the seed.
 # Usage: tools/sata/run_all.sh [config-name ...]      (default: all configs)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/sata/out), SEEDS (default 20), CPUS (default 1-15,17-31), RUN_TIMEOUT (s, default 1800), JOBS (parallel runs, default 6,
-#      at most 6), FAULT_SWEEP=1 (every fault at every seed 1..SEEDS), SKIP_BUILD=1 (use the built models in OUT_ROOT), MEM_BYTES (address space cap per run).
+#      at most 6), FAULT_SWEEP=1 (every fault at every seed 1..SEEDS), FAULT_ONLY="names" (only those faults, no PASS runs), SKIP_BUILD=1 (use the built models in OUT_ROOT), MEM_BYTES (address space cap per run).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/sata/out}
@@ -60,9 +60,12 @@ RUNS+=("refh2|PASS|+SATA_SEED=2 +SATA_STALL|$CNT_REF")
 RUNS+=("refh1|PASS|+SATA_SEED=3 +SATA_STALL|$CNT_REF")
 RUNS+=("refd2|PASS|+SATA_SEED=4 +SATA_STALL|$CNT_REF")
 RUNS+=("refd1|PASS|+SATA_SEED=5 +SATA_STALL|$CNT_REF")
+# FAULT_ONLY="Name1 Name2": only these faults (no PASS runs), e.g. FAULT_SWEEP=1 FAULT_ONLY="DevslpTooShort" tools/sata/run_all.sh model
+[ -z "${FAULT_ONLY:-}" ] || RUNS=()
 n=0
 while IFS=$'\t' read -r name rule side; do
   case "$name" in '#'*|'') continue ;; esac
+  if [ -n "${FAULT_ONLY:-}" ]; then case " $FAULT_ONLY " in *" $name "*) ;; *) n=$((n + 1)); continue ;; esac; fi
   n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
   # FAULT_SWEEP=1: every fault at every seed 1..SEEDS (default: one seed per fault, rotating)
   if [ -n "${FAULT_SWEEP:-}" ]; then seeds=$(seq 1 "$SEEDS"); else seeds=$seed; fi

@@ -121,6 +121,12 @@ pub struct DevFaults {
     pub data_without_context: bool,
     pub nz_offset_unasked: bool,
     pub dma_out_no_irq: bool,
+    /// The PIO Setup of a data-out block carries I = 1 on the first block (and 0 on the others), against DPIOO1 (C3).
+    pub pio_out_first_irq: bool,
+    /// The device sends its signature as soon as SRST is asserted, before the FIS that clears SRST arrives (C11).
+    pub sig_before_clear: bool,
+    /// The PIO Setup that follows PACKET announces a Transfer Count of 8 instead of 12 or 16 (C13).
+    pub packet_count_wrong: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -422,7 +428,7 @@ impl Device {
             self.nien = r.control & CTL_NIEN != 0;
             if srst {
                 self.reset();
-                self.sig_pending = false;
+                self.sig_pending = self.faults.sig_before_clear;
                 self.srst = true;
             } else if self.srst {
                 self.srst = false;
@@ -562,7 +568,7 @@ impl Device {
                 self.stats.packets += 1;
                 self.phase = Phase::PacketCmd { stage: 0 };
                 // PIO Setup for the 12-byte command packet (PIO data-out, D = 0)
-                let ps = PioSetup { pm: 0, i: false, d: false, status: st::DRDY | st::DRQ, error: 0, lba: r.lba, device: r.device, count: r.count, e_status: st::DRDY | st::BSY, transfer_count: 12 };
+                let ps = PioSetup { pm: 0, i: false, d: false, status: st::DRDY | st::DRQ, error: 0, lba: r.lba, device: r.device, count: r.count, e_status: st::DRDY | st::BSY, transfer_count: if self.faults.packet_count_wrong { 8 } else { 12 } };
                 self.send(Fis::PioSetup(ps));
             }
             _ => {
@@ -599,7 +605,7 @@ impl Device {
 
     fn pio_out_setup(&mut self) {
         if let Phase::PioOut { first, .. } = self.phase {
-            let ps = PioSetup { pm: 0, i: !first, d: false, status: st::DRDY | st::DSC | st::DRQ, error: 0, lba: self.regs.lba, device: self.regs.device, count: self.regs.count, e_status: st::DRDY | st::DSC | st::BSY, transfer_count: SECTOR as u16 };
+            let ps = PioSetup { pm: 0, i: if self.faults.pio_out_first_irq { first } else { !first }, d: false, status: st::DRDY | st::DSC | st::DRQ, error: 0, lba: self.regs.lba, device: self.regs.device, count: self.regs.count, e_status: st::DRDY | st::DSC | st::BSY, transfer_count: SECTOR as u16 };
             self.send(Fis::PioSetup(ps));
         }
     }

@@ -83,7 +83,7 @@ pub struct Endpoint {
     out: PhyOut,
     /// Host: hold the reset request until this time. Device: power-on reset.
     pub reset_until: Ps,
-    /// DEVSLP (device) as the host drives it; the Session sets it.
+    /// DEVSLP as the host drives it (the sideband signal of the cable, 8.5): both ends see it; the Session sets it.
     pub devslp: bool,
     /// PHYRDY seen last clock.
     was_ready: bool,
@@ -209,7 +209,7 @@ impl Endpoint {
             _ => Speed::G3,
         };
         // a COMWAKE from the far end wakes this end's Link layer as well (9.6.5: the Phy leaves Partial / Slumber when the Link layer releases the request)
-        if self.det_wake.asserted && self.link_quiescent() {
+        if self.det_wake.asserted && self.link_quiescent() && self.phy_state() != St::DevSleep {
             self.wake();
         }
         let inp = PhyIn {
@@ -240,6 +240,12 @@ impl Endpoint {
             PhyK::H(p) => p.st,
             PhyK::D(p) => p.st,
         };
+        // a host Phy that was powered down in DevSleep comes back with the layers above it reset
+        if before == St::DevSleep && after != St::DevSleep {
+            if let Node::Host(h) = &mut self.node {
+                h.comreset();
+            }
+        }
         // a reset of the Phy is a reset of the node above (COMRESET sent / received)
         if after == St::Reset && before != St::Reset {
             match &mut self.node {
@@ -376,11 +382,13 @@ pub struct Session {
     pub wire: Option<crate::faults::Wire>,
     h2d: Pins,
     d2h: Pins,
+    /// The level of the DEVSLP sideband signal (host to device).
+    devslp: bool,
 }
 
 impl Session {
     pub fn new(host: Endpoint, dev: Endpoint, cfg: CheckCfg) -> Session {
-        Session { host, dev, tap: Tap::new(cfg), now: 0, wire: None, h2d: Pins::default(), d2h: Pins::default() }
+        Session { host, dev, tap: Tap::new(cfg), now: 0, wire: None, h2d: Pins::default(), d2h: Pins::default(), devslp: false }
     }
 
     pub fn clock(&mut self) {
@@ -394,6 +402,16 @@ impl Session {
         self.h2d = h;
         self.d2h = d;
         self.now += CLK_PS;
+    }
+
+    /// The host drives the DEVSLP sideband signal to `level` now (8.5.1.1): both Phys and the checker see the edge.
+    pub fn set_devslp(&mut self, level: bool) {
+        if level != self.devslp {
+            self.devslp = level;
+            self.host.devslp = level;
+            self.dev.devslp = level;
+            self.tap.chk.devslp(self.now, level);
+        }
     }
 
     pub fn run_until(&mut self, t: Ps) {

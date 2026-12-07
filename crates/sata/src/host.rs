@@ -515,7 +515,9 @@ impl Host {
                     if let Some(b) = self.pio_out.pop_front() {
                         self.data_fis(b);
                     } else if !self.pio_ctl.is_empty() {
-                        let cdb = std::mem::take(&mut self.pio_ctl);
+                        // the command packet is sent as the Transfer Count of the PIO Setup says (12 or 16 bytes, 10.5.12.3, 11.12 DPKT1)
+                        let mut cdb = std::mem::take(&mut self.pio_ctl);
+                        cdb.resize(usize::from(p.transfer_count), 0);
                         self.data_fis(cdb);
                     }
                     self.shadow.status = p.e_status;

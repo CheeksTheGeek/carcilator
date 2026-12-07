@@ -23,16 +23,17 @@ module tb;
   wire        h_burst, h_dwv, d_burst, d_dwv;
   wire [39:0] h_sym, d_sym;
   wire [1:0]  h_mode, h_spd, d_mode, d_spd;
+  wire        devslp;             // the DEVSLP sideband signal (host to device); the SV reference device does not implement DevSleep
 
   sata_host_partner #(.CHECK(1), .MAXGEN(HGEN), .SEED(SEED), .RUN_US(RUN_US), .PROG(PROG)) host (
     .clk(clk), .rx_burst(d_burst), .rx_dwv(d_dwv), .rx_sym(d_sym), .rx_mode(d_mode), .rx_spd(d_spd),
-    .tx_burst(h_burst), .tx_dwv(h_dwv), .tx_sym(h_sym), .tx_mode(h_mode), .tx_spd(h_spd));
+    .tx_burst(h_burst), .tx_dwv(h_dwv), .tx_sym(h_sym), .tx_mode(h_mode), .tx_spd(h_spd), .devslp(devslp));
 
   generate
     if (DEV == 0) begin : g_model
       sata_dev_partner #(.CHECK(0), .MAXGEN(DGEN), .SEED(SEED), .RUN_US(RUN_US + 1000), .PROG(PROG)) dev (
         .clk(clk), .rx_burst(h_burst), .rx_dwv(h_dwv), .rx_sym(h_sym), .rx_mode(h_mode), .rx_spd(h_spd),
-        .tx_burst(d_burst), .tx_dwv(d_dwv), .tx_sym(d_sym), .tx_mode(d_mode), .tx_spd(d_spd));
+        .tx_burst(d_burst), .tx_dwv(d_dwv), .tx_sym(d_sym), .tx_mode(d_mode), .tx_spd(d_spd), .devslp(devslp));
     end else begin : g_ref
       sata_dev_ref #(.MAXGEN(DGEN)) dev (
         .clk(clk), .rx_burst(h_burst), .rx_dwv(h_dwv), .rx_sym(h_sym), .rx_mode(h_mode), .rx_spd(h_spd),

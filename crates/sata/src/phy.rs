@@ -111,8 +111,12 @@ pub struct PhyCfg {
     /// Time the Phy needs to leave Partial / Slumber before it signals COMWAKE (Table 78 exit latency, 10 us / 10 ms).
     pub exit_partial: Ps,
     pub exit_slumber: Ps,
-    /// DevSleep exit time (device ready to detect OOB after DEVSLP negated; 8.5.1.2: at most 20 ms).
+    /// DevSleep exit time (device ready to detect OOB after DEVSLP was negated; 8.5.1.2 a: at most 20 ms, DETO).
     pub exit_devsleep: Ps,
+    /// DEVSLP debounce: the device enters DevSleep once DEVSLP has been asserted this long (Table 79 DMDT, 10 us).
+    pub dmdt: Ps,
+    /// Defect: the host Phy sends a COMWAKE 2 ms after DEVSLP was asserted instead of staying powered down (8.5.1.1 b).
+    pub wake_in_devslp: bool,
     /// Reset speed negotiation (RSN, 8.4.2 HP6 f): the host resets at once when it sees a lower speed than it expects.
     pub rsn: bool,
     /// Asynchronous signal recovery (8.2): the host answers an unsolicited COMINIT with a COMRESET.
@@ -141,6 +145,8 @@ impl PhyCfg {
             exit_partial: 5_000_000,
             exit_slumber: 5_000_000_000,
             exit_devsleep: 15_000_000_000,
+            dmdt: 10_000_000,
+            wake_in_devslp: false,
             rsn: false,
             asr: true,
             junk_after_reset: false,
@@ -168,11 +174,13 @@ pub struct HostPhy {
     /// The COMINIT answered a COMRESET of ours (HP1 .. HP2B), as opposed to an unsolicited one.
     solicited: bool,
     wake_idle_until: Ps,
+    /// Left DevSleep: the next COMINIT of the device is answered with a COMRESET (the device resumed in DR_Reset, 8.5.1.2 b).
+    devslp_exit: bool,
 }
 
 impl HostPhy {
     pub fn new(cfg: PhyCfg) -> HostPhy {
-        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, waking: false, negotiated: None, solicited: true, wake_idle_until: 0 }
+        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, waking: false, negotiated: None, solicited: true, wake_idle_until: 0, devslp_exit: false }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
@@ -183,6 +191,7 @@ impl HostPhy {
             St::Reset => {
                 self.oob.sched = signal_bursts(Oob::ResetInit, now, self.cfg.bursts, self.cfg.burst, self.cfg.reset_gap);
                 self.resume_pending = false;
+                self.devslp_exit = false;
             }
             St::Comwake => {
                 self.oob.sched = signal_bursts(Oob::ComWake, now, self.cfg.bursts, self.cfg.burst, self.cfg.wake_gap);
@@ -198,7 +207,7 @@ impl HostPhy {
         }
         // reception of COMINIT forces a re-initialization from every state but HP1 (8.4.2); an unsolicited one is answered with COMRESET when the host
         // supports asynchronous signal recovery
-        if i.rx_reset_init && !matches!(self.st, St::Reset | St::AwaitCominit | St::AwaitNoCominit) {
+        if i.rx_reset_init && !matches!(self.st, St::Reset | St::AwaitCominit | St::AwaitNoCominit | St::DevSleep) {
             if self.cfg.asr {
                 self.solicited = false;
                 self.enter(St::Reset, now);
@@ -219,7 +228,13 @@ impl HostPhy {
             }
             St::AwaitCominit => {
                 if i.rx_reset_init {
-                    self.enter(St::AwaitNoCominit, now);
+                    if self.devslp_exit && self.cfg.asr {
+                        // the COMINIT of a device that left DevSleep is unsolicited: answered with a COMRESET like any other (8.2)
+                        self.solicited = false;
+                        self.enter(St::Reset, now);
+                    } else {
+                        self.enter(St::AwaitNoCominit, now);
+                    }
                 }
             }
             St::AwaitNoCominit => {
@@ -279,6 +294,18 @@ impl HostPhy {
                     self.enter(St::Partial, now);
                 } else if i.slumber {
                     self.enter(St::Slumber, now);
+                } else if i.devslp {
+                    // 8.5.1.1: the host asserted DEVSLP; its Phy powers down (no signal on the line) and ignores the device
+                    self.enter(St::DevSleep, now);
+                }
+            }
+            St::DevSleep => {
+                if !i.devslp {
+                    // DEVSLP negated: the Phy powers up and waits for the COMINIT of the device that resumes in DR_Reset (8.5.1.2 b)
+                    self.devslp_exit = true;
+                    self.enter(St::AwaitCominit, now);
+                } else if self.cfg.wake_in_devslp && now - self.t_enter >= 2_000_000_000 {
+                    self.enter(St::Comwake, now);
                 }
             }
             St::Partial | St::Slumber => {
@@ -305,7 +332,7 @@ impl HostPhy {
                     }
                 }
             }
-            St::DevSleep | St::ReduceSpeed | St::Error => {}
+            St::ReduceSpeed | St::Error => {}
         }
         let _ = self.solicited;
         let tx = match self.st {
@@ -349,11 +376,14 @@ pub struct DevPhy {
     /// The reset that forces DR_Reset has not gone yet (set while COMRESET is detected).
     in_reset: bool,
     resume: bool,
+    /// DEVSLP asserted since (debounce, Table 79 DMDT) / negated since (DevSleep exit time runs from the negation, 8.5.1.2 a).
+    devslp_since: Option<Ps>,
+    devslp_neg: Option<Ps>,
 }
 
 impl DevPhy {
     pub fn new(cfg: PhyCfg) -> DevPhy {
-        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, waking: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false }
+        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, waking: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false, devslp_since: None, devslp_neg: None }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
@@ -365,6 +395,10 @@ impl DevPhy {
                 self.por = true;
                 self.resume = false;
                 self.speed = self.cfg.max;
+            }
+            St::DevSleep => {
+                self.devslp_neg = None;
+                self.devslp_since = None;
             }
             St::Comwake => {
                 self.oob.sched = signal_bursts(Oob::ComWake, now, self.cfg.bursts, self.cfg.burst, self.cfg.wake_gap);
@@ -387,7 +421,8 @@ impl DevPhy {
             self.enter(St::Reset, now);
         }
         // reception of COMRESET is a hardware reset in every state (8.4.3)
-        if (i.rx_reset_init || i.reset) && self.st != St::Reset {
+        // (in DevSleep the device ignores every host to device communication, 8.5.1.2 d: a COMRESET included)
+        if ((i.rx_reset_init && self.st != St::DevSleep) || i.reset) && self.st != St::Reset {
             self.enter(St::Reset, now);
             self.in_reset = true;
         }
@@ -461,8 +496,17 @@ impl DevPhy {
                     self.enter(St::Partial, now);
                 } else if i.slumber {
                     self.enter(St::Slumber, now);
-                } else if i.devslp {
-                    self.enter(St::DevSleep, now);
+                }
+                // DEVSLP asserted for at least DMDT (8.5.1.2 b); the device is idle (no command, DI0) whenever the host asserts it (8.5.1.1)
+                if self.st == St::Ready {
+                    if i.devslp {
+                        let a = *self.devslp_since.get_or_insert(now);
+                        if now - a >= self.cfg.dmdt {
+                            self.enter(St::DevSleep, now);
+                        }
+                    } else {
+                        self.devslp_since = None;
+                    }
                 }
             }
             St::Partial | St::Slumber => {
@@ -492,10 +536,15 @@ impl DevPhy {
                 }
             }
             St::DevSleep => {
-                if !i.devslp && now - self.t_enter >= self.cfg.exit_devsleep {
-                    // DevSleep_to_ReducedPwrState is not supported here: the device resumes in DR_Reset (8.5.1.2 b)
-                    self.enter(St::Reset, now);
-                    self.in_reset = false;
+                if i.devslp {
+                    self.devslp_neg = None;
+                } else {
+                    let n = *self.devslp_neg.get_or_insert(now);
+                    if now - n >= self.cfg.exit_devsleep {
+                        // DevSleep_to_ReducedPwrState is not supported here: the device resumes in DR_Reset (8.5.1.2 b)
+                        self.enter(St::Reset, now);
+                        self.in_reset = false;
+                    }
                 }
             }
             St::Error => {

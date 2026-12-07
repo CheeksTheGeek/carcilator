@@ -142,3 +142,61 @@ fn host_restarts_when_no_align_arrives_within_873_8_us() {
     // the host repeated its COMRESET several times (each repeat is a group of six bursts)
     assert!(p.h2d_bursts.len() >= 3 * 6 || p.host_ready.is_none(), "{} bursts", p.h2d_bursts.len());
 }
+
+/// Bring a device Phy to PHYRDY by hand (a COMWAKE, ALIGNP at its speed): returns the Phy and the time.
+fn ready_dev() -> (DevPhy, u64) {
+    let mut p = DevPhy::new(PhyCfg::new(Speed::G3));
+    let mut t = 0;
+    let mut i = PhyIn::default();
+    let mut woke = false;
+    while p.st != St::Ready {
+        t += 1_000_000;
+        i.rx_wake = p.st == St::AwaitComwake && !woke && t > 20_000_000;
+        woke |= i.rx_wake;
+        i.rx_align = if p.st == St::SendAlign { Some(Speed::G3) } else { None };
+        p.poll(t, &i);
+        assert!(t < 100_000_000_000, "no PHYRDY: {:?}", p.st);
+    }
+    (p, t)
+}
+
+/// SATA 3.2 8.5.1.2 b: the device enters DevSleep when DEVSLP has been asserted for at least DMDT (10 us); a shorter assertion is debounced away.
+/// 8.5.1.2 d: in DevSleep it ignores a COMRESET; 8.5.1.2 a (DETO): it is ready to detect OOB at the exit time after the NEGATION (not after the entry).
+#[test]
+fn devsleep_entry_debounce_exit_time_and_ignored_comreset() {
+    let (mut p, mut t) = ready_dev();
+    let cfg = p.cfg;
+    let mut i = PhyIn { devslp: true, ..Default::default() };
+    let a = t + 1_000;
+    // asserted for DMDT - 1 ps: nothing happens
+    p.poll(a, &i);
+    p.poll(a + cfg.dmdt - 1, &i);
+    assert_eq!(p.st, St::Ready);
+    i.devslp = false;
+    p.poll(a + cfg.dmdt, &i);
+    assert_eq!(p.st, St::Ready);
+    // asserted for DMDT exactly: DevSleep
+    t = a + 10 * cfg.dmdt;
+    i.devslp = true;
+    p.poll(t, &i);
+    p.poll(t + cfg.dmdt - 1, &i);
+    assert_eq!(p.st, St::Ready);
+    p.poll(t + cfg.dmdt, &i);
+    assert_eq!(p.st, St::DevSleep);
+    // a COMRESET is ignored, and so is a long assertion before the negation
+    let in_sleep = t + cfg.dmdt;
+    let ri = PhyIn { devslp: true, rx_reset_init: true, ..Default::default() };
+    let o = p.poll(in_sleep + 1_000_000, &ri);
+    assert_eq!((p.st, o.tx), (St::DevSleep, Tx::Idle));
+    i.devslp = true;
+    p.poll(in_sleep + 5 * cfg.exit_devsleep, &i);
+    assert_eq!(p.st, St::DevSleep, "the exit time must not run while DEVSLP is asserted");
+    // negated: DR_Reset after exit_devsleep, counted from the negation, to the ps
+    let neg = in_sleep + 5 * cfg.exit_devsleep + 1_000_000;
+    i.devslp = false;
+    p.poll(neg, &i);
+    p.poll(neg + cfg.exit_devsleep - 1, &i);
+    assert_eq!(p.st, St::DevSleep);
+    p.poll(neg + cfg.exit_devsleep, &i);
+    assert_eq!(p.st, St::Reset);
+}

@@ -50,6 +50,8 @@ fault_tests! {
     f_ncq_tag_reused => "NcqTagReused", f_ncq_setup_wrong_buffer => "NcqSetupWrongBuffer", f_ncq_status_stray_tag => "NcqStatusStrayTag",
     f_ncq_no_log_read => "NcqNoLogRead", f_signature_wrong => "SignatureWrong", f_id_word76_bit0 => "IdWord76Bit0", f_id_queue_depth32 => "IdQueueDepth32",
     f_id_major_revision => "IdMajorRevision", f_id_udma_modes => "IdUdmaModes", f_id_hardware_config => "IdHardwareConfig",
+    f_devslp_too_short => "DevslpTooShort", f_host_wake_in_devslp => "HostWakeInDevslp", f_cont_after_pmnak => "ContAfterPmnak",
+    f_pio_out_first_irq => "PioOutFirstIrq", f_signature_before_clear => "SignatureBeforeClear", f_packet_count_wrong => "PacketCountWrong",
     f_id_enabled_not_supported => "IdEnabledNotSupported", f_set_features_bad_count => "SetFeaturesBadCount", f_id_speed_wrong => "IdSpeedWrong",
 }
 
@@ -105,4 +107,28 @@ fn the_standard_program_is_clean_and_complete() {
     assert_eq!(h.stats.completed, 8, "{}", h.debug_state());
     assert_eq!(h.stats.ncq_completed, 6);
     assert!(s.tap.chk.frames > 50);
+}
+
+/// The defect-free twins of the system level faults added with DEVSLP, E8, C3, C11 and C13: the same scenario without the defect is clean AND completes its
+/// commands, so each fault above is caught by its rule because of the defect and not because of the scenario.
+#[test]
+fn the_defect_free_twins_of_the_new_faults_are_clean_and_complete() {
+    use sata::host::Cmd;
+    let mut cdb = [0u8; 12];
+    cdb[0] = 0x12;
+    cdb[4] = 36;
+    let twins: Vec<(&str, Scn, u64)> = vec![
+        ("DevslpTooShort", { let mut s = Scn::new(); s.devslp = Some(10_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
+        ("HostWakeInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
+        ("ContAfterPmnak", { let mut s = Scn::new(); s.dev.link.pm_enabled = false; s.dev.link.cont = true; s.pm = true; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
+        ("PioOutFirstIrq", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::WritePio { lba: 0, data: vec![0x5A; 1024] }]); s }, 1),
+        ("SignatureBeforeClear", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::Flush, Cmd::SoftReset, Cmd::Flush]); s }, 2),
+        ("PacketCountWrong", { let mut s = Scn::new(); s.dev.packet = true; s.cmds = Some(vec![Cmd::Packet { cdb, len: 36 }]); s }, 1),
+    ];
+    for (name, scn, want) in twins {
+        let mut s = scn.run();
+        let h = s.host.host_mut().unwrap();
+        assert_eq!(h.stats.completed, want, "{name}: {}", h.debug_state());
+        assert!(s.tap.chk.violations.is_empty(), "{name}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+    }
 }

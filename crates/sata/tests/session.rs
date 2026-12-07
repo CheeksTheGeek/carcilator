@@ -152,3 +152,43 @@ fn golden_power_cycles_are_clean() {
         }
     }
 }
+
+/// DEVSLP (8.5): the host asserts it with the link idle, both Phys go quiet (the host Phy powers down, the device enters DevSleep after DMDT), the host negates it
+/// after at least MDAT, the device is ready to detect OOB within DETO (20 ms) of the negation and resumes in DR_Reset (8.5.1.2 b: it sends COMINIT, the host
+/// answers with COMRESET), the link comes up again and commands complete: clean checker.
+#[test]
+fn golden_devslp_cycle_is_clean() {
+    use sata::phy::St;
+    for (h, d) in [(Speed::G3, Speed::G3), (Speed::G2, Speed::G3)] {
+        let mut s = session(h, d, false);
+        s.run_until(6_000_000_000);
+        run_commands(&mut s);
+        let done = s.host.host_mut().unwrap().stats.completed;
+        assert!(s.host.phyrdy() && s.dev.phyrdy());
+        s.set_devslp(true);
+        let t = s.now + 20_000_000_000;
+        s.run_until(t);
+        assert_eq!((s.host.phy_state(), s.dev.phy_state()), (St::DevSleep, St::DevSleep), "{h:?} {d:?}");
+        assert!(!s.host.phyrdy() && !s.dev.phyrdy());
+        s.set_devslp(false);
+        let neg = s.now;
+        let mut left = None;
+        while s.now < neg + 80_000_000_000 && !(s.host.phyrdy() && s.dev.phyrdy()) {
+            s.clock();
+            if left.is_none() && s.dev.phy_state() != St::DevSleep {
+                left = Some(s.now - neg);
+            }
+        }
+        assert!(s.host.phyrdy() && s.dev.phyrdy(), "{h:?} {d:?}: host {:?} dev {:?}", s.host.phy_state(), s.dev.phy_state());
+        let left = left.unwrap();
+        assert!((15_000_000_000..=20_000_000_000).contains(&left), "DevSleep left {left} ps after the negation");
+        assert_eq!(s.host.negotiated(), s.dev.negotiated());
+        s.host.host_mut().unwrap().issue(Cmd::Flush);
+        s.host.host_mut().unwrap().issue(Cmd::ReadDma { lba: 64, n: 4, addr: 0x4000 });
+        let t = s.now + 1_000_000_000;
+        s.run_until(t);
+        s.finish();
+        assert_eq!(s.host.host_mut().unwrap().stats.completed, done + 2, "commands after DevSleep");
+        assert!(s.tap.chk.violations.is_empty(), "{h:?} {d:?}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+    }
+}

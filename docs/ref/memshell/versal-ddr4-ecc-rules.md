@@ -13,4 +13,6 @@ ECC register map, so every rule is dated by the earliest revision on disk, 2021-
 | V4-ECC-6 | Tables 40-47 (CE_FFA, CE_FFD, CE_FFE) | address bits [55:0], ecc_single in [63:56] | CeFirstOverwritten, CeNotRearmed | the first correctable error's address, ecc_single, corrected data and ECC are held until CE_STATUS is cleared, which re-arms the capture |
 | V4-ECC-7 | Tables 48-51 (UE_FFA, UE_FFD, UE_FFE) | address bits [55:0], ecc_multiple in [63:56] | UeFirstOverwritten | the first uncorrectable error's address, ecc_multiple, uncorrected data and ECC are held until UE_STATUS is cleared, which re-arms the capture |
 | V4-ECC-8 | Table 35 note 2 | ECC_TEST = 1 | InjectAlwaysThere | FI_D* and FI_ECC exist only when the ECC_TEST parameter is 1: write-only, otherwise reserved |
+| V4-ECC-10 | Chapter 5, ECC Enable/Disable | ECC_ON_OFF = 0 | FiWritableWhenOff | FI_D0-FI_D3 are not writable while ECC_ON_OFF = 0 (FI_ECC is, as the sentence names the data registers only) |
+| V4-ECC-11 | Tables 56-61 (FI_D*, FI_ECC), Fault Injection | after the injection | FiNotCleared | FI_D and FI_ECC clear themselves after the fault has been injected into the datapath, not before |
 | V4-ECC-9 | Table 35 note 1, Tables 44-47 | DQ width 72 or 144 | WideAlwaysThere | data bits 64-127 (CE_FFD / UE_FFD [127:64], FI_D [127:64]) and the 16-bit ECC field exist only for a 144-bit DQ width |

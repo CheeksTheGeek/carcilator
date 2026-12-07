@@ -39,6 +39,9 @@ pub struct Bench {
     /// Off-grid clock (picosecond-exact tests): all clock edges from now on are `skew` ps later than the nominal grid (see [`Bench::shift_clock`]).
     skew: i64,
     last_rise_t: i64,
+    /// End of the last driven write burst and the sequence numbers of its static tail events (postamble low, DQS Z, DQ and DM unknown), kept so
+    /// that a following burst can take them over (JESD79-5 4.5.2 write interamble).
+    wr_tail: Option<(i64, [u64; 4])>,
 }
 
 impl Bench {
@@ -50,7 +53,7 @@ impl Bench {
         // CS_n is low before RESET_n rises (tINIT2)
         let pins = PinsIn { cs_n: Bits::known(0), ..PinsIn::default() };
         let tck = cfg.tck_ps;
-        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div, wpre_override: None, x_ui: None, skew: 0, last_rise_t: 0 }
+        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div, wpre_override: None, x_ui: None, skew: 0, last_rise_t: 0, wr_tail: None }
     }
 
     pub fn rise(&self, cyc: i64) -> i64 {
@@ -292,11 +295,31 @@ impl Bench {
         };
         // DQS low before the preamble, then the pattern, then toggling UIs, then low postamble and Z
         let t0 = start - pat.len() as i64 * ui;
-        self.sched(t0 - ui, Ev::Dqs(Some(false)));
-        for (j, &b) in pat.iter().enumerate() {
-            self.sched(t0 + j as i64 * ui, Ev::Dqs(Some(b)));
-        }
         let n = uis.len() as i64;
+        // Write interamble (4.5.2): with tCCD = BL/2 the postamble of the first burst and the preamble of the second disappear (seamless DQS
+        // latching edges); with a larger command interval a postamble and a preamble that overlap leave the toggles, which take precedence over
+        // the static levels. The static tail events of the previous burst that fall inside the new burst are therefore dropped, and so are the
+        // static preamble events that fall inside the previous burst's toggling. Bursts that start before the previous one has ended (a command
+        // interval below tCCD) are driven as they always were.
+        let mut keep_from = i64::MIN;
+        if let Some((e, seqs)) = self.wr_tail.take()
+            && start >= e
+            && t0 - ui <= e + 2 * ui
+        {
+            keep_from = e;
+            let first_dqs = std::iter::once(t0 - ui).chain((0..pat.len() as i64).map(|j| t0 + j * ui)).filter(|&t| t >= e).chain(std::iter::once(start)).min().unwrap();
+            let first_dq = start - ui / 2;
+            let drop: Vec<u64> = seqs.iter().enumerate().filter(|&(i, _)| if i < 2 { e + 2 * ui * i as i64 >= first_dqs } else { e >= first_dq }).map(|(_, &q)| q).collect();
+            self.ev.retain(|x| !drop.contains(&x.1));
+        }
+        if t0 - ui >= keep_from {
+            self.sched(t0 - ui, Ev::Dqs(Some(false)));
+        }
+        for (j, &b) in pat.iter().enumerate() {
+            if t0 + j as i64 * ui >= keep_from {
+                self.sched(t0 + j as i64 * ui, Ev::Dqs(Some(b)));
+            }
+        }
         for k in 0..n {
             self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));
             let dq = if self.x_ui == Some(k as usize) { Bits::x(16) } else { Bits::known(uis[k as usize] as u32) };
@@ -304,10 +327,16 @@ impl Bench {
             let d = dm.map_or(0xf_u8, |d| d[k as usize]);
             self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));
         }
+        let mut seqs = [0u64; 4];
         self.sched(start + n * ui, Ev::Dqs(Some(false)));
+        seqs[0] = self.seq;
         self.sched(start + n * ui + 2 * ui, Ev::Dqs(None));
+        seqs[1] = self.seq;
         self.sched(start + n * ui, Ev::Dq(Bits::x(16)));
+        seqs[2] = self.seq;
         self.sched(start + n * ui, Ev::Dm(Bits::x(2)));
+        seqs[3] = self.seq;
+        self.wr_tail = Some((start + n * ui, seqs));
     }
 
     // ------------------------------------------------------------------ reset / power up

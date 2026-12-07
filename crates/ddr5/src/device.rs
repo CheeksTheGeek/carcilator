@@ -2718,6 +2718,10 @@ impl Device {
             // pattern bit j (earliest first) occupies [t - (len-j)*ui, t - (len-j-1)*ui)
             for (j, &bit) in pat.iter().enumerate() {
                 let tj = t - (pat.len() - j) as i64 * ui + ui / 2;
+                // 4.5.2: where the preamble overlaps the toggling of the previous write burst, the toggles take precedence over the static preamble
+                if self.wr_end_edge != NONE && tj < self.wr_end_edge + ui {
+                    continue;
+                }
                 if self.dqs_level_at(0, tj) != Some(bit) {
                     // the first low bit may precede any history (DQS was Hi-Z/low)
                     if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_at(0, tj).is_none()) {

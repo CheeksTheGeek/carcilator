@@ -65,6 +65,10 @@ pub struct AppOut {
     pub ecc_single: u8,
     pub ecc_multiple: u8,
     pub ecc_err_addr: u64,
+    /// The first beat of the transfer with a correctable error: (data as returned to the user, i.e. corrected while `correct_en`, check byte as read).
+    pub ecc_ce: Option<(u64, u8)>,
+    /// The first beat with an uncorrectable error: (data as read, check byte as read).
+    pub ecc_ue: Option<(u64, u8)>,
 }
 
 impl Default for AppOut {
@@ -82,6 +86,8 @@ impl Default for AppOut {
             ecc_single: 0,
             ecc_multiple: 0,
             ecc_err_addr: 0,
+            ecc_ce: None,
+            ecc_ue: None,
         }
     }
 }

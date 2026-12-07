@@ -1500,3 +1500,43 @@ fn the_mailbox_registers_are_not_judged_while_an_access_is_in_flight() {
     r.ticks(1500);
     assert!(r.read(0, true, d2d::MBX_STATUS, weird).is_empty(), "access outstanding");
 }
+
+// ---- lane order flipped after MBINIT.REVERSALMB (chk.rs 2995) ---------------------------------------------------------------------------------------
+
+use ucie::mb::{Idle, Job, MbTx};
+
+/// Module 0 sends a Per Lane ID pattern window in `st` on a board whose lane order is `reversed`; `chk` closes it with the request that ends it.
+fn id_window(chk: &mut Checker, g: Geometry, st: u8, reversed: bool) {
+    chk.assume_state(0, st);
+    let mut tx = MbTx::new(g);
+    tx.idle = Idle::Low;
+    tx.map.reversed = reversed;
+    tx.play(Job::Id);
+    chk.arm_id(0);
+    let idle = Dir::reset(g);
+    for _ in 0..(128 * 16 * 2 + 400) {
+        let d = tx.tick();
+        chk.tick(&d, &idle, st, S_RESET);
+    }
+    chk.inject(0, if st == ucie::seq_table::S_MBINIT_REVERSALMB { "MBINIT.REVERSALMB result req" } else { "Tx Init D to C results req" }, 0, 0);
+}
+
+/// 4.2 / 4.5.3.3.5 (UC-LN1): the lane order is found in MBINIT.REVERSALMB (the Transmitter may reverse there) and kept: a later Per Lane ID window with the order flipped is reported;
+/// the same order again is not, and REVERSALMB itself may change it.
+#[test]
+fn a_lane_order_that_flips_after_reversalmb_is_ln1() {
+    let g = Geometry::ADV32;
+    let (rv, rp) = (ucie::seq_table::S_MBINIT_REVERSALMB, ucie::seq_table::S_MBINIT_REPAIRMB);
+    for (first, second, flip) in [(false, false, false), (true, true, false), (false, true, true), (true, false, true)] {
+        let mut c = Checker::new(g, MS);
+        id_window(&mut c, g, rv, first);
+        assert!(!c.rule_ids().contains(&"UC-LN1"), "the first window ({first}) learns the order: {:?}", c.rule_ids());
+        id_window(&mut c, g, rp, second);
+        assert_eq!(c.rule_ids().contains(&"UC-LN1"), flip, "REVERSALMB {first}, then REPAIRMB {second}: {:?}", c.rule_ids());
+    }
+    // in REVERSALMB itself a new try may change the order (the Transmitter reverses and the pattern is sent again)
+    let mut c = Checker::new(g, MS);
+    id_window(&mut c, g, rv, false);
+    id_window(&mut c, g, rv, true);
+    assert!(!c.rule_ids().contains(&"UC-LN1"), "{:?}", c.rule_ids());
+}

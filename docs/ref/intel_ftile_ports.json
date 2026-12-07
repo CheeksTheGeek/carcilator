@@ -1150,7 +1150,7 @@
    {
     "name": "p0_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -2408,7 +2408,7 @@
    {
     "name": "p0_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -3666,7 +3666,7 @@
    {
     "name": "p0_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -4932,7 +4932,7 @@
    {
     "name": "p0_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -5788,7 +5788,7 @@
    {
     "name": "p1_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -7070,7 +7070,7 @@
    {
     "name": "p0_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -8150,7 +8150,7 @@
    {
     "name": "p1_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -9230,7 +9230,7 @@
    {
     "name": "p2_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"
@@ -10310,7 +10310,7 @@
    {
     "name": "p3_cii_vf_num_o",
     "dir": "output",
-    "width": 7,
+    "width": 11,
     "group": "cii",
     "src": "683140 UG-20331 2026.10.08 Tbl 5-20",
     "flag": "cii"

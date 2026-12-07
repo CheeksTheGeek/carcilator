@@ -17,7 +17,11 @@ declare -A DIR
 build() {  # tag cfg [TB_ARGS]
   local tag=$1 cfg=$2 args=${3:-}
   local d=$S/$tag
+  # PREBUILD_LIST=<file>: only record the build (tag|config|args) and fail, so that nothing runs: tools/ftile/prebuild.sh reads the list
+  if [ -n "${PREBUILD_LIST:-}" ]; then echo "$tag|$cfg|$args" >> "$PREBUILD_LIST"; return 1; fi
   if [ -n "${DIR[$tag]:-}" ]; then return 0; fi
+  # SKIP_BUILD=1: use a binary a previous build (tools/ftile/prebuild.sh, which builds the tags in parallel) left in <scratch>/<tag>; the SAME scratch dir must be given
+  if [ "${SKIP_BUILD:-0}" = 1 ] && [ -x "$d/obj/Vtb" ]; then DIR[$tag]=$d; return 0; fi
   if ! TB_ARGS="$args" CARCILATOR_TARGET_DIR=${FTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ftile/carc}-$tag timeout 3000 "$HERE/tools/ftile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
     echo "[$tag] BUILD FAILED (see $d.build.log)"; fail=1; return 1
   fi

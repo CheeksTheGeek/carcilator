@@ -220,10 +220,10 @@ row('xcvr_reconfig_waitrequest', 'output', 1, 'phyrc', S, 'opt', '')
 # ---- optional, documented only
 S = f'{G} Tbl 5-20'
 for n, d, w in (('cii_req_o', 'output', 1), ('cii_hdr_poisoned_o', 'output', 1), ('cii_hdr_first_be_o', 'output', 4),
-                ('cii_func_num_o', 'output', 3), ('cii_wr_vf_active_o', 'output', 1), ('cii_vf_num_o', 'output', 7),
+                ('cii_func_num_o', 'output', 3), ('cii_wr_vf_active_o', 'output', 1), ('cii_vf_num_o', 'output', 11),
                 ('cii_wr_o', 'output', 1), ('cii_addr_o', 'output', 10), ('cii_dout_o', 'output', 32),
                 ('cii_override_en_i', 'input', 1), ('cii_override_din_i', 'input', 32), ('cii_halt_i', 'input', 1)):
-    row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP only), optional' + (' [I: Tbl 5-20 gives [6:0], Fig. 5-1 [10:0]]' if n == 'cii_vf_num_o' else ''))
+    row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP only), optional' + (' [I: Tbl 5-20 gives [6:0], Fig. 5-1 and the P-tile [10:0]: the shell follows the figure]' if n == 'cii_vf_num_o' else ''))
 S = f'{G} Tbl 5-23'
 for n, d, w in (('prs_event_valid_i', 'input', 1), ('prs_event_i', 'input', 2), ('prs_event_func_i', 'input', 3)):
     row('p0_' + n, d, w, 'prs', S, 'opt', 'Page Request Service event interface (EP only), optional')
@@ -347,6 +347,7 @@ def gen_ports_md():
           '* The VF error flag user inputs and `vf_err_overflow_o` carry the `p#_` prefix (Fig. 5-1, Tbl 5-26); the PTM interface does not (Tbl 5-25).',
           '* The optional PHY reconfiguration interface `xcvr_reconfig_*` (Tbl 5-22) and the VirtIO PCI configuration access interface (Tbl 5-27).',
           '* `i_gpio_perst#_n` (Tbl 5-4, EP/BP, with Independent Perst), `dummy_user_avmm_rst` (Tbl 5-21): documented, not generated.',
+          '* `cii_vf_num_o` is 11 bits wide as in Fig. 5-1 and the P-tile; Tbl 5-20 prints `[6:0]` `[I]` (a 7-bit port would not hold the 11-bit VF numbers of `rx_st_vf_num_o`).',
           '* The configuration modes are those of Tbl 3-1 (Root Port in every mode, `x4`, `O` = EP/UP); the Avalon-ST interface, `tx_cdts_limit_*`, `rx_buffer_limit_*`, `tl_cfg_*` (Tbl 3-14) and the FLR ports are the P-tile\'s.', '',
           '## Root Port mode (`"ftile_port_mode": "root_port"`; Tbl 3-1 D, K, R, S, C)', '',
           'The user\'s logic is the root port, the model is the device behind it. **Absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`, the CII, the VF error flags, PRS; **present** (RP only): `int_status_o`,',

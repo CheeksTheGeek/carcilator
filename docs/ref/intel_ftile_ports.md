@@ -127,6 +127,7 @@ the x4 `rx_st_data_o` / `tx_st_data_i` are 128 bit and `rx_st_empty_o` is 2 bit 
 * The VF error flag user inputs and `vf_err_overflow_o` carry the `p#_` prefix (Fig. 5-1, Tbl 5-26); the PTM interface does not (Tbl 5-25).
 * The optional PHY reconfiguration interface `xcvr_reconfig_*` (Tbl 5-22) and the VirtIO PCI configuration access interface (Tbl 5-27).
 * `i_gpio_perst#_n` (Tbl 5-4, EP/BP, with Independent Perst), `dummy_user_avmm_rst` (Tbl 5-21): documented, not generated.
+* `cii_vf_num_o` is 11 bits wide as in Fig. 5-1 and the P-tile; Tbl 5-20 prints `[6:0]` `[I]` (a 7-bit port would not hold the 11-bit VF numbers of `rx_st_vf_num_o`).
 * The configuration modes are those of Tbl 3-1 (Root Port in every mode, `x4`, `O` = EP/UP); the Avalon-ST interface, `tx_cdts_limit_*`, `rx_buffer_limit_*`, `tl_cfg_*` (Tbl 3-14) and the FLR ports are the P-tile's.
 
 ## Root Port mode (`"ftile_port_mode": "root_port"`; Tbl 3-1 D, K, R, S, C)
@@ -244,7 +245,7 @@ Shared, optional ("You can enable the PHY reconfiguration interface from the Top
 | `p0_cii_hdr_first_be_o` | output | 4 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
 | `p0_cii_func_num_o` | output | 3 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
 | `p0_cii_wr_vf_active_o` | output | 1 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
-| `p0_cii_vf_num_o` | output | 7 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
+| `p0_cii_vf_num_o` | output | 11 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
 | `p0_cii_wr_o` | output | 1 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
 | `p0_cii_addr_o` | output | 10 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |
 | `p0_cii_dout_o` | output | 32 | 683140 UG-20331 2026.10.08 Tbl 5-20 | with `cii_enabled` |

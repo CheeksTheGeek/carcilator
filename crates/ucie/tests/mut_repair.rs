@@ -794,6 +794,17 @@ fn check_round_with_two_toggling_pins_names_the_one_with_more_bursts() {
     assert!(has(&v, Rule::CrRemap), "{v:?}");
 }
 
+/// The same with malformed bursts: 200 bursts of 30 edges (200 events) against 300 clean bursts.
+#[test]
+fn check_round_with_two_toggling_pins_counts_malformed_bursts_once() {
+    let mut ck = CkTrack::new();
+    let mut t = 0;
+    plan_repair_ckp(&mut ck, &mut t);
+    round_lv(&mut ck, &mut t, true, &[(Pin::Trk, wave(&rep(GOOD, 300))), (Pin::Ckn, wave(&rep(SHORT, 200)))], &[], Some(0), 8);
+    let v = ck.send("TRAINERROR Entry req", 0);
+    assert!(has(&v, Rule::CrRemap), "{v:?}");
+}
+
 /// UC-CR1: a pin that becomes driven only at the last edge of a pattern round is still a driven pin.
 #[test]
 fn a_second_pin_driven_from_the_last_edge_of_the_round_is_a_pattern_violation() {
@@ -1138,23 +1149,38 @@ fn a_valid_repair_that_fails_its_check_reads_failed() {
 }
 
 /// Whether module A's data lane failures lead to an Apply repair in MBINIT.REPAIRMB (4.3.3.2, MBINIT.REPAIRMB step 4: at most two lanes per group of 32).
-fn repairs(g: Geometry, lanes: &[usize]) -> bool {
+fn repairs_at(g: Geometry, lanes: &[usize], late: bool) -> bool {
     let (a, b) = cfgs(g);
     let mut l = Link::new(a, b, false);
     for &p in lanes {
-        l.a_to_b.stuck.push((p, Level::Hi));
+        if late {
+            l.a_to_b.stuck_late.push((p, Level::Hi));
+        } else {
+            l.a_to_b.stuck.push((p, Level::Hi));
+        }
     }
     l.a.rdi_req = RDI_ACTIVE;
     l.b.rdi_req = RDI_ACTIVE;
     let mut ever = false;
     for _ in 0..3_000_000 {
+        if (0x30..=0x3c).contains(&l.a.st) {
+            l.a_to_b.late_on = true;
+        }
         l.step();
         ever |= !l.a.mbtx.map.bad.is_empty();
-        if l.a.st >= 0x30 || l.a.stats.trainerrors > 0 {
+        if (l.a.st == S_ACTIVE && l.b.st == S_ACTIVE) || l.a.stats.trainerrors > 0 || (!late && l.a.st >= 0x30) {
             break;
         }
     }
     ever
+}
+
+/// `late`: the lanes stick only once A is in MBTRAIN (the LINKSPEED error path), else from the start (MBINIT.REPAIRMB); the two decisions are the same.
+fn repairs(g: Geometry, lanes: &[usize]) -> bool {
+    let early = repairs_at(g, lanes, false);
+    let late = repairs_at(g, lanes, true);
+    assert_eq!(early, late, "{lanes:?}: MBINIT.REPAIRMB and MBTRAIN.LINKSPEED decide alike");
+    early
 }
 
 #[test]
@@ -1197,6 +1223,27 @@ fn sbinit_of_a_clean_advanced_package_pair_ends_at_a_fixed_tick() {
 
 /// Measured on the unmutated tree (round 8 lane uciesurvA); the value changes only when the model's SBINIT timing is changed on purpose.
 const GOLDEN_SBINIT_END: u64 = 88_642;
+
+/// The sideband initialisation of every pass through SBINIT (after each TRAINERROR) takes as long as the first one: the detection state of the Receivers is cleared on entry.
+#[test]
+fn sbinit_takes_the_same_time_in_every_pass() {
+    let mut l = adv_link();
+    l.a_to_b.pins = PinDefects { stuck: vec![(PinId::Ckp, Level::Lo), (PinId::Trk, Level::Lo)], short: vec![] };
+    for _ in 0..500_000 {
+        l.step();
+    }
+    let tr = &l.a.trace;
+    let mut d = Vec::new();
+    for (i, (t0, s)) in tr.iter().enumerate() {
+        if *s == S_SBINIT
+            && let Some((t1, _)) = tr[i..].iter().find(|(_, x)| *x == S_MBINIT_PARAM)
+        {
+            d.push(t1 - t0);
+        }
+    }
+    assert!(d.len() >= 3, "{d:?}");
+    assert!(d.iter().all(|x| *x == 8_642), "{d:?}");
+}
 
 /// UC-SR1: with the redundant pair held low for message words, the pattern words (which decide the Result) are still mirrored, so both Results read all four combinations.
 #[test]

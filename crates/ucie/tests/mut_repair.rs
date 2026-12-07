@@ -1271,22 +1271,14 @@ fn async_sbinit(ahead: u64, no_mirror: bool) -> (Option<u8>, Option<u8>, u64) {
 /// Result (all four combinations) and the initialisation ends at the same tick after the later start. The ticks are "defined here", measured on the unmutated tree.
 #[test]
 fn sbinit_with_the_dies_starting_at_different_ticks() {
-    for (ahead, no_mirror, end) in [
-        (1, false, 88_642),
-        (3, false, 88_642),
-        (31, false, 88_642),
-        (64, false, 88_642),
-        (100, false, 88_642),
-        (129, false, 88_642),
-        (200, false, 88_642),
-        (517, false, 89_602),
-        (1, true, 88_642),
-        (64, true, 88_642),
-        (100, true, 88_642),
-        (200, true, 88_642),
-    ] {
-        let (ra, rb, t) = async_sbinit(ahead, no_mirror);
-        assert_eq!((ra, rb, t), (Some(15), Some(15), end), "A starts {ahead} ticks ahead, no_mirror {no_mirror}");
+    // module B's tick of arrival in MBINIT.PARAM for A starting 100, 200, ... 4000 ticks ahead (a sideband word is 960 ticks with its gap)
+    const END: [u64; 40] = [88642, 88642, 88642, 89602, 89602, 89602, 88902, 88802, 88702, 88642, 88642, 88642, 89602, 89602, 89602, 88962, 88862, 88762, 88662, 88642, 88642, 88642, 89602, 89602, 89602, 88922, 88822, 88722, 88642, 88642, 88642, 88642, 89602, 89602, 89602, 88882, 88782, 88682, 88642, 88642];
+    for (k, want) in END.iter().enumerate() {
+        let ahead = 100 * (k as u64 + 1);
+        for nm in [false, true] {
+            let (ra, rb, t) = async_sbinit(ahead, nm);
+            assert_eq!((ra, rb, t), (Some(15), Some(15), *want), "A starts {ahead} ticks ahead, no_mirror {nm}");
+        }
     }
 }
 

@@ -319,7 +319,8 @@ impl LinkEnd {
             }
             Mode::LinkRetryFlit(i) => {
                 // retransmit the saved packets in order; the RRP is refreshed and the CRC recomputed
-                if i == 0 && self.quirks.new_before_replay {
+                // with 8 saved packets (every 3-bit SEQ in use) the early packet would carry the SEQ of the oldest retransmission and could not be told apart from it: the quirk waits for a retry with room
+                if i == 0 && self.quirks.new_before_replay && self.saved.len() < 8 {
                     if let Some(q) = self.out_q.pop_front() {
                         self.quirks.new_before_replay = false;
                         self.tokens -= q.flits() as i64;

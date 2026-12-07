@@ -389,7 +389,8 @@ impl Foreign for HmcHostMon {
             }
             if self.nflit[H2C] >= at && wire != 0 {
                 wire ^= m;
-                self.flip[H2C] = None;
+                // HQ=4: the early packet needs a retry with room in the retry buffer (link.rs); corrupt another packet until it has been sent
+                self.flip[H2C] = if self.derail && self.host.link.quirks.new_before_replay { Some((self.nflit[H2C] + 40, m)) } else { None };
                 self.hits += 1;
                 self.chk.wire_hit(t, H2C);
             }

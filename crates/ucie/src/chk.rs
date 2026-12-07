@@ -1523,7 +1523,7 @@ impl Checker {
             (1, 0x38) => if s.st == S_ACTIVE { (u32::MAX, (s.rlt_log >> 32) as u32, 0) } else { (0, 0, u32::MAX) },
             (1, 0x30) => if s.st == S_ACTIVE { (1 << 9, u32::from(s.rlt_nak) << 9, 0) } else { (0, 0, 1 << 9) },
             // 9.5.3.39 Clock, Track, Valid and Sideband Repair (Advanced Package): the result of the repair flow the checker followed (the sideband fields are not driven)
-            (1, 0x1134) if self.g.adv() => if s.st == S_ACTIVE && s.ck.run { (0xfff, s.ck.reg(), 0xff0_f000) } else { (0, 0, 0xfff) },
+            (1, 0x1134) if self.g.adv() => if s.st == S_ACTIVE && s.ck.run { (0xfff, s.ck.reg(), 0) } else { (0, 0, 0xfff) },
             _ => (0, 0, 0),
         }
     }

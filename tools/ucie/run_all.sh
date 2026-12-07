@@ -394,6 +394,7 @@ RUNS=(
   "adv|FAIL:UC-CR5|+FAULT=218 +UCIE_PINDEF_SV=ckn:lo"
   "adv|FAIL:UC-CR6|+FAULT=219"
   "adv|FAIL:UC-CR7|+FAULT=220"
+  "adv|FAIL:UC-RG5|+FAULT=221 +UCIE_PINDEF_SV=ckp:lo"
 )
 # SWEEP=1: the 20-seed sweep of the end-to-end scenarios of rounds 3 / 4 (seeds 1 .. 20: the module starts at a random time after the Rust die and the line flips bits at random
 # ticks, `+UCIE_SEED`): the compliance scenarios, the late lane faults and the width degrade; every run keeps the counters it needs. Run it with `RUN_FILTER=UCIE_SEED` to leave the

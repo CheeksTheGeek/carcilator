@@ -1760,7 +1760,7 @@ module ucie_die #(
         // Header Log 2 (9.5.3.8): Parameter Exchange Successful, Flit Format
         if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E00F) | lnk_hw(1);
         // Clock, Track, Valid and Sideband Repair (9.5.3.39, Advanced Package): TRDCK_P, RRDCK_P, TRDVLD_P, RRDVLD_P; the sideband repair fields stay 0
-        if (ADVP && b == 2'd1 && o == 16'h1134) sv_rg_read = {20'd0, r_rxv, r_txv, r_rxck, r_txck};
+        if (ADVP && b == 2'd1 && o == 16'h1134) sv_rg_read = (FAULT == 221) ? 32'h0000_0fff & {20'd0, 2'b11, 2'b11, 4'hf, 4'hf} : {20'd0, r_rxv, r_txv, r_rxck, r_txck};   // fault 221: always "No Repair" (UC-RG5)
       end
     end
   endfunction

@@ -28,12 +28,13 @@ environment, `runq.sh` runs one quick E2E run, `lint.sh` is a fast SV lint), tar
 * **Item 1, Advanced Package clock / track / Valid repair wired end to end**: program (`gen_seq.py`: labels CLK_INIT / CLK_APPLY / CLK_CHK / CLK_DONE, VAL_INIT / VAL_APPLY / VAL_DONE; Standard Package jumps to *_DONE),
   `phy.rs` (`AdvRepair`, `CkFlt` faults, plan / apply / check rounds, `trainerror_stop`), `mb.rs` (per-pin rounds, detectors, remap permutation of Tx outputs / Rx inputs), `pindef.rs` + `link.rs` (channel pin defects),
   `ckchk.rs` + `chk.rs` (UC-CR1 .. CR7 from pins and messages, `declare_pin_defects`), register 9.5.3.39 bits 11:0 (`d2d.rs` hw_regs, `chk.rs` hw_bits, SV `sv_rg_read`), SV x64 mode in `ucie_die.sv` (`ADVP`, `R` / `NT`
-  parameters, redundant lanes 64 .. 67 carry their Lane IDs, `adv_out` pin stage), shell / tb / `crates/ucie-carc` widened (68 data bits, RDCK / RDVLD / CKN-enable pins, `+UCIE_PINDEF_SV / _RUST / _AB / _BA=ckp:lo,trk:hi,vld:lo,short=ckp+ckn`).
+  parameters, redundant lanes 64 .. 67 carry their Lane IDs, `tx_ui_step` wrapper over `tx_ui_core` for the pins), shell / tb / `crates/ucie-carc` widened (68 data bits, RDCK / RDVLD / CKN-enable pins, `+UCIE_PINDEF_SV / _RUST / _AB / _BA=ckp:lo,trk:hi,vld:lo,short=ckp+ckn`).
   Model bugs found: the SV reference's TRAINERROR state used a stale `ph_age` and lasted 0 ticks when the TRAINERROR entry came from the partner (LT1 / LT4 false reports): fixed in `ucie_die.sv`; Rust `complete()` re-sent the answered
   step while the TRAINERROR handshake ran (LT3 in the new flows): `trainerror_stop`; `check_clock` demanded exactly 3 check rounds even when the first failed check is the exit (now: in order, the first failure is the last).
-* Tests: `tests/ckwire.rs` (13: repairs, unrepairable, one test per CR rule with exactly its own rule); 269 tests in `cargo test --release -p ucie`, clippy clean, `tools/ucie/test.sh` rc 0.
-* E2E (`adv` config of run_all.sh, `-G LANES=64 -G ADV=1`): 10 PASS runs (no defect, each of ckp / ckn / trk / vld defect in both directions, a mixed one) + faults 214 .. 220 (CR1 .. CR7), 17 / 17 match.
-  A sample of the other configs was re-run after the shell / SV changes (see the report of the lane).
+* Tests: `tests/ckwire.rs` (14: repairs, unrepairable, one test per CR rule with exactly its own rule, incl. fewer than 8 cycles low between iterations); 270 tests in `cargo test --release -p ucie`, clippy clean, `tools/ucie/test.sh` rc 0.
+* E2E (`adv` config of run_all.sh, `-G LANES=64 -G ADV=1`): 10 PASS runs (no defect, each of ckp / ckn / trk / vld defect in both directions, a mixed one) + faults 214 .. 220 (CR1 .. CR7) + 221 (UC-RG5: 9.5.3.39 reads
+  "No Repair" after a repair): 18 / 18 match on the final SV; the 9 `x8` runs also match (tb width plumbing). Sample of the existing configs after the shell / SV changes: `quick` FAULT=2* (22), STUCK (11), UCIE_FORMAT=2 (26) and the plain run all match, `advrep` match.
+  The full matrix, the sweep and mutation were NOT run (next lane). All `/mnt/bulk/carc-target/ucie7c*` target dirs are deleted: the next lane must rebuild (scratch out dirs under /mnt/bulk/carc-scratch-models/ucie7c are kept).
 
 ## Left (exactly)
 1. **Sideband repair (4.5.3.2)** with the redundant sideband pair and the 9.5.3.39 fields 19:16 / 23:20 (still 0); the SV x64 module has no redundant sideband pins; data lane repair is not modelled by the x64 module (a failed data lane -> TRAINERROR).

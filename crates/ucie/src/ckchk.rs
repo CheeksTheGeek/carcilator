@@ -22,11 +22,13 @@ struct Det {
     bad: u32,
     /// First tick (from the first edge of the round) at which the pin was driven (known).
     known_t: Option<u64>,
+    /// End of the previous burst (its last edge), when there was one: the 8 cycles low (16 UI) between two iterations are checked at the next burst's first edge.
+    prev_end: Option<u64>,
 }
 
 impl Det {
     fn new() -> Det {
-        Det { prev: Level::Z, edges: 0, last_edge: 0, run: 0, best: 0, good: 0, bad: 0, known_t: None }
+        Det { prev: Level::Z, edges: 0, last_edge: 0, run: 0, best: 0, good: 0, bad: 0, known_t: None, prev_end: None }
     }
 
     fn clear(&mut self) {
@@ -43,12 +45,20 @@ impl Det {
             self.bad += 1;
         }
         self.edges = 0;
+        self.prev_end = Some(self.last_edge);
     }
 
     /// Feed one tick; returns true on an edge.
     fn feed(&mut self, t: u64, l: Level, u: u64) -> bool {
         let edge = l.known() && self.prev.known() && l != self.prev;
         if edge {
+            if self.edges == 0
+                && let Some(e) = self.prev_end
+                && t < e + 16 * u
+            {
+                // fewer than 8 cycles low between two iterations (4.5.3.3.3 step 2)
+                self.bad += 1;
+            }
             self.edges += 1;
             self.last_edge = t;
         } else if self.edges > 0 && t > self.last_edge + 4 * u {

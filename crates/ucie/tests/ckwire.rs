@@ -105,6 +105,12 @@ fn cr1_two_pins_drive_the_pattern_of_a_round() {
 }
 
 #[test]
+fn cr1_fewer_than_eight_cycles_low_between_iterations() {
+    // 40 UI per iteration: 32 UI of clock and 8 UI (4 cycles) low
+    only("UC-CR1", |l| l.a.mbtx.flt.clk_iter = 40);
+}
+
+#[test]
 fn cr1_wrong_number_of_iterations() {
     only("UC-CR1", |l| l.a.mbtx.flt.ck_iters = 127);
 }

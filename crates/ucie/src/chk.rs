@@ -1125,9 +1125,6 @@ impl Checker {
     /// channel with the declared defects (UC-SR2); once both Results are out the Transmitters apply the functional sideband (step 8).
     fn oor_seen(&mut self, i: usize, info: u16) {
         let j = 1 - i;
-        if std::env::var_os("UCIE_SB_DEBUG").is_some() {
-            eprintln!("oor_seen t={} i={} st={:?}/{:?} res={:?}/{:?}", self.t, i, self.s[i].st, self.s[j].st, self.s[i].oor_res, self.s[j].oor_res);
-        }
         let want = sbrepair::expected_result(&self.pin_def[j]);
         if (info & 0xf) as u8 != want {
             self.report(Rule::SbResult, format!("module {i}: {{SBINIT Out of Reset}} Result[3:0] = {:04b}, its Receivers saw {:04b}", info & 0xf, want));

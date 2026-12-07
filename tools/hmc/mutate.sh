@@ -109,7 +109,9 @@ emit() {
 region() {
   local f n regs=() files=()
   for f in ${ONLY:-addr atomic chk cmd crc cube host link mem phy pkt rules rules_since timing_gen}; do
-    n=$(wc -l < "crates/hmc/src/$f.rs")
+    # production code only: the unit-test module (from `#[cfg(test)]` on) is not a mutation target
+    n=$(grep -n -m1 '^#\[cfg(test)\]' "crates/hmc/src/$f.rs" | cut -d: -f1)
+    n=$(( ${n:-$(( $(wc -l < "crates/hmc/src/$f.rs") + 1 ))} - 1 ))
     files+=("crates/hmc/src/$f.rs")
     regs+=(--region "crates/hmc/src/$f.rs:1-$n:$f")
   done

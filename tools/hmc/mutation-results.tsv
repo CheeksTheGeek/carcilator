@@ -1,12 +1,12 @@
 fc3_min:+1	killed	rules_misc:fc3_at_limit_15_and_1023_tokens_are_legal
-fc3_min:-1	survived	
+fc3_min:-1	killed	rules_misc:fc3_the_first_request_is_judged_once_at_its_own_beat
 irtry_tx:+1	killed	rules_pk:pk1_negative_crc_is_wrong
 irtry_tx:-1	killed	rules_pk:pk1_negative_crc_is_wrong
-max_tokens:+1	survived	
+max_tokens:+1	killed	rules_misc:fc3_upper_limit_1023_tokens_is_judged_on_the_hosts_packets_to_the_beat
 max_tokens:-1	killed	rules_misc:fc3_at_limit_15_and_1023_tokens_are_legal
 null_hold:+1	killed	rules_misc:in1_limit_and_negative_32_null_flits_before_the_first_packet
 null_hold:-1	killed	rules_misc:in1_limit_and_negative_32_null_flits_before_the_first_packet
-off:HMC-FC1	killed	rules_misc:fc1_negative_more_flits_than_tokens
+off:HMC-FC1	killed	rules_misc:fc1_open_loop_exempts_only_the_cubes_responses
 off:HMC-FC2	killed	rules_misc:fc2_limit_tokens_returned_up_to_the_buffer_size_are_legal_one_more_is_not
 off:HMC-FC3	killed	rules_misc:fc3_negative_too_few_and_too_many_tokens
 off:HMC-IN1	killed	rules_misc:in1_limit_and_negative_32_null_flits_before_the_first_packet
@@ -27,9 +27,9 @@ off:HMC-PH3	killed	rules_phy:ph3_negative_a_lane_with_a_zero_register_never_chan
 off:HMC-PH4	killed	rules_phy:ph4_at_limit_the_sequence_wraps_and_the_hmc_options_hold_it_for_2_and_4_characters
 off:HMC-PH5	killed	rules_phy:ph5_negative_the_lane_order_or_the_polarity_changes_at_a_retraining
 off:HMC-PK1	killed	rules_pk:pk1_negative_crc_is_wrong
-off:HMC-PK2	killed	rules_pk:pk2_negative_a_header_with_lng_zero
+off:HMC-PK2	killed	rules_pk:pk2_limit_a_header_with_lng_17_starts_a_packet_and_one_with_lng_18_cannot
 off:HMC-PK3	killed	rules_pk:pk3_negative_a_reserved_command_and_a_2x_command_in_a_1x_link
-off:HMC-PK4	killed	rules_pk:pk4_negative_pret_with_a_sequence_number
+off:HMC-PK4	killed	rules_pk:pk4_negative_flow_packet_fields_that_must_be_zero
 off:HMC-PK5	killed	rules_pk:pk5_negative_a_training_beat_inside_a_packet
 off:HMC-PK6	killed	rules_pk:pk6_negative_a_response_with_a_tag_nobody_is_waiting_for
 off:HMC-PK7	killed	rules_pk:pk7_negative_dinv_without_errstat
@@ -56,8 +56,6 @@ run_limit:+1	killed	rules_phy:ph3_at_limit_a_run_of_100_is_clean_and_101_is_not
 run_limit:-1	killed	rules_phy:ph3_at_limit_a_run_of_100_is_clean_and_101_is_not
 rx_cap:+1	killed	rules_misc:fc2_limit_tokens_returned_up_to_the_buffer_size_are_legal_one_more_is_not
 rx_cap:-1	killed	rules_pk:pk1_negative_crc_is_wrong
-seq_modulo:+1	survived	
-seq_modulo:-1	survived	
 tIS:+1	killed	rules_misc:pw3_limit_and_picosecond_rxps_setup_before_the_reset_rises
 tIS:-1	killed	rules_misc:pw3_limit_and_picosecond_rxps_setup_before_the_reset_rises
 tLRP:+1	killed	rules_misc:pw4_pw5_the_rxps_low_pulse_classes

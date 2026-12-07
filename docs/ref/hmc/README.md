@@ -85,6 +85,13 @@ Defined here: the seed values (`phy::seed`, nonzero, different per lane); PRBS b
 and advances every UI of every non-idle beat; a TS1 phase starts at a character boundary; polarity of a lane is recovered from the 32nd digit of the zero-data training stream (the
 recurrence holds up to a constant inversion), reversal from the lane fields of the first TS1 character; PH1 is judged on zero-data beats only (PRBS and the NULL FLITs before the first packet).
 
+Independent reference (hmc5): `rtl/hmc_ref/hmc_phy.sv` is a lane-level SystemVerilog PHY written from the clauses above, sharing no code with `phy.rs`. `hmc_phy_tx` serializes the cube's FLIT-level beats (8 UI per beat,
+lane l carries bit 16u + l), scrambles every lane with its own PRBS31 seed (`seedf`, the SV choice, different from `phy::seed`), generates the TS1 characters (hold 1 / 2 / 4) and puts them on a board that may reverse
+the lanes and invert pins. `hmc_phy_rx` descrambles the host's lanes (it learns every lane's sequence from the first 32 UI of a stream and fixes the polarity at the 32nd digit), finds lane reversal from the first TS1
+character and hands the cube the FLITs in logical lane order (`det_rev` / `det_inv` are cross-checked by the monitor against the wire the host model drove). The Rust `LineChk` judges the SV transmitter's pins, so PH1 .. PH5 of
+the cube direction are judged against an independent implementation; the host direction is the Rust transmitter received by the SV receiver. SV fault knobs (`+PHYF=n`): 2 PH1, 4 PH2, 6 PH3, 8 PH4, 10 PH5, 12 PH5 (reversal
+toggles), 14 PH4 (lane field); odd n = the same defect in the host's Rust transmitter. The sideband `k` (idle / PRBS / TS1 / FLIT) is shared by both ends, as in `phy.rs`.
+
 ## 8. "Defined here" choices
 Per-lane scrambler seeds; retry buffer depth (512 FLITs = pointer space); IRTRY transmit / receive counts (Register Addendum, absent); retry timeout and attempt limit; link
 input buffer size; vault latency; poison code; tQUIESCE; tPSC.

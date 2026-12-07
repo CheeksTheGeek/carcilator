@@ -79,3 +79,15 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-LPB-01 | PHY | Loopback: PHY stops transmitting parallel data, loops received symbols; at least three bytes of the EIOS are transmitted before idle | §8.16 p.141 | extracted |
 | PIPE-POL-01 | PHY | Inverted data appears within 20 PCLKs of RxPolarity | §8.17 p.142 | extracted |
 | PIPE-EB-01 | PHY | Nominal-empty mode: all SKP symbols removed, RxDataValid deasserted on empty, RxStatus 0 on empty | §8.14 p.135 | extracted |
+
+## Notes from the pipe71 lane (2026-12-06)
+
+* The nine rows above still marked `extracted` were **not re-audited** in this lane. Two are known to be stale: `PIPE-BLK-01` is enforced for the block-mode MAC by
+  `crates/pcie-pipe/src/blockmac.rs::GapChecker` and `PIPE-BLK-02` by the word checkers `PIPE-BLK-02a..d`; the catalogue gate does not see them because they are
+  not in `rules.rs`. The USB 10 GT/s analogue of the gap rule is `P71-DV-01` / `P71-DV-02` (`rules-modes.md`).
+* The mode rules that are not PCIe-original-architecture specific (SerDes architecture, USB4, SATA, DisplayPort, MacCLK, deep power management, NELB, pair switching, per-mode
+  power and rate-change flows) live in `rules-modes.md` (`P71-*`, crate `pipe71`); the same checker also runs on the PCIe original-architecture pins in the Carcilator
+  runs (`tools/pipe/run_p71.sh`) as an independent cross-check of this catalogue.
+* `tools/pipe/run_faults.sh` accepts a fault when the wanted rule is among those reported (`grep -Eqw "$want"` against the set; `phy_phystatus_missing_on_rate_change` accepts
+  two rules). The bar of this lane is exactly one rule; the E2E fault runs of `run_p71.sh` compare exact sets. The over-reporting of the existing matrix is listed in
+  `wip/STATE.md`.

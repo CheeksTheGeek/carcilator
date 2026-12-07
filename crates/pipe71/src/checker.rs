@@ -152,9 +152,13 @@ struct Regs {
     p2m: HashMap<u16, u8>,
 }
 
+/// Violation records kept (the set of rules reported is kept without limit).
+pub const MAX_VIOLATIONS: usize = 10_000;
+
 pub struct Checker {
     pub cfg: Cfg,
     pub v: Vec<Violation<Rule>>,
+    seen: Vec<Rule>,
     n: u64,
     pm: Option<MacPins>,
     pp: Option<PhyPins>,
@@ -241,6 +245,7 @@ impl Checker {
         Checker {
             cfg,
             v: Vec::new(),
+            seen: Vec::new(),
             n: 0,
             pm: None,
             pp: None,
@@ -304,7 +309,7 @@ impl Checker {
 
     /// The sorted, de-duplicated rule IDs reported so far.
     pub fn rule_set(&self) -> Vec<&'static str> {
-        let mut s: Vec<&'static str> = self.v.iter().map(|x| x.rule.id()).collect();
+        let mut s: Vec<&'static str> = self.seen.iter().map(|r| r.id()).collect();
         s.sort_unstable();
         s.dedup();
         s
@@ -316,7 +321,13 @@ impl Checker {
             return;
         }
         self.last_flag = Some((r, self.n));
-        self.v.push(Violation { rule: r, t, msg });
+        if !self.seen.contains(&r) {
+            self.seen.push(r);
+        }
+        // a long run with a persistent violation must not grow without bound: the first MAX_VIOLATIONS records are kept, `seen` keeps every rule
+        if self.v.len() < MAX_VIOLATIONS {
+            self.v.push(Violation { rule: r, t, msg });
+        }
     }
 
     fn bypass(&self) -> bool {

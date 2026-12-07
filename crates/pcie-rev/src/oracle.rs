@@ -66,13 +66,13 @@ pub fn first_rev(id: &str) -> SpecRev {
         };
     }
     // ---- Avalon-ST checkers
-    if id.starts_with("PT-") || id.starts_with("RT-") {
+    if id.starts_with("PT-") || id.starts_with("RT-") || id.starts_with("FT-") || id.starts_with("GT-") {
         return match id {
-            "PT-TL-03" | "RT-TL-03" | "PT-FL-01" | "RT-FL-01" => V2_0,
+            "PT-TL-03" | "RT-TL-03" | "PT-FL-01" | "RT-FL-01" | "FT-TL-03" | "FT-FL-01" | "GT-TL-03" | "GT-FL-03" => V2_0,
             // AtomicOp and TLP Prefix are 3.0; SR-IOV is a companion specification applied from 3.0 (the Base text of 4.0)
             "PT-TL-04" | "RT-TL-04" | "PT-FR-08" | "RT-FR-05" | "PT-FL-06" | "RT-FL-06" | "PT-VF-01" | "PT-VF-02" | "PT-VF-03" | "PT-VF-04" | "RT-VF-01"
-            | "RT-VF-02" | "RT-VF-03" | "RT-VF-04" => V3_0,
-            "PT-ID-05" | "PT-ID-06" | "PT-MP-01" | "RT-ID-04" | "RT-ID-05" | "RT-PT-01" => V4_0,
+            | "RT-VF-02" | "RT-VF-03" | "RT-VF-04" | "FT-TL-04" | "FT-FR-08" | "FT-FL-06" | "FT-VF-01" | "FT-VF-02" | "FT-VF-03" | "FT-VF-04" | "GT-TL-04" => V3_0,
+            "PT-ID-05" | "PT-ID-06" | "PT-MP-01" | "RT-ID-04" | "RT-ID-05" | "RT-PT-01" | "FT-ID-05" | "FT-ID-06" | "FT-MP-01" => V4_0,
             // PTM (the PTM Extended Capability, its Control register's PTM Enable, the Master Time equation) is first in Base 4.0
             "RT-PT-02" | "RT-PT-04" => V4_0,
             _ => V1_0,

@@ -21,3 +21,5 @@ pcievhost = { path = "../pcievhost" }
 pcievhost-scenarios = { path = "../pcievhost-scenarios" }
 ptile-axis = { path = "../ptile-axis" }
 rtile-axis = { path = "../rtile-axis" }
+ftile-axis = { path = "../ftile-axis" }
+gts-axis = { path = "../gts-axis" }

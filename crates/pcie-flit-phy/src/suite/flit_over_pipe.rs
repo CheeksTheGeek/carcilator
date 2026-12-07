@@ -8,17 +8,12 @@
 //! flits (`pcie-flit` Ports); every lane of both directions goes through `PIPE words` (`pipeblk`: the 32-bit data path with `StartBlock` / `SyncHeader`) and the word checker
 //! (`PIPE-BLK-02a..d`), the lane checkers of the spec layer see the stream the words rebuild.
 
-use pcie_flit::node::{FlitNode, NodeConfig};
-use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_bind::port::NodePort;
+use crate::node::{NodeOpts, TestNode};
+use crate::port::NodePort;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::pipeblk::{PipeToWire, WireToPipe, WordChecker};
 use pcievhost::specphy::train::{Cfg, Role};
 use pcievhost::specphy::trainnode::TrainNode;
-
-fn tags(n: &FlitNode) -> Vec<u16> {
-    n.rx.iter().filter_map(|r| if let Base::Mem { tag, .. } = r.tlp.base { Some(tag) } else { None }).collect()
-}
 
 /// One direction of the Link as PIPE words.
 struct Dir {
@@ -60,13 +55,13 @@ impl Dir {
     }
 }
 
-fn run(target: u8, lanes: usize) -> (TrainNode, TrainNode, [Dir; 2], bool, Vec<u16>, Vec<u16>) {
+fn run<N: TestNode>(target: u8, lanes: usize) -> (TrainNode, TrainNode, [Dir; 2], bool, Vec<u16>, Vec<u16>) {
     let (mut cd, mut cu) = (Cfg::new(Role::Dsp, lanes, target), Cfg::new(Role::Usp, lanes, target));
     cd.flit = true;
     cu.flit = true;
     let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
-    let (pa, a) = NodePort::new(FlitNode::new("A", NodeConfig::default()));
-    let (pb, b) = NodePort::new(FlitNode::new("B", NodeConfig::default()));
+    let (pa, a) = NodePort::new(N::create("A", NodeOpts::default()));
+    let (pb, b) = NodePort::new(N::create("B", NodeOpts::default()));
     d.set_flit_port(Box::new(pa));
     u.set_flit_port(Box::new(pb));
     d.request_speed(target);
@@ -93,24 +88,23 @@ fn run(target: u8, lanes: usize) -> (TrainNode, TrainNode, [Dir; 2], bool, Vec<u
                 sent = true;
                 for i in 0..24u16 {
                     let dw = 2 + (i as usize % 20);
-                    a.borrow_mut().submit(0, FmTlp::mem_write(0x0100, i, 0x1000 + 64 * i as u64, &vec![i as u8; 4 * dw], 0xf, 0xf));
-                    b.borrow_mut().submit(0, FmTlp::mem_write(0x0200, 100 + i, 0x8000 + 64 * i as u64, &vec![!(i as u8); 4 * dw], 0xf, 0xf));
+                    a.borrow_mut().submit_write(0x0100, i, 0x1000 + 64 * i as u64, &vec![i as u8; 4 * dw]);
+                    b.borrow_mut().submit_write(0x0200, 100 + i, 0x8000 + 64 * i as u64, &vec![!(i as u8); 4 * dw]);
                 }
             }
-            if tags(&a.borrow()).len() >= 24 && tags(&b.borrow()).len() >= 24 {
-                let (ta, tb) = (tags(&a.borrow()), tags(&b.borrow()));
+            if a.borrow().rx_tags().len() >= 24 && b.borrow().rx_tags().len() >= 24 {
+                let (ta, tb) = (a.borrow().rx_tags(), b.borrow().rx_tags());
                 return (d, u, pd, true, ta, tb);
             }
         }
     }
-    let (ta, tb) = (tags(&a.borrow()), tags(&b.borrow()));
+    let (ta, tb) = (a.borrow().rx_tags(), b.borrow().rx_tags());
     (d, u, pd, false, ta, tb)
 }
 
-#[test]
-fn flit_mode_streams_ride_the_pipe_words_at_8_16_and_32_gts() {
+pub fn flit_mode_streams_ride_the_pipe_words_at_8_16_and_32_gts<N: TestNode>() {
     for (target, lanes) in [(2u8, 4usize), (3, 4), (4, 2)] {
-        let (d, u, pd, ok, ta, tb) = run(target, lanes);
+        let (d, u, pd, ok, ta, tb) = run::<N>(target, lanes);
         assert!(ok, "target {target} x{lanes}: {:?} {:?} stats {:?}", d.core.state(), u.core.state(), d.stats);
         assert_eq!(tb, (0..24).collect::<Vec<u16>>(), "target {target}: A -> B");
         assert_eq!(ta, (100..124).collect::<Vec<u16>>(), "target {target}: B -> A");

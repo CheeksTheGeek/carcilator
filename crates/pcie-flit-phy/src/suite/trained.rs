@@ -5,26 +5,21 @@
 //! own flits (real TLP / DLLP placement, CRC, FEC) in L0: 1b/1b with PAM4 at 64.0 GT/s and Flit Mode inside 128b/130b Data Blocks at
 //! 8.0 / 16.0 / 32.0 GT/s. The lane checker sees every block / flit of both directions.
 
-use pcie_flit::node::{FlitNode, NodeConfig};
-use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_bind::port::NodePort;
+use crate::node::{NodeOpts, TestNode};
+use crate::port::NodePort;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::train::{Cfg, Role};
 use pcievhost::specphy::trainnode::TrainNode;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn tags(n: &FlitNode) -> Vec<u16> {
-    n.rx.iter().filter_map(|r| if let Base::Mem { tag, .. } = r.tlp.base { Some(tag) } else { None }).collect()
-}
-
-fn run(target: u8, lanes: usize) -> (TrainNode, TrainNode, Rc<RefCell<FlitNode>>, Rc<RefCell<FlitNode>>, bool) {
+fn run<N: TestNode>(target: u8, lanes: usize) -> (TrainNode, TrainNode, Rc<RefCell<N>>, Rc<RefCell<N>>, bool) {
     let (mut cd, mut cu) = (Cfg::new(Role::Dsp, lanes, target.max(2)), Cfg::new(Role::Usp, lanes, target.max(2)));
     cd.flit = true;
     cu.flit = true;
     let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
-    let (pa, a) = NodePort::new(FlitNode::new("A", NodeConfig::default()));
-    let (pb, b) = NodePort::new(FlitNode::new("B", NodeConfig::default()));
+    let (pa, a) = NodePort::new(N::create("A", NodeOpts::default()));
+    let (pb, b) = NodePort::new(N::create("B", NodeOpts::default()));
     d.set_flit_port(Box::new(pa));
     u.set_flit_port(Box::new(pb));
     d.request_speed(target);
@@ -42,11 +37,11 @@ fn run(target: u8, lanes: usize) -> (TrainNode, TrainNode, Rc<RefCell<FlitNode>>
                 sent = true;
                 for i in 0..24u16 {
                     let dw = 2 + (i as usize % 20);
-                    a.borrow_mut().submit(0, FmTlp::mem_write(0x0100, i, 0x1000 + 64 * i as u64, &vec![i as u8; 4 * dw], 0xf, 0xf));
-                    b.borrow_mut().submit(0, FmTlp::mem_write(0x0200, 100 + i, 0x8000 + 64 * i as u64, &vec![!(i as u8); 4 * dw], 0xf, 0xf));
+                    a.borrow_mut().submit_write(0x0100, i, 0x1000 + 64 * i as u64, &vec![i as u8; 4 * dw]);
+                    b.borrow_mut().submit_write(0x0200, 100 + i, 0x8000 + 64 * i as u64, &vec![!(i as u8); 4 * dw]);
                 }
             }
-            if tags(&a.borrow()).len() >= 24 && tags(&b.borrow()).len() >= 24 {
+            if a.borrow().rx_tags().len() >= 24 && b.borrow().rx_tags().len() >= 24 {
                 return (d, u, a, b, true);
             }
         }
@@ -54,14 +49,13 @@ fn run(target: u8, lanes: usize) -> (TrainNode, TrainNode, Rc<RefCell<FlitNode>>
     (d, u, a, b, false)
 }
 
-#[test]
-fn tlps_cross_a_trained_link_in_flit_mode_at_every_rate() {
+pub fn tlps_cross_a_trained_link_in_flit_mode_at_every_rate<N: TestNode>() {
     for (target, lanes) in [(2u8, 4usize), (3, 8), (4, 2), (5, 4), (5, 16)] {
-        let (d, u, a, b, ok) = run(target, lanes);
-        assert!(ok, "target {target} x{lanes}: {:?} {:?} A {:?} B {:?} stats {:?}", d.core.state(), u.core.state(), a.borrow().phase(), b.borrow().phase(), d.stats);
+        let (d, u, a, b, ok) = run::<N>(target, lanes);
+        assert!(ok, "target {target} x{lanes}: {:?} {:?} A {:?} B {:?} stats {:?}", d.core.state(), u.core.state(), a.borrow().phase_dbg(), b.borrow().phase_dbg(), d.stats);
         let want: Vec<u16> = (0..24).collect();
-        assert_eq!(tags(&b.borrow()), want, "target {target}");
-        assert_eq!(tags(&a.borrow()), (100..124).collect::<Vec<u16>>(), "target {target}");
+        assert_eq!(b.borrow().rx_tags(), want, "target {target}");
+        assert_eq!(a.borrow().rx_tags(), (100..124).collect::<Vec<u16>>(), "target {target}");
         for n in [&d, &u] {
             assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "{:?}", n.core.stats);
             let v = n.violations();

@@ -6,11 +6,9 @@
 //! store of whole flits is not (x1 at 32.0 GT/s: one flit is 256 Symbol Times). Every Block is timed from its first Symbol on the pins of the Pseudo Port that received it to its first Symbol on
 //! the pins of the Pseudo Port that sends it (what a Symbol is waited for is the same), and the first Symbol of a Block that is sent is looked for on the pins.
 
-use pcie_flit::node::FlitNode;
-use pcie_flit::node::NodeConfig;
-use pcie_flit::tlp::FmTlp;
-use pcie_flit_bind::port::NodePort;
-use pcie_flit_bind::retimer::{forward_latency_worst, retimer, sizing_for};
+use crate::node::{NodeOpts, TestNode};
+use crate::port::NodePort;
+use crate::retimer::{forward_latency_worst, retimer, sizing_for};
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::retfwd::{check_latency, latency_limit, LATENCY_LIMIT_SRIS};
 use pcievhost::specphy::train::{Cfg, Role};
@@ -42,8 +40,8 @@ struct Run {
     evs: Vec<String>,
 }
 
-fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
-    let (ppu_port, ppd_port, core) = retimer();
+fn run<N: TestNode>(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
+    let (ppu_port, ppd_port, core) = retimer(N::codec());
     core.borrow_mut().align = align;
     let mut nodes = vec![
         TrainNode::new(cfg(Role::Dsp, lanes, target, false)),
@@ -51,13 +49,12 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
         TrainNode::new(cfg(Role::Dsp, lanes, target, true)),
         TrainNode::new(cfg(Role::Usp, lanes, target, false)),
     ];
-    let (pa, a) = NodePort::new(FlitNode::new("A", NodeConfig::default()));
-    let (pb, b) = NodePort::new(FlitNode::new("B", NodeConfig::default()));
+    let (pa, a) = NodePort::new(N::create("A", NodeOpts::default()));
+    let (pb, b) = NodePort::new(N::create("B", NodeOpts::default()));
     for n in [&a, &b] {
-        n.borrow_mut().l0p.max_width = lanes as u8;
-        n.borrow_mut().l0p.width = lanes as u8;
+        n.borrow_mut().l0p_setup(lanes as u8, lanes as u8, false);
     }
-    a.borrow_mut().l0p.downstream = true;
+    a.borrow_mut().l0p_setup_downstream();
     nodes[0].set_flit_port(Box::new(pa));
     nodes[1].set_flit_port(Box::new(ppu_port));
     nodes[2].set_flit_port(Box::new(ppd_port));
@@ -99,8 +96,8 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
     for t in 0..steps {
         if t % 4_000 == 0 && next < tlps {
             let dw = 2 + (next as usize % 12);
-            a.borrow_mut().submit(0, FmTlp::mem_write(0x0100, next, 0x1000 + 64 * u64::from(next), &vec![next as u8; 4 * dw], 0xf, 0xf));
-            b.borrow_mut().submit(0, FmTlp::mem_write(0x0200, 1000 + next, 0x8000 + 64 * u64::from(next), &vec![!(next as u8); 4 * dw], 0xf, 0xf));
+            a.borrow_mut().submit_write(0x0100, next, 0x1000 + 64 * u64::from(next), &vec![next as u8; 4 * dw]);
+            b.borrow_mut().submit_write(0x0200, 1000 + next, 0x8000 + 64 * u64::from(next), &vec![!(next as u8); 4 * dw]);
             next += 1;
         }
         let pins = step(&mut nodes);
@@ -118,7 +115,6 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
         }
     }
     let c = core.borrow();
-    let tags = |n: &FlitNode| -> usize { n.rx.len() };
     let r = Run {
         lags: [c.lags[0][base[0]..].to_vec(), c.lags[1][base[1]..].to_vec()],
         starved: [c.starved[0] - cnt.0[0], c.starved[1] - cnt.0[1]],
@@ -128,9 +124,9 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
         forwarded: c.forwarded,
         off_pins,
         misaligned: c.misaligned,
-        delivered: (tags(&a.borrow()), tags(&b.borrow())),
+        delivered: (a.borrow().rx_len(), b.borrow().rx_len()),
         sent: usize::from(next),
-        evs: [&a, &b].iter().map(|n| { let n = n.borrow(); let mut m = std::collections::BTreeMap::new(); for e in &n.events { *m.entry(format!("{e:?}").chars().take(40).collect::<String>()).or_insert(0) += 1; } format!("{m:?}") }).collect(),
+        evs: [&a, &b].iter().map(|n| n.borrow().event_summary()).collect(),
     };
     for (i, n) in nodes.iter().enumerate() {
         let v = n.violations();
@@ -143,12 +139,11 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
 /// at most what `forward_latency_worst` derives (framing lined up behind the flit it comes from, a SKP Ordered Set more), below the limit of Table 4-66 and below every limit of Table 4-67
 /// (SRIS, 258 .. 310 at 64.0 GT/s: `check_latency`); no Block was asked for before it arrived, no flit was replaced by a NOP flit (x16 once or twice), the Data Link Layers got every TLP in
 /// order and the lane checkers stayed silent.
-#[test]
-fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate() {
+pub fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate<N: TestNode>() {
     let mut measured = 0;
     for target in [2u8, 3, 4, 5] {
         for lanes in [1usize, 2, 4, 8, 16] {
-            let r = run(target, lanes, 24, 1_200_000, true);
+            let r = run::<N>(target, lanes, 24, 1_200_000, true);
             let tag = format!("rate {target} x{lanes}");
             let limit = latency_limit(target, None).unwrap();
             for s in 0..2 {
@@ -179,8 +174,7 @@ fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate() {
 
 /// What the whole-flit store of the first version cost at 64.0 GT/s (`2 x flit - 2`: 510 Symbol Times at x1, 254 at x2) is inside Table 4-66's 512 and over Table 4-67's 258 .. 310 at x1: the
 /// limit that made cut-through necessary at 1b/1b, and the check says so; the cut-through data path (`forward_latency_worst`) is inside every limit of both tables at every width.
-#[test]
-fn a_whole_flit_store_at_64_gts_x1_would_be_over_the_sris_limit() {
+pub fn a_whole_flit_store_at_64_gts_x1_would_be_over_the_sris_limit<N: TestNode>() {
     assert!(check_latency(&[Some(510)], 5, None).is_empty());
     for (mps, _) in LATENCY_LIMIT_SRIS {
         assert_eq!(check_latency(&[Some(510)], 5, Some(mps)).iter().map(|x| x.0).collect::<Vec<_>>(), vec!["PHY-RTF-16"], "SRIS {mps}");
@@ -190,14 +184,13 @@ fn a_whole_flit_store_at_64_gts_x1_would_be_over_the_sris_limit() {
 
 /// The check finds a Retimer that does not line its framing up: with the alignment off (a flit of the Data Stream starts wherever the SDS put it) a flit of x1 at 8.0 GT/s waits for its
 /// first Block and then for its own start, up to a flit time more: the lag measured is over the limit of 64 and is `PHY-RTF-15`.
-#[test]
-fn a_retimer_that_does_not_line_its_framing_up_is_phy_rtf_15_at_8_gts() {
-    let r = run(2, 1, 8, 400_000, false);
+pub fn a_retimer_that_does_not_line_its_framing_up_is_phy_rtf_15_at_8_gts<N: TestNode>() {
+    let r = run::<N>(2, 1, 8, 400_000, false);
     let hi = *r.lags.iter().flatten().max().unwrap();
     let f = check_latency(&[Some(hi)], 2, None);
     assert_eq!(f.iter().map(|x| x.0).collect::<Vec<_>>(), vec!["PHY-RTF-15"], "lag {hi}");
     // and the same Link with the alignment on is inside the limit
-    let r = run(2, 1, 8, 400_000, true);
+    let r = run::<N>(2, 1, 8, 400_000, true);
     let hi = *r.lags.iter().flatten().max().unwrap();
     assert!(check_latency(&[Some(hi)], 2, None).is_empty(), "lag {hi}");
 }

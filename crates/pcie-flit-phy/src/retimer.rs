@@ -25,8 +25,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use pcie_flit::dlp::{Dllp, Dlp, DlpPayload, FlitUsage, L0pCmd, ReplayCmd, l0p_width_lanes};
+use pcievhost::specphy::flitio::{Dlp, build_flit};
 use pcievhost::specphy::trainnode::FlitPort;
+
+use crate::node::{DlpCodec, L0pCmd};
 
 /// Which Pseudo Port: the Upstream Pseudo Port faces the Downstream Port (it receives what flows downstream), the Downstream Pseudo Port faces the Upstream Port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,11 @@ impl Side {
     }
 }
 
+/// DLP0 Flit Usage 00b (IDLE / NOP flit) and Replay Commands 00b (explicit sequence number) and 01b (Ack), Tables 4-16 / 4-17.
+const USAGE_IDLE_OR_NOP: u8 = 0;
+const REPLAY_EXPLICIT: u8 = 0;
+const REPLAY_ACK: u8 = 1;
+
 /// Symbols per Lane in a Block, the unit the data path forwards in.
 pub const BLOCK: usize = 16;
 
@@ -54,6 +61,8 @@ struct Sending {
 
 /// State shared by the two Pseudo Ports of one Retimer.
 pub struct RetimerCore {
+    /// How the flits' DLLPs are read (the node's encoding).
+    codec: DlpCodec,
     /// `fifo[s]`: the flit bytes the Pseudo Port `s` transmits, 256 a flit, as they arrive at the other Pseudo Port.
     fifo: [VecDeque<u8>; 2],
     /// Bytes of the flit the Pseudo Port `s` receives that are in `fifo[1 - s]` (0 between flits).
@@ -172,8 +181,9 @@ pub fn sizing_for(rate: u8, lanes: usize, sris_mps: Option<u32>) -> Result<usize
 }
 
 /// A Retimer of this module: the two Pseudo Ports and the shared state.
-pub fn retimer() -> (PseudoPort, PseudoPort, Rc<RefCell<RetimerCore>>) {
+pub fn retimer(codec: DlpCodec) -> (PseudoPort, PseudoPort, Rc<RefCell<RetimerCore>>) {
     let core = Rc::new(RefCell::new(RetimerCore {
+        codec,
         fifo: [VecDeque::new(), VecDeque::new()],
         rx_part: [0; 2],
         rx_lanes: [0; 2],
@@ -223,9 +233,9 @@ pub fn l0p_round_trip_ns(rate: u8, lanes: usize, latency: usize, retimers: usize
 impl RetimerCore {
     /// A flit arrived on the Pseudo Port `side`: its DLLP is watched; returns the width change it carries to the other Pseudo Port, if it is the Ack of an L0p Request.
     fn observe(&mut self, side: Side, body: &[u8; 242]) -> Option<(u8, bool)> {
-        let dlp = Dlp::from_bytes(&body[236..].try_into().unwrap());
+        let info = (self.codec.decode)(&body[236..].try_into().unwrap());
         let mut tag = None;
-        if let DlpPayload::Dllp(Dllp::L0p { cmd, resp, width, .. }) = dlp.dlp_payload() {
+        if let Some(crate::node::L0pDllp { cmd, resp, width }) = info.l0p {
             let me = side.ix();
             match cmd {
                 L0pCmd::Request => self.req[me] = Some(width),
@@ -233,7 +243,7 @@ impl RetimerCore {
                     // the Ack answers the request the other direction carried
                     if self.req[1 - me] == Some(resp) {
                         self.req[1 - me] = None;
-                        if let Some(lanes) = l0p_width_lanes(resp) {
+                        if let Some(lanes) = (self.codec.width_lanes)(resp) {
                             // the Pseudo Port that received the Ack (it faces the responder) starts its segment's change now, the other one (it faces the
                             // requester, which carries the change out when the Ack reaches it) when it transmits the Ack flit
                             self.pending[me] = Some((lanes, true));
@@ -276,11 +286,11 @@ impl FlitPort for PseudoPort {
             let v: Vec<u8> = c.fifo[s].drain(..256).collect();
             f.copy_from_slice(&v[..242]);
             c.tx_total[s] += 256;
-            let d = Dlp::from_bytes(&f[236..].try_into().unwrap());
-            if d.is_explicit() && d.seq != 0 {
+            let d = (c.codec.decode)(&f[236..].try_into().unwrap());
+            if d.explicit && d.seq != 0 {
                 c.last_seq[s] = d.seq;
             }
-            if d.replay == ReplayCmd::Ack {
+            if d.ack {
                 c.last_ack[s] = Some(d.seq);
             }
             c.nonidle[s] = true;
@@ -294,14 +304,14 @@ impl FlitPort for PseudoPort {
         }
         if let Some(a) = c.last_ack[s] {
             // a repeat of the last Ack this transmitter forwarded
-            let d = Dlp { usage: FlitUsage::IdleOrNop, prior_payload: false, dllp_special: false, replay: ReplayCmd::Ack, seq: a, dllp: [0; 4] };
+            let d = Dlp { usage: USAGE_IDLE_OR_NOP, prior_payload: false, optimized: false, replay: REPLAY_ACK, seq: a, payload: [0; 4] };
             f[236..].copy_from_slice(&d.to_bytes());
         } else if c.last_seq[s] != 0 {
-            let d = Dlp { usage: FlitUsage::IdleOrNop, prior_payload: false, dllp_special: false, replay: ReplayCmd::Explicit, seq: c.last_seq[s], dllp: [0; 4] };
+            let d = Dlp { usage: USAGE_IDLE_OR_NOP, prior_payload: false, optimized: false, replay: REPLAY_EXPLICIT, seq: c.last_seq[s], payload: [0; 4] };
             f[236..].copy_from_slice(&d.to_bytes());
         } else if c.nonidle[s] {
             // something other than an IDLE flit went out (a flit with payload, or one cut short by the Link going to Recovery): no IDLE flit may follow it (PHY6-DLP-04), a NOP flit repeats Ack 0
-            let d = Dlp { usage: FlitUsage::IdleOrNop, prior_payload: false, dllp_special: false, replay: ReplayCmd::Ack, seq: 0, dllp: [0; 4] };
+            let d = Dlp { usage: USAGE_IDLE_OR_NOP, prior_payload: false, optimized: false, replay: REPLAY_ACK, seq: 0, payload: [0; 4] };
             f[236..].copy_from_slice(&d.to_bytes());
         }
         f
@@ -499,8 +509,8 @@ impl FlitPort for PseudoPort {
             let sent = c.sending[s].as_ref().map_or(vec![], |sd| sd.bytes.clone());
             let at = sent.len();
             if at + n <= 256 && at <= 236 && sent.iter().all(|&b| b == 0) && c.nonidle[s] {
-                let d = Dlp { usage: FlitUsage::IdleOrNop, prior_payload: false, dllp_special: false, replay: ReplayCmd::Ack, seq: 0, dllp: [0; 4] };
-                let wire = pcievhost::specphy::flitio::build_flit(&[0u8; 236], &pcievhost::specphy::flitio::Dlp::from_bytes(&d.to_bytes()));
+                let d = Dlp { usage: USAGE_IDLE_OR_NOP, prior_payload: false, optimized: false, replay: REPLAY_ACK, seq: 0, payload: [0; 4] };
+                let wire = build_flit(&[0u8; 236], &d);
                 let v = wire[at..at + n].to_vec();
                 if let Some(sd) = c.sending[s].as_mut() {
                     sd.bytes.extend_from_slice(&v);
@@ -535,11 +545,11 @@ impl FlitPort for PseudoPort {
         let s = self.side.ix();
         let Some(sd) = c.sending[s].take() else { return };
         if sd.bytes.len() >= 242 {
-            let d = Dlp::from_bytes(&sd.bytes[236..242].try_into().unwrap());
-            if d.is_explicit() && d.seq != 0 {
+            let d = (c.codec.decode)(&sd.bytes[236..242].try_into().unwrap());
+            if d.explicit && d.seq != 0 {
                 c.last_seq[s] = d.seq;
             }
-            if d.replay == ReplayCmd::Ack {
+            if d.ack {
                 c.last_ack[s] = Some(d.seq);
             }
         }

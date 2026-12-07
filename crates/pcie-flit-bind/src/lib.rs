@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Binds `pcie-flit` to the spec-correct Gen6 PHY of `pcie-flit-phy` (GPL-3.0-or-later; `pcievhost::specphy`): [`SpecPhy`] is a
-//! [`pcie_flit::phy::FlitPhy`] over one end of a `pcie-flit-phy` link ([`spec_pair`]); [`port`] is a `pcie_flit::node::FlitNode` as the Flit Mode Port of a
-//! spec-mode training node and [`retimer`] is the Retimer's flit data path. The GPL crates never depend on this one.
+//! [`pcie_flit::phy::FlitPhy`] over one end of a `pcie-flit-phy` link ([`spec_pair`]); [`NodePort`] is a `pcie_flit::node::FlitNode` as the Flit Mode Port of a
+//! spec-mode training node and `pcie_flit_phy::retimer` is the Retimer's flit data path. The GPL crates never depend on this one.
+//!
+//! The flit port, the Retimer data path and the integration scenarios are GPL code in `pcie-flit-phy`, generic over its `node` traits; [`node::Node`] implements them for `pcie-flit`'s
+//! `FlitNode`, and `tests/suite_with_pcie_flit.rs` runs every scenario of `pcie_flit_phy::suite` with it.
 
-pub mod port;
-pub mod retimer;
+pub mod node;
+
+/// A `pcie-flit` node as the flit port of a spec-mode training node.
+pub type NodePort = pcie_flit_phy::port::NodePort<node::Node>;
 
 use std::ops::{Deref, DerefMut};
 

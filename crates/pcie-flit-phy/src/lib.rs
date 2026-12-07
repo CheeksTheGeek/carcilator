@@ -3,8 +3,17 @@
 //! The spec-correct Gen6 PHY of `pcievhost::specphy` as a flit link (owned by the PHY lane, not edited here): `send_body` assembles the 256-byte
 //! flit (8-byte CRC, 6-byte FEC) from a 242-byte body (236 bytes of TL, 6 of DLP) with `flitio::build_flit`, optionally pushes it through the
 //! 64 GT/s lane encoder (byte striping, scrambler, Gray, precoding, PAM4 levels), and `recv_body` decodes the lanes, runs the FEC correction and
-//! the CRC check with `flitio::parse_flit` and reports an uncorrectable flit as invalid. It depends on no proprietary crate; the crate that binds it
-//! to the `pcie-flit` Flit Mode model (`FlitPhy`, flit ports, the Retimer) is the proprietary `pcie-flit-bind`, which depends on this one.
+//! the CRC check with `flitio::parse_flit` and reports an uncorrectable flit as invalid. It depends on no proprietary crate.
+//!
+//! Also here: [`port::NodePort`] (a Flit Mode node as the flit port of a spec-mode training node), [`retimer`] (the Retimer's Flit Mode data path) and [`suite`] (the scenarios
+//! that drive them), all generic over [`node::TestNode`] / [`node::PortNode`], the interface a Data Link / Transaction Layer node implements. [`toy::ToyNode`] is the GPL test
+//! double that runs the scenarios in this crate's tests; the proprietary `pcie-flit-bind` implements the interface for the `pcie-flit` model and runs the same scenarios with it.
+
+pub mod node;
+pub mod port;
+pub mod retimer;
+pub mod suite;
+pub mod toy;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

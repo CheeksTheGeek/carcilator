@@ -5,18 +5,13 @@
 //! Ports negotiate the width with L0p Request / Ack DLLPs that cross the Retimer, the Retimer sees the Ack and resizes both its segments; TLPs cross all the
 //! time, every one arrives once and in order, and the lane checkers of all four nodes are silent.
 
-use pcie_flit::node::{FlitNode, NodeConfig, NodeEvent};
-use pcie_flit::tlp::{Base, FmTlp};
-use pcie_flit_bind::port::NodePort;
-use pcie_flit_bind::retimer::{flit_symbols, forward_latency_worst, l0p_round_trip_ns, retimer, sizing_for, sris_extra_symbols};
+use crate::node::{NodeOpts, TestNode};
+use crate::port::NodePort;
+use crate::retimer::{flit_symbols, forward_latency_worst, l0p_round_trip_ns, retimer, sizing_for, sris_extra_symbols};
 use pcievhost::specphy::retfwd::{latency_limit, LATENCY_LIMIT_SRIS};
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::train::{Cfg, Role};
 use pcievhost::specphy::trainnode::TrainNode;
-
-fn tags(n: &FlitNode) -> Vec<u16> {
-    n.rx.iter().filter_map(|r| if let Base::Mem { tag, .. } = r.tlp.base { Some(tag) } else { None }).collect()
-}
 
 fn cfg(role: Role, lanes: usize, rate: u8, pseudo: bool) -> Cfg {
     let mut c = Cfg::new(role, lanes, rate);
@@ -28,26 +23,24 @@ fn cfg(role: Role, lanes: usize, rate: u8, pseudo: bool) -> Cfg {
     c
 }
 
-#[test]
-fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
+pub fn l0p_resizes_both_segments_of_an_execution_mode_retimer<N: TestNode>() {
     for target in [3u8, 5] {
         let lanes = 8usize;
         // the data path of a Retimer that fits Table 4-66 at this rate and width
         sizing_for(target, lanes, None).expect("a data path that fits Table 4-66");
-        let (ppu_port, ppd_port, core) = retimer();
+        let (ppu_port, ppd_port, core) = retimer(N::codec());
         let mut nodes = vec![
             TrainNode::new(cfg(Role::Dsp, lanes, target, false)),
             TrainNode::new(cfg(Role::Usp, lanes, target, true)),
             TrainNode::new(cfg(Role::Dsp, lanes, target, true)),
             TrainNode::new(cfg(Role::Usp, lanes, target, false)),
         ];
-        let (pa, a) = NodePort::new(FlitNode::new("A", NodeConfig::default()));
-        let (pb, b) = NodePort::new(FlitNode::new("B", NodeConfig::default()));
+        let (pa, a) = NodePort::new(N::create("A", NodeOpts::default()));
+        let (pb, b) = NodePort::new(N::create("B", NodeOpts::default()));
         for n in [&a, &b] {
-            n.borrow_mut().l0p.max_width = lanes as u8;
-            n.borrow_mut().l0p.width = lanes as u8;
+            n.borrow_mut().l0p_setup(lanes as u8, lanes as u8, false);
         }
-        a.borrow_mut().l0p.downstream = true;
+        a.borrow_mut().l0p_setup_downstream();
         nodes[0].set_flit_port(Box::new(pa));
         nodes[1].set_flit_port(Box::new(ppu_port));
         nodes[2].set_flit_port(Box::new(ppd_port));
@@ -85,8 +78,8 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
                 let i = *next;
                 *next += 1;
                 let dw = 2 + (i as usize % 12);
-                a.borrow_mut().submit(0, FmTlp::mem_write(0x0100, i, 0x1000 + 64 * u64::from(i), &vec![i as u8; 4 * dw], 0xf, 0xf));
-                b.borrow_mut().submit(0, FmTlp::mem_write(0x0200, 1000 + i, 0x8000 + 64 * u64::from(i), &vec![!(i as u8); 4 * dw], 0xf, 0xf));
+                a.borrow_mut().submit_write(0x0100, i, 0x1000 + 64 * u64::from(i), &vec![i as u8; 4 * dw]);
+                b.borrow_mut().submit_write(0x0200, 1000 + i, 0x8000 + 64 * u64::from(i), &vec![!(i as u8); 4 * dw]);
             }
         };
         submit(20, &mut next_tag);
@@ -95,7 +88,7 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
                 step(&mut nodes);
             }
             let req = if by_a { &a } else { &b };
-            req.borrow_mut().l0p.request(to, false).unwrap_or_else(|e| panic!("target {target}: request x{to}: {e:?}"));
+            req.borrow_mut().l0p_request(to).unwrap_or_else(|e| panic!("target {target}: request x{to}: {e:?}"));
             let mut done = false;
             for _ in 0..3_000_000u64 {
                 step(&mut nodes);
@@ -105,25 +98,25 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
                 }
             }
             assert!(done, "target {target} x{to}: {:?} logs {:?}", nodes.iter().map(|n| n.l0p_width()).collect::<Vec<_>>(), nodes.iter().map(|n| n.l0p_log.clone()).collect::<Vec<_>>());
-            assert_eq!((a.borrow().l0p.width, b.borrow().l0p.width), (to, to), "target {target}");
+            assert_eq!((a.borrow().l0p_lanes(), b.borrow().l0p_lanes()), (to, to), "target {target}");
             submit(10, &mut next_tag);
         }
         for _ in 0..600_000 {
             step(&mut nodes);
         }
-        assert_eq!(tags(&b.borrow()), (0..next_tag).collect::<Vec<u16>>(), "target {target}: A -> B");
-        assert_eq!(tags(&a.borrow()), (1000..1000 + next_tag).collect::<Vec<u16>>(), "target {target}: B -> A");
+        assert_eq!(b.borrow().rx_tags(), (0..next_tag).collect::<Vec<u16>>(), "target {target}: A -> B");
+        assert_eq!(a.borrow().rx_tags(), (1000..1000 + next_tag).collect::<Vec<u16>>(), "target {target}: B -> A");
         let c = core.borrow();
         assert_eq!(c.widths_seen, vec![4, 8, 2, 8], "target {target}");
         // while the two segments run at different widths the elastic store can run dry: the Pseudo Port sends a NOP flit (counted); the Data Link Layers
         // see no protocol error, no replay and no invalid flit
         for (n, nm) in [(&a, "A"), (&b, "B")] {
             let n = n.borrow();
-            let bad: Vec<_> = n.events.iter().filter(|e| matches!(e, NodeEvent::Dll(_) | NodeEvent::Malformed(_))).collect();
-            assert!(bad.is_empty(), "target {target}: {nm}: {:?}", bad.iter().take(3).collect::<Vec<_>>());
+            let bad = n.bad_events();
+            assert!(bad == 0, "target {target}: {nm}: {bad} Data Link Layer / malformed events: {}", n.event_summary());
             // the 2 us request timer: no request was abandoned for want of an answer through the Retimer, no response came later than 1 us (L0pEngine::advance)
-            let l0p_bad: Vec<_> = n.l0p.log.iter().filter(|e| !matches!(e, pcie_flit::l0p::L0pEvent::WidthChange { .. })).collect();
-            assert!(l0p_bad.is_empty(), "target {target}: {nm}: {l0p_bad:?}");
+            let l0p_bad = n.l0p_log_non_width();
+            assert!(l0p_bad == 0, "target {target}: {nm}: {l0p_bad} L0p log entries that are not width changes");
         }
         for (i, n) in nodes.iter().enumerate() {
             let v = n.violations();
@@ -136,8 +129,7 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
 /// The data path of the Retimer against Tables 4-66 / 4-67 and the 2 us L0p request timer it must not break (4.2.6.7 p.446: a Port answers within 1 us of the flit with the request,
 /// the requester waits 2 us for the answer). The first version stored whole flits and could not fit x1 at 32.0 GT/s (256 Symbol Times for a flit, "less than 256"): a cut-through data
 /// path forwards a Block of 16 Symbols a Lane at a time, so what it costs does not depend on the width, and every width at every rate of Flit Mode fits every limit of both tables.
-#[test]
-fn the_data_path_fits_tables_4_66_and_4_67_at_every_width_and_the_l0p_timer_holds() {
+pub fn the_data_path_fits_tables_4_66_and_4_67_at_every_width_and_the_l0p_timer_holds<N: TestNode>() {
     // Equation 4-3 at x1 is what Table 4-67 adds to Table 4-66 (rounded to the nearest); the 32.0 GT/s column is 256 + that
     for (mps, add) in [(128u32, 2usize), (256, 4), (512, 7), (1024, 14), (2048, 27), (4096, 54)] {
         assert_eq!(sris_extra_symbols(mps, 1), add, "{mps}");

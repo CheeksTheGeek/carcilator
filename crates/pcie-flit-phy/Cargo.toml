@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "pcie-flit-phy"
 description = "The spec-correct Gen6 PHY (pcievhost specphy) as a flit link: build_flit / parse_flit and the 64 GT/s lane encoder over a fault-injectable lane pipe"

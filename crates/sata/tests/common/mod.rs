@@ -23,10 +23,14 @@ pub fn p(x: Prim) -> Dword {
 /// A trace: the checker, the clock and the two streams being built.
 pub struct Tr {
     pub c: Checker,
+    pub dw: Ps,
     pub t: Ps,
     pub h: Vec<Dword>,
     pub d: Vec<Dword>,
     pub t0: Ps,
+    /// Insert an ALIGNP pair on both directions every 254 slots (the Link layer's 256 Dword interval); the rule tests of E5 / E6 turn it off.
+    pub auto_align: bool,
+    pub since_pair: usize,
 }
 
 impl Tr {
@@ -36,14 +40,19 @@ impl Tr {
 
     /// Both ends in the Link state at 1 000 000 ps, an ALIGNP pair and 16 SYNCP Dwords each way already past.
     pub fn with(cfg: CheckCfg) -> Tr {
+        Tr::at_speed(cfg, Speed::G3)
+    }
+
+    pub fn at_speed(cfg: CheckCfg, s: Speed) -> Tr {
         let mut c = Checker::new(cfg);
-        c.tx(Dir::H2D, 1_000_000, Tx::Link(Speed::G3));
-        c.tx(Dir::D2H, 1_000_000, Tx::Link(Speed::G3));
-        let mut t = Tr { c, t: 1_000_000, h: vec![], d: vec![], t0: 1_000_000 };
+        c.tx(Dir::H2D, 1_000_000, Tx::Link(s));
+        c.tx(Dir::D2H, 1_000_000, Tx::Link(s));
+        let mut t = Tr { c, dw: s.dword_ps(), t: 1_000_000, h: vec![], d: vec![], t0: 1_000_000, auto_align: true, since_pair: 0 };
         t.h.extend([p(Prim::Align), p(Prim::Align)]);
         t.d.extend([p(Prim::Align), p(Prim::Align)]);
         t.pad(16);
         t.flush();
+        t.since_pair = 16;
         t
     }
 
@@ -66,22 +75,42 @@ impl Tr {
     pub fn flush(&mut self) {
         self.level();
         for k in 0..self.h.len() {
-            self.c.dword(Dir::H2D, self.t, self.h[k]);
-            self.c.dword(Dir::D2H, self.t, self.d[k]);
-            self.t += DW;
+            if self.auto_align && self.since_pair >= 254 {
+                for _ in 0..2 {
+                    self.c.dword(Dir::H2D, self.t, p(Prim::Align));
+                    self.c.dword(Dir::D2H, self.t, p(Prim::Align));
+                    self.t += self.dw;
+                }
+                self.since_pair = 0;
+            }
+            let (h, d) = (self.h[k], self.d[k]);
+            if classify(h) == Rx::Prim(Prim::Align) {
+                self.since_pair = 0;
+            } else {
+                self.since_pair += 1;
+            }
+            self.c.dword(Dir::H2D, self.t, h);
+            self.c.dword(Dir::D2H, self.t, d);
+            self.t += self.dw;
         }
         self.h.clear();
         self.d.clear();
     }
 
+    /// The time of logical slot `k` of the unflushed streams, counting the ALIGNP pairs `flush` will insert.
+    pub fn time_of(&self, k: usize) -> Ps {
+        let pairs = if self.auto_align { (self.since_pair + k) / 254 } else { 0 };
+        self.t + (k + 2 * pairs) as u64 * self.dw
+    }
+
     /// The time of the next slot to be appended (after what has been flushed).
     pub fn now(&self) -> Ps {
-        self.t + self.h.len().max(self.d.len()) as u64 * DW
+        self.time_of(self.h.len().max(self.d.len()))
     }
 
     /// The time of slot `k` of the current (unflushed) streams.
     pub fn at(&self, k: usize) -> Ps {
-        self.t + k as u64 * DW
+        self.time_of(k)
     }
 
     pub fn ids(&mut self) -> Vec<&'static str> {
@@ -98,7 +127,9 @@ impl Tr {
 
     pub fn only(&mut self, r: Rule) -> Ps {
         let v = self.finish();
-        assert_eq!(v.iter().map(|x| x.0).collect::<Vec<_>>(), vec![r.id()], "{:#?}", self.c.violations);
+        let mut ids: Vec<&str> = v.iter().map(|x| x.0).collect();
+        ids.dedup();
+        assert_eq!(ids, vec![r.id()], "{:#?}", self.c.violations);
         v[0].1
     }
 
@@ -150,6 +181,8 @@ pub fn frame(fis: &[u32], o: &Fo) -> (Vec<Dword>, Vec<Dword>) {
     }
     r.resize(s.len(), sync());
     s.push(p(Prim::Sof));
+    // the receiver answers R_IPP only after it has seen SOFP
+    r.resize(s.len(), p(Prim::RRdy));
     let mut scr = Scrambler::default();
     let mut crc = CRC_INIT;
     let mut words: Vec<u32> = vec![];

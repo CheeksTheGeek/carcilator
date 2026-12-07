@@ -68,11 +68,13 @@ pub struct CheckCfg {
     pub explicit_resets: bool,
     /// A device is on the other end (O8 applies at the end of the run).
     pub device_present: bool,
+    /// CRC errors are injected on purpose (the run exercises the receivers): E3 is not reported, the frames are counted in `bad_crc_frames`.
+    pub inject_crc: bool,
 }
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { grace: 8, pm_accept: true, rsn: false, explicit_resets: false, device_present: true }
+        CheckCfg { grace: 8, pm_accept: true, rsn: false, explicit_resets: false, device_present: true, inject_crc: false }
     }
 }
 
@@ -132,6 +134,8 @@ struct D {
     t_sof: Ps,
     rrdy_seen: bool,
     status_seen_at: Option<u64>,
+    l8_done: bool,
+    ctx_open: bool,
     hold_open: Option<Ps>,
     escape_at: Option<u64>,
     frame_end_idx: u64,
@@ -171,6 +175,8 @@ impl D {
             t_sof: 0,
             rrdy_seen: false,
             status_seen_at: None,
+            l8_done: false,
+            ctx_open: false,
             hold_open: None,
             escape_at: None,
             frame_end_idx: 0,
@@ -670,11 +676,24 @@ impl Checker {
         }
     }
 
+    /// LT4:5 / LT5:7 / LT6:5: after a SYNCP of the receiver the sender ends the frame with SYNCP (within the grace).
+    fn check_escape(&mut self, i: usize, t: Ps, what: &str) {
+        let grace = u64::from(lim("grace", i64::from(self.cfg.grace)) as u32);
+        if let Some(n) = self.d[i].escape_at {
+            if self.d[i].idx > n + grace {
+                let dir = if i == 0 { Dir::H2D } else { Dir::D2H };
+                viol!(self, Rule::SyncEscape, t, "{dir:?} {what} after the SYNCP escape of the other end");
+                self.d[i].escape_at = None;
+            }
+        }
+    }
+
     fn on_data(&mut self, dir: Dir, t: Ps, v: u32) {
         let i = di(dir);
         if self.d[i].cont {
             return;
         }
+        self.check_escape(i, t, "data");
         self.d[i].prim_run = 0;
         self.d[i].last_prim = None;
         match self.d[i].ph {
@@ -722,11 +741,11 @@ impl Checker {
             }
         }
         // sender escape: after SYNCP of the other end, SYNCP must come back
-        if let Some(n) = self.d[i].escape_at {
-            if p != Prim::Sync && self.d[i].idx > n + grace {
-                viol!(self, Rule::SyncEscape, t, "{dir:?} {:?} after the SYNCP escape of the other end", p);
-                self.d[i].escape_at = None;
-            } else if p == Prim::Sync {
+        if p != Prim::Sync {
+            self.check_escape(i, t, p.name());
+        }
+        if self.d[i].escape_at.is_some() {
+            if p == Prim::Sync {
                 self.d[i].escape_at = None;
                 self.d[i].ph = Ph::Idle;
                 self.d[i].frame.clear();
@@ -739,9 +758,9 @@ impl Checker {
         if let Some(n) = self.d[i].status_seen_at {
             if p == Prim::Sync {
                 self.d[i].status_seen_at = None;
-            } else if self.d[i].idx > n + grace && !matches!(p, Prim::XRdy) {
+            } else if self.d[i].idx > n + grace && !matches!(p, Prim::XRdy) && !self.d[i].l8_done {
                 viol!(self, Rule::SyncAfterStatus, t, "{dir:?} {:?} after R_OKP / R_ERRP", p);
-                self.d[i].status_seen_at = None;
+                self.d[i].l8_done = true;
             }
         }
         match p {
@@ -767,6 +786,7 @@ impl Checker {
                     _ => {}
                 }
                 self.d[i].ph = Ph::Frame;
+                self.d[i].ctx_open = true;
                 self.d[i].frame.clear();
                 self.d[i].scr.reset();
                 self.d[i].t_sof = t;
@@ -784,11 +804,15 @@ impl Checker {
                 }
             }
             Prim::ROk | Prim::RErr => {
+                if !self.d[o].ctx_open && self.d[o].idx > self.d[o].frame_end_idx + grace {
+                    viol!(self, Rule::IdleSync, t, "{dir:?} {:?} while the other end has no frame", p);
+                }
                 if self.d[o].ph == Ph::AfterEof {
                     if p == Prim::ROk && !self.d[o].crc_good {
                         viol!(self, Rule::StatusMatchesCrc, t, "{dir:?} R_OKP for a frame with a bad CRC");
                     }
                     self.d[o].status_seen_at = Some(self.d[o].idx);
+                    self.d[o].l8_done = false;
                     self.d[o].ph = Ph::Idle;
                 }
             }
@@ -797,7 +821,7 @@ impl Checker {
                     self.holda(dir, t);
                 }
                 // HOLDAP answers a HOLDP in either direction, so a frame of this end counts too
-                let idle_peer = self.d[o].ph == Ph::Idle && self.d[o].status_seen_at.is_none() && !(p == Prim::HoldA && self.d[i].ph == Ph::Frame);
+                let idle_peer = !self.d[o].ctx_open && !(p == Prim::HoldA && self.d[i].ctx_open);
                 if idle_peer {
                     // the frame of the other end ended more than the grace ago
                     if self.d[o].idx > self.d[o].frame_end_idx + grace {
@@ -813,11 +837,19 @@ impl Checker {
             }
             Prim::Sync => {
                 // a SYNCP from the receiver in the middle of the other end's frame is an escape
-                if matches!(self.d[o].ph, Ph::Frame) {
+                if matches!(self.d[o].ph, Ph::Frame) && self.d[o].escape_at.is_none() {
                     self.d[o].escape_at = Some(self.d[o].idx);
+                }
+                if self.d[i].ph == Ph::AfterEof && self.d[i].status_seen_at.is_none() && self.d[o].last_prim != Some(Prim::Sync) {
+                    // LT8:1, LT9:4: the sender waits for the status with WTRMP
+                    viol!(self, Rule::WtrmAfterEof, t, "{dir:?} SYNCP after EOFP before R_OKP / R_ERRP");
                 }
                 if self.d[i].ph == Ph::XRdy || self.d[i].ph == Ph::AfterEof {
                     self.d[i].ph = Ph::Idle;
+                }
+                if self.d[i].ctx_open {
+                    self.d[i].ctx_open = false;
+                    self.d[i].frame_end_idx = self.d[i].idx;
                 }
             }
             Prim::PmReqP | Prim::PmReqS => {
@@ -882,7 +914,6 @@ impl Checker {
         let i = di(dir);
         let fr = std::mem::take(&mut self.d[i].frame);
         self.d[i].ph = Ph::AfterEof;
-        self.d[i].frame_end_idx = self.d[i].idx;
         self.frames += 1;
         // a HOLDP that the sender no longer answers because its frame is over (LT7, LT8 do not send HOLDAP)
         self.d[0].hold_open = None;
@@ -901,7 +932,9 @@ impl Checker {
         self.d[i].crc_good = ok;
         if !ok {
             self.bad_crc_frames += 1;
-            viol!(self, Rule::FrameCrc, t, "{dir:?} CRC {:08X}, expected {:08X}", fr[n - 1], crc);
+            if !self.cfg.inject_crc {
+                viol!(self, Rule::FrameCrc, t, "{dir:?} CRC {:08X}, expected {:08X}", fr[n - 1], crc);
+            }
             // a Data FIS of the host with a CRC error is answered by an error status of the device (10.5.3)
             if dir == Dir::H2D && fr[0] as u8 == T_DATA {
                 self.cx.crc_bad_h2d_data = true;

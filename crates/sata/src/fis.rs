@@ -317,6 +317,8 @@ pub fn check(w: &[u32], dir: Dir) -> Vec<Issue> {
         T_BIST => Some(3),
         T_SDB => Some(2),
         T_DATA => None,
+        // vendor specific types (Figure 274) have no layout here
+        x if T_VENDOR.contains(&x) => return v,
         _ => {
             v.push(Issue::UnknownType(t));
             return v;

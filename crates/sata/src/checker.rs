@@ -207,6 +207,7 @@ struct Cx {
     pm_kind: Option<bool>,
     pmreq_from: Option<usize>,
     wake_t0: Option<(usize, Ps)>,
+    post_wake: bool,
     pm_state: Option<(bool, Ps)>,
     ident_pending: bool,
     id_word78: u16,
@@ -229,6 +230,7 @@ pub struct Checker {
     cx: Cx,
     devslp: Option<Ps>,
     host_reset_end: Option<Ps>,
+    align_ended: Option<(Ps, Ps, Speed)>,
     dev_wake_negate: Option<Ps>,
     cominit_deadline: Option<Ps>,
     enc: [Enc; 2],
@@ -253,6 +255,7 @@ impl Checker {
             cx: Cx { depth: 32, h2d_ok: vec![], ..Default::default() },
             devslp: None,
             host_reset_end: None,
+            align_ended: None,
             dev_wake_negate: None,
             cominit_deadline: None,
             enc: [Enc::default(), Enc::default()],
@@ -285,6 +288,7 @@ impl Checker {
     pub fn burst(&mut self, dir: Dir, t0: Ps, t1: Ps) {
         self.max_t = self.max_t.max(t1);
         let i = di(dir);
+        self.close_signal(1 - i, t0);
         self.close_signal(i, t0);
         let len = t1 - t0;
         if len < lim("burst_min", BURST_MIN as i64) as Ps || len > lim("burst_max", BURST_MAX as i64) as Ps {
@@ -324,8 +328,14 @@ impl Checker {
 
     /// A signal of `dir` ends when the line was quiet for 525 ns before `t`.
     fn close_signal(&mut self, i: usize, t: Ps) {
+        self.close_signal_at(i, t, false);
+    }
+
+    fn close_signal_at(&mut self, i: usize, t: Ps, force: bool) {
         let Some(s) = self.d[i].sig.clone() else { return };
-        if t.saturating_sub(s.last_end) >= lim("idle_after_reset", IDLE_AFTER_RESET as i64) as Ps {
+        // a COMWAKE detector negates after 175 ns, a COMRESET detector after 525 ns
+        let off = if s.gaps > 0 && s.kind == Oob::ComWake { IDLE_AFTER_WAKE } else { IDLE_AFTER_RESET };
+        if force || t.saturating_sub(s.last_end) >= off {
             self.d[i].sig = None;
             let dir = if i == 0 { Dir::H2D } else { Dir::D2H };
             let kind = if s.gaps == 0 { Oob::ResetInit } else { s.kind };
@@ -341,9 +351,10 @@ impl Checker {
     fn on_signal_start(&mut self, dir: Dir, t0: Ps) {
         let i = di(dir);
         // Partial / Slumber wake: the answering end signals COMWAKE within the exit latency
-        if let Some((a, ta)) = self.cx.wake_t0 {
-            if a != i {
-                if let Some((slumber, _)) = self.cx.pm_state {
+        if let Some((slumber, _)) = self.cx.pm_state {
+            match self.cx.wake_t0 {
+                None => self.cx.wake_t0 = Some((i, t0)),
+                Some((a, ta)) if a != i => {
                     let limit = if slumber { SLUMBER_EXIT_MAX } else { PARTIAL_EXIT_MAX };
                     let lim_v = lim(if slumber { "slumber_exit" } else { "partial_exit" }, limit as i64) as Ps;
                     if t0 - ta > lim_v {
@@ -351,20 +362,13 @@ impl Checker {
                     }
                     self.cx.pm_state = None;
                     self.cx.wake_t0 = None;
+                    self.cx.post_wake = true;
                 }
+                _ => {}
             }
         }
         if self.devslp.is_some() && dir == Dir::H2D && t0 > self.devslp.unwrap() + lim("dmdt", DMDT as i64) as Ps {
             viol!(self, Rule::DevslpHostQuiet, t0, "OOB from the host while DEVSLP is asserted");
-        }
-        // the host restarting the power-on sequence
-        if dir == Dir::H2D {
-            if let (Some(w), false) = (self.dev_wake_negate, self.cfg.explicit_resets) {
-                if !self.cfg.rsn && t0 < w + lim("host_align_wait", HOST_ALIGN_WAIT as i64) as Ps && t0 > w {
-                    viol!(self, Rule::HostAlignWait, t0, "COMRESET {} ps after the device COMWAKE negated", t0 - w);
-                }
-            }
-            self.dev_wake_negate = None;
         }
     }
 
@@ -372,6 +376,13 @@ impl Checker {
         let i = di(dir);
         match (dir, kind) {
             (Dir::H2D, Oob::ResetInit) => {
+                // the host restarting the power-on sequence (HP6 2): not before 873.8 us after COMWAKE was negated
+                if let (Some(w), false) = (self.dev_wake_negate, self.cfg.explicit_resets) {
+                    if !self.cfg.rsn && s.first < w + lim("host_align_wait", HOST_ALIGN_WAIT as i64) as Ps && s.first > w {
+                        viol!(self, Rule::HostAlignWait, s.first, "COMRESET {} ps after the device COMWAKE negated", s.first - w);
+                    }
+                }
+                self.dev_wake_negate = None;
                 self.host_reset_end = Some(s.last_end);
                 self.cominit_deadline = Some(s.last_end + IDLE_AFTER_RESET + lim("cominit_wait", MS10 as i64) as Ps);
                 self.cx.sig_seen = false;
@@ -390,9 +401,8 @@ impl Checker {
             (_, Oob::ComWake) => {
                 if dir == Dir::D2H {
                     self.dev_wake_negate = Some(s.last_end + IDLE_AFTER_WAKE);
-                }
-                if self.cx.pm_state.is_some() && self.cx.wake_t0.is_none() {
-                    self.cx.wake_t0 = Some((i, s.first));
+                    // a new COMWAKE is a new negotiation of the speed
+                    self.d[1].align_seen_speed = None;
                 }
             }
         }
@@ -416,27 +426,36 @@ impl Checker {
     pub fn tx(&mut self, dir: Dir, t: Ps, sig: Tx) {
         self.max_t = self.max_t.max(t);
         let i = di(dir);
+        self.close_signal(1 - i, t);
         self.close_signal(i, t);
         let prev = self.d[i].tx;
         let since = self.d[i].tx_since;
+        // activity other than a burst ends the signal before it (O5, O6, O7 look at the quiet time that was left)
+        if matches!(sig, Tx::D102(_) | Tx::Align(_) | Tx::Link(_)) && prev != sig {
+            self.close_signal_at(i, t, true);
+        }
         // ALIGNP runs of the device (speed negotiation)
         if dir == Dir::D2H {
             if let Tx::Align(s) = prev {
-                if sig != Tx::Align(s) {
-                    // the run at speed `s` ended at `t`
-                    if let Tx::Align(n) = sig {
-                        let dwell = t - since;
-                        if dwell < lim("align_dwell", ALIGN_DWELL as i64) as Ps && n < s {
-                            viol!(self, Rule::AlignDwell, since, "ALIGNP at {s:?} for {dwell} ps");
+                if sig != prev {
+                    self.align_ended = Some((since, t, s));
+                }
+            }
+            if let Tx::Align(n) = sig {
+                if prev != sig {
+                    // the run at the previous speed lasted 54.6 us before the device stepped down
+                    if let Some((a, e, s)) = self.align_ended.take() {
+                        let dwell = e - a;
+                        if n < s && dwell < lim("align_dwell", ALIGN_DWELL as i64) as Ps {
+                            viol!(self, Rule::AlignDwell, a, "ALIGNP at {s:?} for {dwell} ps");
                         }
                     }
+                    self.on_align_start(t, n, prev);
                 }
             }
-            if let Tx::Align(s) = sig {
-                if prev != Tx::Align(s) {
-                    self.on_align_start(t, s, prev);
-                }
-            }
+        }
+        if matches!(prev, Tx::Link(_)) && prev != sig && self.d[i].pmack_run_open {
+            self.end_pmack(dir, t);
         }
         if dir == Dir::H2D {
             if let (Tx::D102(_), true) = (sig, prev != sig) {
@@ -506,10 +525,13 @@ impl Checker {
                 }
             }
         }
-        // a wake from Partial / Slumber ends the power state when the link is back
-        if matches!(sig, Tx::Link(_)) && self.cx.pm_state.is_some() && self.cx.wake_t0.is_some() {
-            self.cx.pm_state = None;
-            self.cx.wake_t0 = None;
+        // the link is back: the wake from Partial / Slumber is over
+        if matches!(sig, Tx::Link(_)) && prev != sig {
+            self.cx.post_wake = false;
+            if self.cx.wake_t0.is_some() {
+                self.cx.pm_state = None;
+                self.cx.wake_t0 = None;
+            }
         }
     }
 
@@ -521,7 +543,7 @@ impl Checker {
                 viol!(self, Rule::SpeedOrder, t, "ALIGNP at {s:?} after {l:?}");
             }
         }
-        if let (Some(neg), true) = (self.cx.neg_speed, self.cx.wake_t0.is_some()) {
+        if let (Some(neg), true) = (self.cx.neg_speed, self.cx.post_wake) {
             if s != neg && matches!(prev, Tx::Idle | Tx::Burst) {
                 viol!(self, Rule::WakeSpeed, t, "ALIGNP at {s:?} after wake, negotiated {neg:?}");
             }

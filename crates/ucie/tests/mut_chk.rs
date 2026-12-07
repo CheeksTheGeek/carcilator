@@ -362,6 +362,14 @@ fn a_set_after_a_write_of_one_is_rg3_and_without_the_write_it_is_rl3() {
     let mut r = act();
     r.write(0, false, 0x34, u32::MAX);
     assert_eq!(r.read(0, false, 0x34, 1), vec![RL3]);
+    // nor is the same offset of another block, or another register of the block, as the one that explains the bit
+    for (addr, other_addr, bit) in [(0x1cu32, 0x10_001cu32, 4u32), (0x1c, 0x10, 4), (0x30, 0x10_0030, 9), (0x30, 0x1c, 9)] {
+        let b = ucie::regs::RegFile::new().read(1, addr) & !(1 << bit);
+        let mut r = act();
+        r.write(0, false, other_addr, 1 << bit);
+        let v = r.read(0, false, addr, b | 1 << bit);
+        assert!(v.contains(&RL3) && !v.contains(&"UC-RG3"), "{addr:#x} after a write of {other_addr:#x}: {v:?}");
+    }
 }
 
 /// 9.5.3.2 Internal Error: a LinkError of the RDI (ACTIVE -> TRAINERROR) sets bit 2 of the Uncorrectable Error Status of the D2D/PHY block; a read that returns 0 there is UC-RG5.
@@ -1304,6 +1312,9 @@ fn an_abandoned_request_is_answered_for_one_and_a_half_timeouts() {
     let a = first("ParityFeature.Req", "ParityFeature.Nak");
     // answered exactly 1.5 x 8 ms after the state change is still an answer (the limit is inclusive), one tick later it is an orphan
     assert_eq!(a, limit + 1, "the first orphan delay, the limit 1.5 x 8 ms = {limit} ticks");
+    // a response that belongs to no abandoned request is an orphan, however fresh the abandoned one is
+    assert!(late("ParityFeature.Req", "LinkMgmt.RDI.Rsp.PMNAK", 1));
+    assert!(late("LinkMgmt.RDI.Req.L1", "ParityFeature.Nak", 1));
     // the Ack answers an abandoned {ParityFeature.Req} as well (its response in the message table)
     assert!(!late("ParityFeature.Req", "ParityFeature.Ack", 1));
 }

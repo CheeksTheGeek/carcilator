@@ -239,7 +239,6 @@ impl Monitor {
             && let Some((forced, n)) = self.s_r.front_mut() {
                 if let Some(rule) = *forced
                     && s.s.r_resp != 2 {
-                        let rule = rule;
                         self.violations.push(Violation { rule, t_ps: t, msg: format!("slave rresp {} for a read that must be answered SLVERR", s.s.r_resp) });
                     }
                 *n -= 1;

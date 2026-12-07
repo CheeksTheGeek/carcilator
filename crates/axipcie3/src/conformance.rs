@@ -471,7 +471,7 @@ fn reset_scenarios(c: &mut Ctx) {
     let ctl = shell::ctl_reset_edge() as usize;
     for k in 0..8usize {
         tr.cur.axi_ctl_aresetn = k >= ctl;
-        tr.cur.axi_aresetn = if shell::axi_reset_waits_for_ctl() { k >= ctl + 1 } else { k >= 1 };
+        tr.cur.axi_aresetn = if shell::axi_reset_waits_for_ctl() { k > ctl } else { k >= 1 };
         tr.edge();
     }
     c.out.extend(tr.run(cfg()));

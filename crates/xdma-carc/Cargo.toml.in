@@ -16,7 +16,7 @@ publish = false
 carcilator-rt = { path = "@CARC_RT@" }
 pcie4-carc = { path = "../pcie4-carc" }
 pcie4-axis = { path = "../pcie4-axis" }
-axipcie3 = { path = "../axipcie3" }
+axipcie3 = { path = "../axipcie3", features = ["fault"] }
 
 [profile.release]
 debug = 1

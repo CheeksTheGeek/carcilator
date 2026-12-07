@@ -26,39 +26,39 @@ struct MmPorts {
     // inputs
     awready: usize,
     wready: usize,
-    bid: usize,
+    bid: Option<usize>,
     bresp: usize,
     bvalid: usize,
     arready: usize,
-    rid: usize,
+    rid: Option<usize>,
     rdata: usize,
     rresp: usize,
     rlast: usize,
     rvalid: usize,
     // outputs
-    awid: usize,
+    awid: Option<usize>,
     awaddr: usize,
     awlen: usize,
     awsize: usize,
     awburst: usize,
     awprot: usize,
     awvalid: usize,
-    awlock: usize,
-    awcache: usize,
+    awlock: Option<usize>,
+    awcache: Option<usize>,
     wdata: usize,
     wstrb: usize,
     wlast: usize,
     wvalid: usize,
     bready: usize,
-    arid: usize,
+    arid: Option<usize>,
     araddr: usize,
     arlen: usize,
     arsize: usize,
     arburst: usize,
     arprot: usize,
     arvalid: usize,
-    arlock: usize,
-    arcache: usize,
+    arlock: Option<usize>,
+    arcache: Option<usize>,
     rready: usize,
 }
 
@@ -177,12 +177,25 @@ struct DscPorts {
     ctl: usize,
 }
 
+/// The Gen3 core's interrupt interface (PG194 Tables 7, 8) and resets.
+struct Gen3Ports {
+    req: usize,
+    grant: usize,
+    vec: usize,
+    msix_int: Option<usize>,
+    msix_addr: Option<usize>,
+    msix_data: Option<usize>,
+    msix_sent: Option<usize>,
+    msix_fail: Option<usize>,
+    msix_mask: Option<usize>,
+}
+
 pub struct XdmaCore {
     dev: Xdma,
     sys_rst_n: usize,
     usr_irq_req: Option<usize>,
     usr_irq_ack: Option<usize>,
-    lnk_up: usize,
+    lnk_up: Option<usize>,
     aresetn: usize,
     msi_enable: Option<usize>,
     msix_enable: Option<usize>,
@@ -198,6 +211,14 @@ pub struct XdmaCore {
     axi_s: Option<AxiSPorts>,
     interrupt_out: Option<usize>,
     ltssm: Option<usize>,
+    /// AXI Bridge for PCIe Gen3 (PG194): the slave prefix (`s_axi` / `s_axib`) and the Gen3-only interrupt ports.
+    s_prefix: String,
+    gen3: Option<Gen3Ports>,
+    /// The PG194 port monitor (axipcie3::chk) of a Gen3 instance, and what the core drove at the previous edge.
+    a3mon: Option<axipcie3::chk::Monitor>,
+    a3_seen: usize,
+    a3_edges: u64,
+    last: UserOut,
     ctl_aresetn: Option<usize>,
     mgmt: Option<MgmtPorts>,
     beat: usize,
@@ -221,41 +242,43 @@ fn need(init: &Init<'_>, out: bool, name: &str) -> usize {
 fn mm_ports(init: &Init<'_>, p: &str) -> MmPorts {
     let i = |n: &str| need(init, false, &format!("{p}_{n}"));
     let o = |n: &str| need(init, true, &format!("{p}_{n}"));
+    let oi = |n: &str| find(init, false, &format!("{p}_{n}"));
+    let oo = |n: &str| find(init, true, &format!("{p}_{n}"));
     MmPorts {
         awready: i("awready"),
         wready: i("wready"),
-        bid: i("bid"),
+        bid: oi("bid"),
         bresp: i("bresp"),
         bvalid: i("bvalid"),
         arready: i("arready"),
-        rid: i("rid"),
+        rid: oi("rid"),
         rdata: i("rdata"),
         rresp: i("rresp"),
         rlast: i("rlast"),
         rvalid: i("rvalid"),
-        awid: o("awid"),
+        awid: oo("awid"),
         awaddr: o("awaddr"),
         awlen: o("awlen"),
         awsize: o("awsize"),
         awburst: o("awburst"),
         awprot: o("awprot"),
         awvalid: o("awvalid"),
-        awlock: o("awlock"),
-        awcache: o("awcache"),
+        awlock: oo("awlock"),
+        awcache: oo("awcache"),
         wdata: o("wdata"),
         wstrb: o("wstrb"),
         wlast: o("wlast"),
         wvalid: o("wvalid"),
         bready: o("bready"),
-        arid: o("arid"),
+        arid: oo("arid"),
         araddr: o("araddr"),
         arlen: o("arlen"),
         arsize: o("arsize"),
         arburst: o("arburst"),
         arprot: o("arprot"),
         arvalid: o("arvalid"),
-        arlock: o("arlock"),
-        arcache: o("arcache"),
+        arlock: oo("arlock"),
+        arcache: oo("arcache"),
         rready: o("rready"),
     }
 }
@@ -291,13 +314,13 @@ impl XdmaCore {
             w_ready: io.input_u64(p.wready) & 1 != 0,
             b_valid: io.input_u64(p.bvalid) & 1 != 0,
             b_resp: io.input_u64(p.bresp) as u8 & 3,
-            b_id: io.input_u64(p.bid) as u8 & 0xf,
+            b_id: p.bid.map_or(0, |i| io.input_u64(i) as u8 & 0xf),
             ar_ready: io.input_u64(p.arready) & 1 != 0,
             r_valid: io.input_u64(p.rvalid) & 1 != 0,
             r_data: bytes_of(io, p.rdata, beat),
             r_resp: io.input_u64(p.rresp) as u8 & 3,
             r_last: io.input_u64(p.rlast) & 1 != 0,
-            r_id: io.input_u64(p.rid) as u8 & 0xf,
+            r_id: p.rid.map_or(0, |i| io.input_u64(i) as u8 & 0xf),
         }
     }
 
@@ -305,7 +328,7 @@ impl XdmaCore {
         match &o.aw {
             Some(a) => {
                 io.set_output(p.awvalid, 1);
-                io.set_output(p.awid, u64::from(a.id));
+                if let Some(i) = p.awid { io.set_output(i, u64::from(a.id)); }
                 io.set_output(p.awaddr, a.addr);
                 io.set_output(p.awlen, u64::from(a.len));
                 io.set_output(p.awsize, u64::from(a.size));
@@ -313,7 +336,7 @@ impl XdmaCore {
             }
             None => {
                 io.set_output(p.awvalid, 0);
-                io.set_output(p.awid, 0);
+                if let Some(i) = p.awid { io.set_output(i, 0); }
                 io.set_output(p.awaddr, 0);
                 io.set_output(p.awlen, 0);
                 io.set_output(p.awsize, 0);
@@ -321,8 +344,8 @@ impl XdmaCore {
             }
         }
         io.set_output(p.awprot, 0);
-        io.set_output(p.awlock, 0);
-        io.set_output(p.awcache, 0);
+        if let Some(i) = p.awlock { io.set_output(i, 0); }
+        if let Some(i) = p.awcache { io.set_output(i, 0); }
         match &o.w {
             Some(w) => {
                 set_bytes(io, p.wdata, &w.data, beat);
@@ -341,7 +364,7 @@ impl XdmaCore {
         match &o.ar {
             Some(a) => {
                 io.set_output(p.arvalid, 1);
-                io.set_output(p.arid, u64::from(a.id));
+                if let Some(i) = p.arid { io.set_output(i, u64::from(a.id)); }
                 io.set_output(p.araddr, a.addr);
                 io.set_output(p.arlen, u64::from(a.len));
                 io.set_output(p.arsize, u64::from(a.size));
@@ -349,7 +372,7 @@ impl XdmaCore {
             }
             None => {
                 io.set_output(p.arvalid, 0);
-                io.set_output(p.arid, 0);
+                if let Some(i) = p.arid { io.set_output(i, 0); }
                 io.set_output(p.araddr, 0);
                 io.set_output(p.arlen, 0);
                 io.set_output(p.arsize, 0);
@@ -357,8 +380,8 @@ impl XdmaCore {
             }
         }
         io.set_output(p.arprot, 0);
-        io.set_output(p.arlock, 0);
-        io.set_output(p.arcache, 0);
+        if let Some(i) = p.arlock { io.set_output(i, 0); }
+        if let Some(i) = p.arcache { io.set_output(i, 0); }
         io.set_output(p.rready, u64::from(o.r_ready));
     }
 
@@ -380,11 +403,21 @@ impl Foreign for XdmaCore {
 
     fn new(init: &Init<'_>) -> Self {
         programs::register_all();
+        // +A3_FAULT=<n>: inject fault n of crates/axipcie3/src/fault.rs (tools/axipcie3/run_all.sh fault runs); the generated shell reads the same plusarg for the clock fault
+        if let Some(n) = init.plusarg("A3_FAULT=").and_then(|s| s.trim().parse::<usize>().ok()) {
+            axipcie3::fault::set(axipcie3::fault::Fault::from_index(n));
+        }
         let cfg = cfg::XdmaCfg::from_params(&|n| init.param_int(n)).unwrap_or_else(|e| panic!("xdma: {}: unsupported IP configuration: {e}", init.instance));
         let core = pcie4_carc::build_core(init, cfg.core.clone());
         let beat = cfg.beat_bytes();
-        let mm = find(init, false, "m_axi_awready").map(|_| mm_ports(init, "m_axi"));
-        let byp = find(init, false, "m_axib_awready").map(|_| mm_ports(init, "m_axib"));
+        let gen3 = find(init, false, "s_axi_ctl_awvalid").is_some();
+        let (mm, byp) = if gen3 {
+            (None, find(init, false, "m_axi_awready").map(|_| mm_ports(init, "m_axi")))
+        } else {
+            (find(init, false, "m_axi_awready").map(|_| mm_ports(init, "m_axi")), find(init, false, "m_axib_awready").map(|_| mm_ports(init, "m_axib")))
+        };
+        let lp = if gen3 { "s_axi_ctl" } else { "s_axil" };
+        let sp = if gen3 { "s_axi" } else { "s_axib" };
         let lite_m = find(init, false, "m_axil_awready").map(|_| {
             let i = |n: &str| need(init, false, &format!("m_axil_{n}"));
             let o = |n: &str| need(init, true, &format!("m_axil_{n}"));
@@ -410,9 +443,9 @@ impl Foreign for XdmaCore {
                 rready: o("rready"),
             }
         });
-        let lite_s = find(init, false, "s_axil_awvalid").map(|_| {
-            let i = |n: &str| need(init, false, &format!("s_axil_{n}"));
-            let o = |n: &str| need(init, true, &format!("s_axil_{n}"));
+        let lite_s = find(init, false, &format!("{lp}_awvalid")).map(|_| {
+            let i = |n: &str| need(init, false, &format!("{lp}_{n}"));
+            let o = |n: &str| need(init, true, &format!("{lp}_{n}"));
             LiteSPorts {
                 awaddr: i("awaddr"),
                 awvalid: i("awvalid"),
@@ -454,9 +487,9 @@ impl Foreign for XdmaCore {
         } else {
             (Vec::new(), Vec::new())
         };
-        let axi_s = find(init, false, "s_axib_awvalid").map(|_| {
-            let i = |n: &str| need(init, false, &format!("s_axib_{n}"));
-            let o = |n: &str| need(init, true, &format!("s_axib_{n}"));
+        let axi_s = find(init, false, &format!("{sp}_awvalid")).map(|_| {
+            let i = |n: &str| need(init, false, &format!("{sp}_{n}"));
+            let o = |n: &str| need(init, true, &format!("{sp}_{n}"));
             AxiSPorts {
                 awid: i("awid"),
                 awaddr: i("awaddr"),
@@ -490,7 +523,7 @@ impl Foreign for XdmaCore {
             }
         });
         if cfg.bridge.is_some() != axi_s.is_some() {
-            panic!("xdma: {}: the AXI Bridge configuration and the s_axib_* ports disagree", init.instance);
+            panic!("xdma: {}: the AXI Bridge configuration and the {sp}_* ports disagree", init.instance);
         }
         if !cfg.st && mm.is_none() && cfg.bridge.is_none() {
             panic!("xdma: {}: memory-mapped configuration without m_axi_* ports", init.instance);
@@ -511,16 +544,17 @@ impl Foreign for XdmaCore {
         };
         let h2c_dsc = dsc("h2c", cfg.dsc_byp_h2c, cfg.h2c);
         let c2h_dsc = dsc("c2h", cfg.dsc_byp_c2h, cfg.c2h);
+        let (cfg_bridge, cfg_khz) = (cfg.bridge.clone(), u64::from(init.param_int("USER_CLK_KHZ").unwrap_or(250_000) as u32).max(1));
         let dev = Xdma::new(cfg, core).unwrap_or_else(|e| panic!("xdma: {}: {e}", init.instance));
         XdmaCore {
             dev,
             sys_rst_n: need(init, false, "sys_rst_n"),
             usr_irq_req: find(init, false, "usr_irq_req"),
             usr_irq_ack: find(init, true, "usr_irq_ack"),
-            lnk_up: need(init, true, "user_lnk_up"),
+            lnk_up: find(init, true, "user_lnk_up"),
             aresetn: need(init, true, "axi_aresetn"),
             msi_enable: find(init, true, "msi_enable"),
-            msix_enable: find(init, true, "msix_enable"),
+            msix_enable: find(init, true, "msix_enable").or_else(|| find(init, true, "cfg_interrupt_msix_enable")),
             msi_vector_width: find(init, true, "msi_vector_width"),
             mm,
             byp,
@@ -533,6 +567,29 @@ impl Foreign for XdmaCore {
             axi_s,
             interrupt_out: find(init, true, "interrupt_out"),
             ltssm: find(init, true, "cfg_ltssm_state"),
+            s_prefix: sp.to_string(),
+            a3mon: gen3.then(|| {
+                let b = cfg_bridge.as_ref().expect("bridge cfg");
+                axipcie3::chk::Monitor::new(axipcie3::chk::MonCfg {
+                    data_bytes: beat,
+                    period_ps: 1_000_000_000 / cfg_khz,
+                    apertures: b.axibars.iter().map(|a| (a.base, a.high)).collect(),
+                })
+            }),
+            a3_seen: 0,
+            a3_edges: 0,
+            last: UserOut::default(),
+            gen3: gen3.then(|| Gen3Ports {
+                req: need(init, false, "intx_msi_request"),
+                grant: need(init, true, "intx_msi_grant"),
+                vec: need(init, false, "msi_vector_num"),
+                msix_int: find(init, false, "cfg_interrupt_msix_int"),
+                msix_addr: find(init, false, "cfg_interrupt_msix_address"),
+                msix_data: find(init, false, "cfg_interrupt_msix_data"),
+                msix_sent: find(init, true, "cfg_interrupt_msix_sent"),
+                msix_fail: find(init, true, "cfg_interrupt_msix_fail"),
+                msix_mask: find(init, true, "cfg_interrupt_msix_mask"),
+            }),
             ctl_aresetn: find(init, true, "axi_ctl_aresetn"),
             mgmt: find(init, false, "cfg_mgmt_read").map(|_| MgmtPorts {
                 addr: need(init, false, "cfg_mgmt_addr"),
@@ -603,7 +660,18 @@ impl Foreign for XdmaCore {
         }
         if let Some(p) = &self.axi_s {
             for (i, n) in [(p.awvalid, "awvalid"), (p.wvalid, "wvalid"), (p.arvalid, "arvalid"), (p.bready, "bready"), (p.rready, "rready")] {
-                add(i, &format!("s_axib_{n}"));
+                add(i, &format!("{}_{n}", self.s_prefix));
+            }
+        }
+        if let Some(g) = &self.gen3 {
+            add(g.req, "intx_msi_request");
+            if let Some(i) = g.msix_int {
+                add(i, "cfg_interrupt_msix_int");
+            }
+        }
+        if let Some(p) = &self.byp {
+            for (i, n) in [(p.awready, "awready"), (p.wready, "wready"), (p.bvalid, "bvalid"), (p.arready, "arready"), (p.rvalid, "rvalid")] {
+                add(i, &format!("m_axi_{n}"));
             }
         }
         let w = Wiring { ctl };
@@ -703,9 +771,29 @@ impl Foreign for XdmaCore {
                 be: io.input_u64(p.be) as u8 & 0xf,
             };
         }
+        if let Some(g) = &self.gen3 {
+            u.intx_msi_req = io.input_u64(g.req) & 1 != 0;
+            u.msi_vector = io.input_u64(g.vec) as u8 & 0x1f;
+            u.msix_int = g.msix_int.is_some_and(|i| io.input_u64(i) & 1 != 0);
+            u.msix_addr = g.msix_addr.map_or(0, |i| io.input_u64(i));
+            u.msix_data = g.msix_data.map_or(0, |i| io.input_u64(i) as u32);
+        }
         u.h2c_byp = rd_dsc(&self.h2c_dsc);
         u.c2h_byp = rd_dsc(&self.c2h_dsc);
+        if self.a3mon.is_some() {
+            let snap = self.a3_snap(io.time(), &u);
+            if let Some(m) = self.a3mon.as_mut() {
+                m.step(&snap);
+                self.a3_edges += 1;
+                while self.a3_seen < m.violations.len() {
+                    let v = &m.violations[self.a3_seen];
+                    io.print(&format!("A3: VIOLATION {} t={} ps: {}\n", v.rule.info().id, v.t_ps, v.msg));
+                    self.a3_seen += 1;
+                }
+            }
+        }
         let out = self.dev.tick(&u);
+        self.last = out.clone();
         self.drive(io, &out);
         for l in &out.log {
             io.print(&format!("{l}\n"));
@@ -715,6 +803,9 @@ impl Foreign for XdmaCore {
             io.fatal(&format!("{f} (instance {})", self.instance));
         } else if let Some(pass) = out.done {
             self.stopped = true;
+            if let Some(m) = &self.a3mon {
+                io.print(&format!("A3: {} ({} axi_aclk edges monitored, {} violations)\n", if m.violations.is_empty() { "PASS" } else { "FAIL" }, self.a3_edges, m.violations.len()));
+            }
             if pass {
                 io.finish();
             } else {
@@ -725,17 +816,109 @@ impl Foreign for XdmaCore {
 }
 
 impl XdmaCore {
+    /// One PG194 monitor snapshot: what the user drove into this edge (`u`) and what the core drove at the previous one.
+    fn a3_snap(&self, t_ps: u64, u: &UserIn) -> axipcie3::chk::Snap {
+        use axipcie3::chk::{Ctl, MPort, SPort, Snap};
+        let l = &self.last;
+        let m = &l.bypass;
+        let mp = MPort {
+            aw_valid: m.aw.is_some(),
+            aw_ready: u.bypass.aw_ready,
+            aw_addr: m.aw.as_ref().map_or(0, |a| a.addr),
+            aw_len: m.aw.as_ref().map_or(0, |a| a.len),
+            aw_size: m.aw.as_ref().map_or(0, |a| a.size),
+            aw_burst: m.aw.as_ref().map_or(0, |a| a.burst),
+            w_valid: m.w.is_some(),
+            w_ready: u.bypass.w_ready,
+            w_strb: m.w.as_ref().map_or(0, |w| w.strb),
+            w_last: m.w.as_ref().is_some_and(|w| w.last),
+            ar_valid: m.ar.is_some(),
+            ar_ready: u.bypass.ar_ready,
+            ar_addr: m.ar.as_ref().map_or(0, |a| a.addr),
+            ar_len: m.ar.as_ref().map_or(0, |a| a.len),
+            ar_size: m.ar.as_ref().map_or(0, |a| a.size),
+            ar_burst: m.ar.as_ref().map_or(0, |a| a.burst),
+        };
+        let (si, so) = (&u.axi_s, &l.axi_s);
+        let sp = SPort {
+            aw_valid: si.aw_valid,
+            aw_ready: so.aw_ready,
+            aw_addr: si.aw_addr,
+            aw_len: si.aw_len,
+            aw_burst: si.aw_burst,
+            w_valid: si.w_valid,
+            w_ready: so.w_ready,
+            w_last: si.w_last,
+            b_valid: so.b_valid,
+            b_ready: si.b_ready,
+            b_resp: so.b_resp,
+            ar_valid: si.ar_valid,
+            ar_ready: so.ar_ready,
+            ar_addr: si.ar_addr,
+            ar_len: si.ar_len,
+            ar_burst: si.ar_burst,
+            r_valid: so.r_valid,
+            r_ready: si.r_ready,
+            r_resp: so.r_resp,
+            r_last: so.r_last,
+        };
+        let (ci, co) = (&u.lite_s, &l.lite_s);
+        let ctl = Ctl {
+            aw_valid: ci.aw_valid,
+            aw_ready: co.aw_ready,
+            aw_addr: ci.aw_addr,
+            w_valid: ci.w_valid,
+            w_ready: co.w_ready,
+            w_data: ci.w_data,
+            ar_valid: ci.ar_valid,
+            ar_ready: co.ar_ready,
+            ar_addr: ci.ar_addr,
+            r_valid: co.r_valid,
+            r_ready: ci.r_ready,
+            r_data: co.r_data,
+        };
+        Snap {
+            t_ps,
+            sys_rst_n: u.sys_reset_n,
+            axi_aresetn: l.aresetn,
+            axi_ctl_aresetn: l.ctl_aresetn,
+            m: mp,
+            s: sp,
+            ctl,
+            interrupt_out: l.interrupt_out,
+            intx_msi_request: u.intx_msi_req,
+            intx_msi_grant: l.intx_msi_grant,
+            msi_enable: l.msi_enable,
+            msi_vector_num: u.msi_vector,
+            msi_vector_width: l.msi_vector_width,
+            msix_enable: l.msix_enable,
+            msix_int: u.msix_int,
+            msix_sent: l.msix_sent,
+            msix_fail: l.msix_fail,
+        }
+    }
+
     fn drive(&mut self, io: &mut Io<'_>, o: &UserOut) {
         let beat = self.beat;
         self.lnk = o.lnk_up;
-        io.set_output(self.lnk_up, u64::from(o.lnk_up));
+        if let Some(p) = self.lnk_up {
+            io.set_output(p, u64::from(o.lnk_up));
+        }
         io.set_output(self.aresetn, u64::from(o.aresetn));
         if let Some(p) = &self.mgmt {
             io.set_output(p.rdata, u64::from(o.mgmt_rdata));
             io.set_output(p.done, u64::from(o.mgmt_done));
         }
         if let Some(p) = self.ctl_aresetn {
-            io.set_output(p, u64::from(o.aresetn));
+            io.set_output(p, u64::from(if self.gen3.is_some() { o.ctl_aresetn } else { o.aresetn }));
+        }
+        if let Some(g) = &self.gen3 {
+            io.set_output(g.grant, u64::from(o.intx_msi_grant));
+            for (p, v) in [(g.msix_sent, o.msix_sent), (g.msix_fail, o.msix_fail), (g.msix_mask, o.msix_mask)] {
+                if let Some(p) = p {
+                    io.set_output(p, u64::from(v));
+                }
+            }
         }
         if let Some(p) = self.ltssm {
             // L0 is 6'h10 in the UltraScale+ block's LTSSM encoding ([I])

@@ -44,10 +44,8 @@ fn every_rule_has_negative_at_limit_and_exact_tests() {
     for f in ["rules_cfg.rs", "rules_pwr.rs", "rules_link.rs", "rules_misc.rs"] {
         let src = std::fs::read_to_string(dir.join(f)).unwrap();
         for l in src.lines() {
-            if let Some(rest) = l.trim().strip_prefix("fn ") {
-                if let Some(n) = rest.split('(').next() {
-                    names.push(n.to_string());
-                }
+            if let Some(n) = l.trim().strip_prefix("fn ").and_then(|rest| rest.split('(').next()) {
+                names.push(n.to_string());
             }
         }
     }

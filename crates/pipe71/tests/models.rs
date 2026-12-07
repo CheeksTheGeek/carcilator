@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The PHY model and the scripted MAC against the checker, every mode: clean runs report nothing, and each single PHY or MAC fault is reported by exactly its own rule.
-#![allow(clippy::field_reassign_with_default, clippy::identity_op)]
+#![allow(clippy::field_reassign_with_default, clippy::identity_op, clippy::type_complexity)]
 mod common;
 use pipe71::checker::{Cfg, Checker};
 use pipe71::mac::{MacFault, MacModel, Op};
@@ -275,7 +275,7 @@ fn with_pauses(ops: Vec<Op>, r: &mut Rng) -> Vec<Op> {
     for op in ops {
         let wait = matches!(op, Op::Wait(_));
         out.push(op);
-        if !wait && r.next() % 3 == 0 {
+        if !wait && r.next().is_multiple_of(3) {
             out.push(Op::Wait(r.range(1, 6)));
         }
     }

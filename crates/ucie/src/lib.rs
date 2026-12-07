@@ -9,6 +9,7 @@
 // The models index several per-lane arrays by the lane number and write the specification's modulo arithmetic the way the text does.
 #![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::assign_op_pattern)]
 
+pub mod ckrepair;
 pub mod lane;
 pub mod link;
 pub mod mb;

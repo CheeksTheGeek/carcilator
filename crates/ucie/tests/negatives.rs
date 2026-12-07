@@ -6,6 +6,7 @@
 mod common;
 use common::*;
 use ucie::chk::Checker;
+use ucie::ckrepair::{self, ClockTrace};
 use ucie::d2d::{self, Adapter, F2Flt};
 use ucie::ifc::{self, IfcChecker, Kind, Sample};
 use ucie::lane;
@@ -16,6 +17,14 @@ use ucie::pins::{Dir, Geometry, Level};
 use ucie::rules::Rule;
 use ucie::sb;
 use ucie::seq_table::*;
+
+fn ckr_runs() -> [[u32; 4]; 4] {
+    let mut r = [[0u32; 4]; 4];
+    for (i, row) in r.iter_mut().enumerate() {
+        row[i] = ckrepair::ITERS;
+    }
+    r
+}
 
 fn oor() -> u64 {
     sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, 0x91, 0, 0, None)
@@ -529,6 +538,44 @@ fn case(r: Rule) -> Vec<&'static str> {
             a.rlt_inject_bad = true;
             b.flt_rlt = Some(d2d::RltFlt::NoLog);
             run_with(a, b, (0x30, 0x30), true).ids
+        }
+        Rule::CrPattern => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.driven[2].0 = vec![ckrepair::Pin::Rdck, ckrepair::Pin::Ckn];
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrDetect => {
+            let r = ckr_runs();
+            let mut logged = ClockTrace::conforming(r).logged;
+            logged[0].0[3] = true;
+            ckrepair::check_clock(&ClockTrace::acting_on(r, logged)).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrPlan => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.trainerror = true;
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrRemap => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.remap = ckrepair::derive_remap(Some(ckrepair::Pin::Ckp));
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrCheck => {
+            let mut r = ckr_runs();
+            r[1] = [0; 4];
+            let mut t = ClockTrace::conforming(r);
+            t.checks[1].2 = false;
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrValPattern => {
+            let mut t = ckrepair::ValidTrace::conforming((ckrepair::ITERS, 0), (0, ckrepair::ITERS));
+            t.tvld_round = (true, true, ckrepair::ITERS);
+            ckrepair::check_valid(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrValDecide => {
+            let mut t = ckrepair::ValidTrace::conforming((0, 0), (0, ckrepair::ITERS));
+            t.check = None;
+            ckrepair::check_valid(&t).iter().map(|r| r.id()).collect()
         }
         Rule::NoFormat => nofmt_run(2, 3, true, 6 * 8 * MS).0,
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),

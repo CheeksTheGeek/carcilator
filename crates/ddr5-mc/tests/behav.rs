@@ -485,3 +485,28 @@ fn the_open_time_guard_closes_a_busy_row_at_the_first_legal_clock() {
     assert_eq!(pre, (act + 2 * p.trefi1).max(last_wr + p.wl + 8 + p.nwr), "the guard waits for the write recovery of the last write, no longer");
     assert!(rig.device_rules().is_empty() && rig.dfi_rules().is_empty());
 }
+
+#[test]
+fn the_open_time_guard_waits_for_the_write_recovery_of_a_late_write_with_nothing_queued() {
+    // one row hit arrives just before the limit and is the last request: the queue is empty when the guard fires, so only the guard (not the conflict
+    // precharge) can close the row, and it must wait for exactly that write's recovery
+    let spec = Spec { fault: Fault::RefSkip { after: 0 }, ..Spec::default() };
+    let mut rig = init_rig(&spec);
+    let p = params(&spec, &rig);
+    rig.mc.submit(Request { id: 1, write: true, bg: 1, ba: 1, row: 3, col: 0, data: [1; 16] }).unwrap();
+    while rig.cmd_log.is_empty() || !rig.cmd_log.iter().any(|&(_, w)| matches!(decode_first(w), First::Act { .. })) {
+        rig.step();
+    }
+    let act = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::Act { .. })).unwrap().0;
+    while (rig.steps as i64) * 2 < act + 2 * p.trefi1 - 40 {
+        rig.step();
+    }
+    rig.mc.submit(Request { id: 2, write: true, bg: 1, ba: 1, row: 3, col: 16, data: [2; 16] }).unwrap();
+    for _ in 0..400 {
+        rig.step();
+    }
+    let pre = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::PrePb { .. })).unwrap().0;
+    let last_wr = rig.cmd_log.iter().filter(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).last().unwrap().0;
+    assert!(last_wr > act + 2 * p.trefi1 - 100 && last_wr < act + 2 * p.trefi1, "the late write goes out before the limit: {last_wr}");
+    assert_eq!(pre, last_wr + p.wl + 8 + p.nwr);
+}

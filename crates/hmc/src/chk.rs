@@ -461,10 +461,7 @@ impl Checker {
         }
         let stress = self.cfg.stress_invalid && d == H2C;
         let kind = info.map(|c| c.kind);
-        let ok_dir = match (d, kind) {
-            (H2C, Some(Kind::Request | Kind::Flow)) | (C2H, Some(Kind::Response | Kind::Flow)) => true,
-            _ => false,
-        } && info.is_some_and(|c| c.since <= if self.cfg.rev == Rev::V1_1 { 1 } else { 2 });
+        let ok_dir = matches!((d, kind), (H2C, Some(Kind::Request | Kind::Flow)) | (C2H, Some(Kind::Response | Kind::Flow))) && info.is_some_and(|c| c.since <= if self.cfg.rev == Rev::V1_1 { 1 } else { 2 });
         if !ok_dir && !stress {
             self.v(Rule::PkCmdDir, t, format!("command {:#x} in direction {d}", p.cmd()));
         }
@@ -600,7 +597,7 @@ impl Checker {
 
     fn rrp_check(&mut self, t: u64, d: usize, p: &Packet) {
         let opp = &self.s[1 - d].frps_seen;
-        let from = self.s[d].rrp_idx.map(|i| i).unwrap_or(0);
+        let from = self.s[d].rrp_idx.unwrap_or(0);
         let r = p.rrp();
         if r == 0 && self.s[d].rrp_idx.is_none() {
             return;
@@ -652,7 +649,7 @@ impl Checker {
         // FC3 upper bound: the credit the host holds the cube to
         if d == H2C {
             let credit = self.s[C2H].granted_by_me as i64 - self.s[C2H].consumed as i64;
-            if credit > lim("max_tokens", 1023) as i64 {
+            if credit > lim("max_tokens", 1023) {
                 self.v(Rule::FcInit, t, format!("host credit {credit} exceeds 1023 tokens"));
             }
         }

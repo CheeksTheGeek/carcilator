@@ -341,7 +341,7 @@ impl LinkEnd {
                 }
                 self.cur.extend(p.to_flits());
                 self.stat_replayed += 1;
-                self.mode = if i + 1 < self.saved.len() { Mode::LinkRetryFlit(i + 1) } else if self.pending_start { Mode::Normal } else { Mode::Normal };
+                self.mode = if i + 1 < self.saved.len() { Mode::LinkRetryFlit(i + 1) } else { Mode::Normal };
                 return self.cur.pop_front().unwrap();
             }
             Mode::Normal => {}

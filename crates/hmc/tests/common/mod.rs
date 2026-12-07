@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Test bench: a host and a cube connected back to back through a one-clock wire, with the checker watching both transmitters.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::needless_range_loop, clippy::collapsible_if)]
 
 use hmc::chk::{C2H, ChkCfg, Checker, H2C, Pin};
 use hmc::cube::{Cube, CubeCfg};

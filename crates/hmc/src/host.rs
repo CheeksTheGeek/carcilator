@@ -115,7 +115,7 @@ impl Host {
     fn addr(&mut self) -> u64 {
         let a = self.pool[self.rng.below(self.pool.len())];
         // a random 16-byte start inside the block keeps wrap-around in play
-        a ^ (((self.rng.next() & 0xF0) as u64) & !15 & (self.cfg.block.bytes() - 1))
+        a ^ ((self.rng.next() & 0xF0) & !15 & (self.cfg.block.bytes() - 1))
     }
 
     fn payload(&mut self, n: usize) -> Vec<u8> {

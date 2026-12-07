@@ -8,7 +8,7 @@
 //! * `cube`, `host`: a cube (link slave + vault execution + link master) and a host (tags, tokens, traffic).
 //! * `chk`: the rule checker; `rules`: the cited rule catalogue; `rules_since`: the revision history of each rule.
 
-#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::too_many_arguments)]
+#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::too_many_arguments, clippy::should_implement_trait)]
 
 pub mod addr;
 pub mod atomic;

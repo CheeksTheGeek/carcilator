@@ -243,8 +243,7 @@ impl Cube {
         }
         self.handle(p);
         self.mode_busy = false;
-        let r = self.pending.drain(..).next().map(|(_, r)| r);
-        r
+        self.pending.drain(..).next().map(|(_, r)| r)
     }
 
     fn apply_link_regs(&mut self) {

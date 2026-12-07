@@ -1,0 +1,600 @@
+{
+ "source": "PG353-Versal-Soft-DDR4-Memory-Controller.txt",
+ "ports": [
+  {
+   "port": "app_addr",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_cmd[2:0]",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_autoprecharge",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_en",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_rdy",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_hi_pri",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_rd_data",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_rd_data_end",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_rd_data_valid",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_wdf_data",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_wdf_end",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_wdf_mask",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_wdf_rdy",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_wdf_wren",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_ref_req",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_ref_ack",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_zq_req",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "app_zq_ack",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "ui_clk",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "init_calib_complete",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "ui_clk_sync_rst",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "dbg_clk",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "sl_iport0",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "sl_oport0",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "ddr4_app_correct_en_i",
+   "width": "",
+   "dir": "I",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "LMB_UE",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "LMB_CE",
+   "width": "",
+   "dir": "O",
+   "table": 15,
+   "interface": "native"
+  },
+  {
+   "port": "ui_clk",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "ui_clk_sync_rst",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "aresetn",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awid",
+   "width": "C_S_AXI_ID_WIDTH",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awaddr",
+   "width": "C_S_AXI_ADDR_WIDTH",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awlen",
+   "width": "8",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awsize",
+   "width": "3",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awburst",
+   "width": "2",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awlock",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awcache",
+   "width": "4",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awprot",
+   "width": "3",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awqos",
+   "width": "4",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_awready",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_wdata",
+   "width": "C_S_AXI_DATA_WIDTH",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_wstrb",
+   "width": "C_S_AXI_DATA_WIDTH/8",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_wlast",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_wvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_wready",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_bid",
+   "width": "C_S_AXI_ID_WIDTH",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_bresp",
+   "width": "2",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_bvalid",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_bready",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arid",
+   "width": "C_S_AXI_ID_WIDTH",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_araddr",
+   "width": "C_S_AXI_ADDR_WIDTH",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arlen",
+   "width": "8",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arsize",
+   "width": "3",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arburst",
+   "width": "2",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arlock",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arcache",
+   "width": "4",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arprot",
+   "width": "3",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arqos",
+   "width": "4",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_arready",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rid",
+   "width": "C_S_AXI_ID_WIDTH",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rdata",
+   "width": "C_S_AXI_DATA_WIDTH",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rresp",
+   "width": "2",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rlast",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rvalid",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_rready",
+   "width": "1",
+   "dir": "I",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "dbg_clk",
+   "width": "1",
+   "dir": "O",
+   "table": 32,
+   "interface": "axi4"
+  },
+  {
+   "port": "s_axi_ctrl_awaddr",
+   "width": "C_S_AXI_CTRL_ADDR_WIDTH",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_awvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_awready",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_wdata",
+   "width": "C_S_AXI_CTRL_DATA_WIDTH",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_wvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_wready",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_bvalid",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_bresp",
+   "width": "2",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_bready",
+   "width": "1",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_araddr",
+   "width": "C_S_AXI_CTRL_ADDR_WIDTH",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_arvalid",
+   "width": "1",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_arready",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_rdata",
+   "width": "C_S_AXI_CTRL_DATA_WIDTH",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_rresp",
+   "width": "2",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_rvalid",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "s_axi_ctrl_rready",
+   "width": "1",
+   "dir": "I",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  },
+  {
+   "port": "interrupt",
+   "width": "1",
+   "dir": "O",
+   "table": 34,
+   "interface": "axi4lite-ecc"
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "source": "PG313-Versal-NoC-and-Integrated-Memory-Controller.txt",
+ "ports": [
+  {
+   "port": "ref_req_*",
+   "width": "",
+   "dir": "input",
+   "table": 14,
+   "interface": "user-refresh"
+  },
+  {
+   "port": "ref_rank_en_<channel>_<controller>[3:0]",
+   "width": "",
+   "dir": "input",
+   "table": 14,
+   "interface": "user-refresh"
+  },
+  {
+   "port": "ref_ack_<channel>_<controller>[3:0]",
+   "width": "",
+   "dir": "output",
+   "table": 14,
+   "interface": "user-refresh"
+  },
+  {
+   "port": "ref_usr_port_available/cal_done",
+   "width": "",
+   "dir": "output",
+   "table": 14,
+   "interface": "user-refresh"
+  }
+ ]
+}

@@ -1,0 +1,1445 @@
+{
+ "source": "Agilex7-FI-Series-EMIF-IP-UG-683216.txt",
+ "ports": [
+  {
+   "port": "local_reset_req",
+   "dir": "input",
+   "interface": "local_reset_req",
+   "type": "Conduit",
+   "table": 14,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "local_reset_done",
+   "dir": "output",
+   "interface": "local_reset_status",
+   "type": "Conduit",
+   "table": 15,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "pll_ref_clk",
+   "dir": "input",
+   "interface": "pll_ref_clk",
+   "type": "Clock",
+   "table": 16,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "pll_locked",
+   "dir": "output",
+   "interface": "pll_locked",
+   "type": "Conduit",
+   "table": 17,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ac_parity_err",
+   "dir": "output",
+   "interface": "ac_parity_err",
+   "type": "Conduit",
+   "table": 18,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "oct_rzqin",
+   "dir": "input",
+   "interface": "oct",
+   "type": "Conduit",
+   "table": 19,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_ck",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_ck_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_a",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_ba",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_bg",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_cke",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_cs_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_odt",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_reset_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_act_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_par",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_dq",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_dbi_n",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_dqs",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_dqs_n",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mem_alert_n",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 20,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "local_cal_success",
+   "dir": "output",
+   "interface": "status",
+   "type": "Conduit",
+   "table": 21,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "local_cal_fail",
+   "dir": "output",
+   "interface": "status",
+   "type": "Conduit",
+   "table": 21,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_reset_n",
+   "dir": "output",
+   "interface": "afi_reset_n",
+   "type": "Reset",
+   "table": 22,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_clk",
+   "dir": "output",
+   "interface": "afi_clk",
+   "type": "Clock",
+   "table": 23,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_half_clk",
+   "dir": "output",
+   "interface": "afi_half_clk",
+   "type": "Clock",
+   "table": 24,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_cal_success",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_cal_fail",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_cal_req",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rlat",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_wlat",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_addr",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_ba",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_bg",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_cke",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_cs_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_odt",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rst_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_act_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_par",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_dm_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_dqs_burst",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_wdata_valid",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_wdata",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rdata_en_full",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rdata",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rdata_valid",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_rrank",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "afi_wrank",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 25,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "emif_usr_reset_n",
+   "dir": "output",
+   "interface": "emif_usr_reset_n",
+   "type": "Reset",
+   "table": 26,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "emif_usr_clk",
+   "dir": "output",
+   "interface": "emif_usr_clk",
+   "type": "Clock",
+   "table": 27,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_ready",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_read",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_write",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_address",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_readdata",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_writedata",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_burstcount",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_byteenable",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_beginbursttransfer",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_readdatavalid",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 28,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "amm_early_ready",
+   "dir": "output",
+   "interface": "ctrl_amm_aux",
+   "type": "Conduit",
+   "table": 29,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_auto_precharge_req",
+   "dir": "input",
+   "interface": "ctrl_auto_precharge",
+   "type": "Conduit",
+   "table": 30,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_user_priority_hi",
+   "dir": "input",
+   "interface": "ctrl_user_priority",
+   "type": "Conduit",
+   "table": 31,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_user_interrupt",
+   "dir": "output",
+   "interface": "ctrl_ecc_user_interrupt",
+   "type": "Conduit",
+   "table": 32,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_readdataerror",
+   "dir": "output",
+   "interface": "ctrl_ecc_readdataerror",
+   "type": "Conduit",
+   "table": 33,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_intr",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_sbe_error",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_dbe_error",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_corr_dropped",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_sbe_count",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_dbe_count",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_corr_dropped_count",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_err_addr",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "ctrl_ecc_sts_corr_dropped_addr",
+   "dir": "output",
+   "interface": "ctrl_ecc_status",
+   "type": "Conduit",
+   "table": 34,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_waitrequest",
+   "dir": "output",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_read",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_write",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_address",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_readdata",
+   "dir": "output",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_writedata",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_burstcount",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_beginbursttransfer",
+   "dir": "input",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "mmr_slave_readdatavalid",
+   "dir": "output",
+   "interface": "ctrl_mmr_slave",
+   "type": "Avalon",
+   "table": 35,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "hps_to_emif",
+   "dir": "input",
+   "interface": "hps_emif",
+   "type": "Conduit",
+   "table": 36,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "emif_to_hps",
+   "dir": "output",
+   "interface": "hps_emif",
+   "type": "Conduit",
+   "table": 36,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "hps_to_emif_gp",
+   "dir": "input",
+   "interface": "hps_emif",
+   "type": "Conduit",
+   "table": 36,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "emif_to_hps_gp",
+   "dir": "output",
+   "interface": "hps_emif",
+   "type": "Conduit",
+   "table": 36,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_read",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_write",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_address",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_wdata",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_rdata",
+   "dir": "input",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_seq_param_tbl",
+   "dir": "input",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 37,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "calbus_clk",
+   "dir": "output",
+   "interface": "emif_calbus_clk",
+   "type": "Clock",
+   "table": 38,
+   "memory": "DDR4",
+   "section": "4.1.1"
+  },
+  {
+   "port": "local_reset_req",
+   "dir": "input",
+   "interface": "local_reset_req",
+   "type": "Conduit",
+   "table": 40,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "local_reset_done",
+   "dir": "output",
+   "interface": "local_reset_status",
+   "type": "Conduit",
+   "table": 41,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "pll_ref_clk",
+   "dir": "input",
+   "interface": "pll_ref_clk",
+   "type": "Clock",
+   "table": 42,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "pll_locked",
+   "dir": "output",
+   "interface": "pll_locked",
+   "type": "Conduit",
+   "table": 43,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "oct_rzqin",
+   "dir": "input",
+   "interface": "oct",
+   "type": "Conduit",
+   "table": 44,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_ck",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_ck_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dka",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dka_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dkb",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dkb_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_a",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_reset_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_lda_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_ldb_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_rwa_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_rwb_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_lbk0_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_lbk1_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_cfg_n",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_ap",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_ainv",
+   "dir": "output",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dqa",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dqb",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dinva",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_dinvb",
+   "dir": "inout",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_qka",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_qka_n",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_qkb",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_qkb_n",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "mem_pe_n",
+   "dir": "input",
+   "interface": "mem",
+   "type": "Conduit",
+   "table": 45,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "local_cal_success",
+   "dir": "output",
+   "interface": "status",
+   "type": "Conduit",
+   "table": 46,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "local_cal_fail",
+   "dir": "output",
+   "interface": "status",
+   "type": "Conduit",
+   "table": 46,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_reset_n",
+   "dir": "output",
+   "interface": "afi_reset_n",
+   "type": "Reset",
+   "table": 47,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_clk",
+   "dir": "output",
+   "interface": "afi_clk",
+   "type": "Clock",
+   "table": 48,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_half_clk",
+   "dir": "output",
+   "interface": "afi_half_clk",
+   "type": "Clock",
+   "table": 49,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_ld_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_rw_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_lbk0_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_lbk1_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_cfg_n",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_ap",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_ainv",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_rdata_dinv",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_wdata_dinv",
+   "dir": "input",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "afi_pe_n",
+   "dir": "output",
+   "interface": "afi",
+   "type": "Conduit",
+   "table": 50,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "emif_usr_reset_n",
+   "dir": "output",
+   "interface": "emif_usr_reset_n",
+   "type": "Reset",
+   "table": 51,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "emif_usr_clk",
+   "dir": "output",
+   "interface": "emif_usr_clk",
+   "type": "Clock",
+   "table": 52,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_ready",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_read",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_write",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_address",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_readdata",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_writedata",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_burstcount",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_beginbursttransfer",
+   "dir": "input",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "amm_readdatavalid",
+   "dir": "output",
+   "interface": "ctrl_amm",
+   "type": "Avalon",
+   "table": 53,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_read",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_write",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_address",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_wdata",
+   "dir": "output",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_rdata",
+   "dir": "input",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_seq_param_tbl",
+   "dir": "input",
+   "interface": "emif_calbus",
+   "type": "Conduit",
+   "table": 54,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  },
+  {
+   "port": "calbus_clk",
+   "dir": "output",
+   "interface": "emif_calbus_clk",
+   "type": "Clock",
+   "table": 55,
+   "memory": "QDR-IV",
+   "section": "4.1.2"
+  }
+ ]
+}

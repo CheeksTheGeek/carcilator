@@ -166,6 +166,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmc"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "lpddr1"
 version = "0.1.0"
 

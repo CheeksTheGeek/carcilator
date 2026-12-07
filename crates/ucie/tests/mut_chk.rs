@@ -1479,3 +1479,24 @@ fn the_adapter_test_status_register_is_not_judged() {
         assert!(r.read(0, false, 0x10_0000 + d2d::CI_TEST_STATUS, v).is_empty(), "value {v:08x}");
     }
 }
+
+/// 7.1.2.2 / UC-RG: the mailbox Data / Status registers of the Link DVSEC are driven by the hardware while a mailbox access is in flight (the trigger was written and the access has not
+/// completed): a read then has no value the checker can predict. After the trigger write (access due), after the access went out (tag 24 outstanding): not judged; with no mailbox
+/// access at all the same reads are judged against the register file (`chk.rs:1686`).
+#[test]
+fn the_mailbox_registers_are_not_judged_while_an_access_is_in_flight() {
+    let weird = 0xdead_0001u32;
+    // no mailbox access: judged
+    let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+    assert!(!r.read(0, true, d2d::MBX_DATA_LOW, weird).is_empty(), "no access: the value is wrong");
+    // trigger written: the access is due
+    let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+    r.write(0, true, d2d::MBX_CONTROL, 1);
+    assert!(r.read(0, true, d2d::MBX_DATA_LOW, weird).is_empty(), "access due");
+    // the access went out with its tag
+    let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+    r.write(0, true, d2d::MBX_CONTROL, 1);
+    r.tx[0].push(sb::reg_req_hdr(sb::OP_MEM_RD32, sb::SRC_ADAPTER, 24, 0, 0, None), None);
+    r.ticks(1500);
+    assert!(r.read(0, true, d2d::MBX_STATUS, weird).is_empty(), "access outstanding");
+}

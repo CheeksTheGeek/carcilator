@@ -59,6 +59,7 @@ fn param_of(r: Rule) -> &'static str {
         Tdqsl => "NV-DDR2/3 tDQSL (abs)",
         TdsDq => "NV-DDR2/3 tDS_relaxed (no training)",
         TdhDq => "NV-DDR2/3 tDH_relaxed (no training)",
+        DqWin => "NV-DDR2/3 tDS+tDH (with training)",
         Twpst => "NV-DDR2/3 tWPST",
         Twpsth => "NV-DDR2/3 tWPSTH",
         Tdbs => "NV-DDR2/3 tDBS",

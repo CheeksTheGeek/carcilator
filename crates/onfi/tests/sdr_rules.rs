@@ -363,6 +363,7 @@ const IN_DDR_FILES: &[Rule] = &[
     Rule::Tdqsl,
     Rule::TdsDq,
     Rule::TdhDq,
+    Rule::DqWin,
     Rule::Twpre,
     Rule::Twpst,
     Rule::Twpsth,

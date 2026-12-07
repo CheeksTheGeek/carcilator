@@ -64,6 +64,7 @@ rule_enum! {
         Twpst => ("ONFI-D7", "ONFI 5.2 Table 4-75 (tWPST)", "DQS held low less than tWPST after the last data edge before the burst ends"),
         Twpsth => ("ONFI-D8", "ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3", "a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst"),
         Tdbs => ("ONFI-D9", "ONFI 5.2 Table 4-70 (tDBS)", "DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst"),
+        DqWin => ("ONFI-D10", "ONFI 5.2 Table 4-77 tDS+tDH (with training), modes 13..15; tDIVW1 (DQ Rx mask), modes 16..22: read as the DQ-stable window around a DQS edge, defined here", "the DQ-stable window around a DQS edge of a data input burst (last DQ change before the edge to the first one after it) is below tDS+tDH (modes 13..15) / tDIVW1 (modes 16..22)"),
         Tdqsd => ("ONFI-V8", "ONFI 5.2 Table 4-79 (tDQSD)", "the target drives DQS outside tDQSD (min..max) after RE_n fell"),
         Tck => ("ONFI-N1", "ONFI 5.2 Table 4-74 (tCK(abs) = tCK(avg) + tJIT(per))", "CLK rising-to-rising period outside tCK(abs) (NV-DDR)"),
         Tckh => ("ONFI-N2", "ONFI 5.2 Table 4-74 (tCKH(abs))", "CLK high pulse outside tCKH(abs) (NV-DDR)"),

@@ -11,13 +11,14 @@
 //    1 ONFI-S5 tWP     2 ONFI-S6 tWH     3 ONFI-S7 tWC     4 ONFI-S1 tCLS    5 ONFI-S3 tALS   6 ONFI-S2 tCLH   7 ONFI-S4 tALH
 //    8 ONFI-S8 tDS     9 ONFI-S9 tDH    10 ONFI-C6 tCS    11 ONFI-C4 tCEH   12 ONFI-C5 tCH   13 ONFI-S10 tRP  14 ONFI-S11 tREH
 //   15 ONFI-S12 tRC   16 ONFI-C8 tWHR   17 ONFI-C10 tRR  18 ONFI-C11 tRHW  19 ONFI-C7 tADL  20 ONFI-C2 tWB   21 ONFI-C3 tWW
-//   22 ONFI-C13 tITC  23 ONFI-C1 (a command while R/B_n is low)   24 ONFI-C9 tCCS
+//   22 ONFI-C13 tITC  23 ONFI-C1 (a command while R/B_n is low, in the power-up interface)   24 ONFI-C9 tCCS
+//   53 ONFI-C1 again, in the selected interface (NV-DDR, NV-DDR2, NV-DDR3, any SDR mode)
 // NV-DDR2 / NV-DDR3 only: 30 ONFI-D2 tDQSH  31 ONFI-D3 tDQSL  32 ONFI-D4 tDS  33 ONFI-D5 tDH  34 ONFI-D6 tWPRE  35 ONFI-D7 tWPST
-//   36 ONFI-D8 tWPSTH  37 ONFI-D9 tDBS  52 ONFI-D1 tDSC(abs) (the first DQS cycle of a data input burst one ps below tDSC(avg) + tJITper(DQS) min)
+//   36 ONFI-D8 tWPSTH  37 ONFI-D9 tDBS  54 ONFI-D10 (modes 13..22: the DQ window around the first DQS edge one ps below tDS+tDH / tDIVW1)  52 ONFI-D1 tDSC(abs) (the first DQS cycle of a data input burst one ps below tDSC(avg) + tJITper(DQS) min)
 // NV-DDR only (IFACE = 1): 40 ONFI-N1 tCK  41 ONFI-N2 tCKH  42 ONFI-N3 tCKL  43 ONFI-N4 W/R_n setup  44 ONFI-N5 W/R_n hold
-//   45 ONFI-N6 tCAD (needs -G NV_PER=24000 in mode 2: 1 ns short, both clock edges stay on the 500 ps wake grid)  46 ONFI-N7 tDQSS  47 ONFI-N8 tDSS
-//   48 ONFI-N9 tDSH  49 ONFI-N10 tWRCK (500 ps short: the target's DQS drive follows W/R_n by tDQSD exactly only on the wake grid)
-//   50 ONFI-N11 tCKWR (modes 3..5 only: in the slow modes the target also loses the last DQS edge, a documented ONFI-V10 shadow)
+//   45 ONFI-N6 tCAD (needs -G NV_PER=24999 in mode 2: consecutive cycles one clock = 1 ps below tCADf apart)  46 ONFI-N7 tDQSS  47 ONFI-N8 tDSS
+//   48 ONFI-N9 tDSH  49 ONFI-N10 tWRCK (1 ps short)
+//   50 ONFI-N11 tCKWR (every mode; the early W/R_n also cuts the last DQS edge off, which the checker does not blame the target for)
 //   51 ONFI-N12 (a reserved bus state: ALE rises after the first data output edge)
 `timescale 1ps/1ps
 
@@ -504,7 +505,7 @@ module onfi_host #(
   // data input burst of nb bytes (even): DQS low tWPRE before the first rising edge, one byte per DQS edge (tDQSH = tDQSL = tDSC / 2,
   // DQ set up tDS before and held tDH after its edge), DQS left low (postamble) for the next cycle to return it
   task automatic din_burst(input int nb);
-    longint per, hi, lo, r0, e, pe, ds, dh, pre, td, pf, bse, hj;
+    longint per, hi, lo, r0, e, pe, ds, dh, pre, td, pf, bse, hj, pb, sh, lg, e0, w10;
     int j, cyc;
     if (ifc == 1) begin
       din_burst_nv(nb);
@@ -518,8 +519,17 @@ module onfi_host #(
     if (m >= 13) begin ds = per / 4; dh = per / 4; end                             // no tDS / tDH in modes 13..22: DQ changes in the middle of the data eye
     pf = per + d_jit(m) * (-1) - 1;                                                // ONFI-D1: tDSC(abs) min (tDSC(avg) + tJITper(DQS) min) one ps short
     pre = 15000;
+    pb = per;                                                                      // spacing of the DQS cycles
     if (fault == 30) begin hi = (45 * per + 99) / 100 - 1; lo = per - hi; end      // tDQSH(abs) = 0.45 tDSC, one ps short
     if (fault == 31) begin lo = (45 * per + 99) / 100 - 1; hi = per - lo; end      // tDQSL(abs)
+    if (m >= 20 && (fault == 30 || fault == 31)) begin
+      // modes 20..22 limit both pulses to 0.455 .. 0.545 tDSC(avg): the short pulse is one ps below its minimum and the other one at its maximum
+      // (the largest whole ps not above 0.545 tDSC), the cycle is the sum of the two (no pulse also breaks the other maximum)
+      sh = (455 * per + 999) / 1000 - 1;
+      lg = (545 * per) / 1000;
+      if (fault == 30) begin hi = sh; lo = lg; end else begin lo = sh; hi = lg; end
+      pb = hi + lo;
+    end
     if (fault == 32) ds = ds - 1;                                                  // tDS
     if (fault == 34) pre = 14999;                                                  // tWPRE
     if (en > 0) run_to(et[en-1]);
@@ -531,14 +541,18 @@ module onfi_host #(
     e = 0;
     for (j = 0; j < nb; j = j + 1) begin
       cyc = j / 2;
-      bse = r0 + cyc * per;
+      bse = r0 + cyc * pb;
       hj = hi;
       if (fault == 52) begin                                                       // one DQS cycle (the first) of the short period, the others nominal
-        if (cyc >= 1) bse = bse - (per - pf);
+        if (cyc >= 1) bse = bse - (pb - pf);
         if (cyc == 0) hj = pf / 2;
       end
       e = bse + ((j % 2) ? hj : 0);
       td = e - ds;
+      if (fault == 54 && m >= 13) begin                                            // ONFI-D10: the window around the first edge one ps short
+        if (j == 0) begin e0 = e; td = e - w10 / 2; end
+        else if (j == 1) td = e0 - w10 / 2 + (w10 - 1);
+      end
       if (j > 0 && fault == 33) td = pe + dh - 1;                                  // tDH
       run_to(td);
       dq_o = ibuf[j];
@@ -820,8 +834,8 @@ module onfi_host #(
     ok = 1'b0;
     while (!ok) begin
       rd = nv_rise(x);
-      // fault 49: tWRCK 500 ps short (not 1 ps: the target's DQS drive follows W/R_n by tDQSD exactly only on the 500 ps wake grid)
-      fw = rd - wrck + (fault == 49 ? 500 : 0);
+      // fault 49: tWRCK 1 ps short (the testbench wakes the target and the checker at exact times, see tb_onfi.sv)
+      fw = rd - wrck + (fault == 49 ? 1 : 0);
       if (fault != 49) begin
         // W/R_n changes between tCALH after a CLK rise and tCALS before the next one
         ra = nv_t0 + ((fw - nv_t0) / per) * per;
@@ -1026,6 +1040,14 @@ module onfi_host #(
     chk(rbuf[0], 8'h11, 5); chk(rbuf[1], 8'h22, 5); chk(rbuf[2], 8'h33, 5); chk(rbuf[3], 8'h44, 5);
     if (MODE != 0 || IFACE == 1 || IFACE == 2) begin
       select_mode(MODE);
+    end
+    if (fault == 53) begin
+      // a read command latched while the target is busy, in the interface just selected
+      cmd(8'h00); addr(8'h00); addr(8'h00); row_addr(0, 0); cmd(8'h30);
+      idle(2000000);
+      cmd(8'h00);
+      wait_ready();
+      do_reset();
     end
     if (fault == 21) begin
       idle(400000); wp_n = 1'b0; t_wp = $time; idle(1000); wp_n = 1'b1; t_wp = $time; cmd(8'h70); dout(1);

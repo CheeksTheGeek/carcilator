@@ -195,9 +195,9 @@ fn timing_limits_are_the_picosecond_values_of_tables_112_113() {
 #[test]
 fn timing_limits_keep_their_min_typ_max_ordering() {
     // Table 112: min <= typ <= max wherever the table gives more than one column
-    assert!(tm::TRESP3_MIN < tm::TRESP3_TYP && tm::TRESP3_TYP < tm::TRESP3_MAX);
-    assert!(tm::TINIT_TYP < tm::TINIT_MAX && tm::TPRBS_TYP < tm::TPRBS_MAX);
-    assert!(tm::TLRP_MIN < tm::TLRP_MAX && tm::TLRTPRBS_MIN < tm::TLRTPRBS_MAX);
+    const { assert!(tm::TRESP3_MIN < tm::TRESP3_TYP && tm::TRESP3_TYP < tm::TRESP3_MAX) };
+    const { assert!(tm::TINIT_TYP < tm::TINIT_MAX && tm::TPRBS_TYP < tm::TPRBS_MAX) };
+    const { assert!(tm::TLRP_MIN < tm::TLRP_MAX && tm::TLRTPRBS_MIN < tm::TLRTPRBS_MAX) };
 }
 
 #[test]

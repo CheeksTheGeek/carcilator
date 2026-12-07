@@ -11,6 +11,9 @@ The PG194 AXI Bridge family (done first, `docs/design/axipcie3-shell.md`) consum
   (names, directions, interface, table number; widths where the guide writes them). Counts: Agilex 5 DDR4 79 / DDR5 120 / LPDDR4 238 / LPDDR5 242 ports (per-channel
   repetitions included), Agilex 7 M DDR4 62 / DDR5 60 / LPDDR5 77, Agilex 7 F/I DDR4 96 (+ QDR-IV 64), Versal Soft DDR4 85 (Tables 15, 32, 34), Versal NoC DDRMC 4 (Table 14 user refresh).
 
+* `crates/versal-ddr4-ecc` (workspace member): the PG353 ECC control / status register file behind `s_axi_ctrl_*` (Tables 35-50) as a pure model: 9 rules `V4-ECC-1..9` (`versal-ddr4-ecc-rules.md`),
+  12 faults each caught by exactly its rule (`tests/rules.rs`), boundary tests, mutation 156 killed / 7 equivalent (`versal-ddr4-ecc-mutation-report.md`). Not yet wired to a controller: no foreign module, no shell, no E2E.
+
 ## Facts read from the guides (primary source, for the rules)
 
 * **Agilex 5** (UG-817467): the user port is **AXI4** (`s0_axi4_*`, 256-bit data, up to 7-bit ARID/AWID), not Avalon; `s0_axi4_reset_n` (interface `s0_axi4_ctrl_ready`) = calibration complete;

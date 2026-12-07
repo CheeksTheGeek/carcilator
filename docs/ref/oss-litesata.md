@@ -27,4 +27,4 @@ LiteSATA is a SATA *host* whose PHY boundary is a vendor transceiver (GTX / GTH 
 therefore cannot be put at the 10-bit pins of the Carcilator testbench (`rtl/sata_ref/tb_sata.sv`) without a PHY shim that provides the transceiver side (OOB, speed negotiation, the 32-bit
 data path with K flags, the clock domains `sata_tx` / `sata_rx`), and the generated standalone core instantiates the vendor primitives. No such shim was written, so **LiteSATA's RTL has not
 been run against the Rust device model or the SV reference device**, and the checker has not been applied to LiteSATA's output. The result above is the open source design's own verification,
-re-run unmodified, plus a cross-check of two numeric kernels (CRC, scrambler) against independent third-party code; it is not a conformance verdict on LiteSATA.
+re-run unmodified, plus a cross-check of two numeric kernels (CRC, scrambler) against LiteSATA's C reference models (these are adapted from the same specification listing, Appendix A, so this is a transcription cross-check, not an independent derivation); it is not a conformance verdict on LiteSATA.

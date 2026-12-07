@@ -15,7 +15,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use sata::checker::CheckCfg;
 use sata::device::Device;
 use sata::endpoint::{Endpoint, Pins, Tap, CLK_PS};
-use sata::faults::{scenario_with, Scn};
+use sata::faults::{mix_seed, scenario_with, Scn};
 use sata::host::{Cmd, Host};
 use sata::oob::Speed;
 use sata::Ps;
@@ -95,7 +95,7 @@ impl Common {
                 cfg.max = maxgen;
             }
             let mut hl = scn.hlink;
-            hl.seed = scn.seed | 1;
+            hl.seed = mix_seed(scn.seed);
             let mut host = Host::new(hl);
             host.faults = scn.hf;
             host.depth = scn.dev.depth;
@@ -126,7 +126,8 @@ impl Common {
             }
             let mut dc = scn.dev;
             dc.max_speed = cfg.max;
-            dc.link.seed = scn.seed.wrapping_mul(3) | 1;
+            dc.link.seed = mix_seed(scn.seed.wrapping_add(1000));
+            dc.seed = mix_seed(scn.seed.wrapping_add(2000));
             dc.link.host = false;
             let mut dev = Device::new(dc);
             dev.faults = scn.df;

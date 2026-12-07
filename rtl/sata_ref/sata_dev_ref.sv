@@ -4,7 +4,7 @@
 // initialization state machine with speed negotiation (8.4.3), the Link layer (9.6: idle, transmit, receive; HOLD, ALIGNP insertion, CONTP reception, scrambling with
 // a serial Galois LFSR, the frame CRC) and a device transport / command layer with the non-queued DMA subset: signature (11.2), SRST (11.4), IDENTIFY DEVICE (PIO data-in),
 // SET FEATURES, FLUSH CACHE EXT, READ DMA EXT and WRITE DMA EXT. Not implemented (stated): queued commands, PIO data-out, ATAPI, Partial / Slumber / DevSleep (PMREQ is
-// answered with PMNAKP), CONTP transmission. The characters come from sata_8b10b.sv, which tools/sata/gen_tables.py generates from Tables 87 and 88.
+// answered with PMNAKP), CONTP transmission (CONTP reception is implemented). The characters come from sata_8b10b.sv, which tools/sata/gen_tables.py generates from Tables 87 and 88.
 //
 // Pins (one direction each way, clock = one OOB unit interval, 667 ps): burst, dwv (a Dword boundary), sym (character 0 in bits 9:0), mode (0 idle, 1 D10.2, 2 ALIGNP,
 // 3 Link words), spd (1 .. 3).
@@ -211,6 +211,8 @@ module sata_dev_ref #(parameter integer MAXGEN = 3) (
   reg [3:0]  eff_k;
   reg        eff_valid;
   integer popped = 0, push = 0, clr_q = 0;
+  reg cont_on = 1'b0;
+  reg [31:0] cont_w = P_SYNC;
   reg tx_go = 1'b0;
   reg [47:0] sc;
   reg [31:0] w32;
@@ -340,10 +342,22 @@ module sata_dev_ref #(parameter integer MAXGEN = 3) (
     if (tx_go) tx_req <= 1'b1;
     // receive: capture every Dword of the Link stream, drop ALIGNP, queue the rest (after the pop of this clock)
     push = 0;
-    if (rx_dwv && rx_mode == 2'd3 && ps == P_READY && !(rx_ok && rx_w == P_ALIGN && rx_k == 4'b0001) && (q_cnt - popped) < 4) push = 1;
+    if (rx_dwv && rx_mode == 2'd3 && ps == P_READY && !(rx_ok && rx_w == P_ALIGN && rx_k == 4'b0001)) begin
+      if (rx_ok && rx_w == P_CONT && rx_k == 4'b0001) begin
+        cont_on <= 1'b1;                                // CONTP (9.4.7): the Dwords that follow are junk and stand for the previous primitive
+      end else begin
+        if (rx_ok && rx_k == 4'b0001) begin cont_on <= 1'b0; cont_w <= rx_w; end   // any primitive ends the junk
+        if ((q_cnt - popped) < 4) push = 1;
+      end
+    end
     if (push) begin
-      q_w[q_cnt - popped] <= rx_ok ? rx_w : 32'hFFFFFFFF;
-      q_k[q_cnt - popped] <= rx_ok ? rx_k : 4'b1111;
+      if (cont_on && !(rx_ok && rx_k == 4'b0001)) begin
+        q_w[q_cnt - popped] <= cont_w;
+        q_k[q_cnt - popped] <= 4'b0001;
+      end else begin
+        q_w[q_cnt - popped] <= rx_ok ? rx_w : 32'hFFFFFFFF;
+        q_k[q_cnt - popped] <= rx_ok ? rx_k : 4'b1111;
+      end
     end
     q_cnt <= clr_q ? 0 : (q_cnt - popped + push);
   end

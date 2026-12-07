@@ -778,3 +778,34 @@ fn d7_set_features_codes() {
     c.d(regd2h(0x50, 0, true));
     clean(c.out());
 }
+
+/// The reserved bits of every layout, typed from the FIS figures of 10.5 (Dword index, mask): a bit outside the mask must not be reported, a bit inside must.
+#[test]
+fn t3_every_bit_of_every_layout() {
+    type Layout = (u8, usize, Dir, &'static [(usize, u32)]);
+    let layouts: [Layout; 8] = [
+        (0x27, 5, Dir::H2D, &[(0, 0x0000_7000)]),
+        (0x34, 5, Dir::D2H, &[(0, 0x0000_B000), (2, 0xFF00_0000), (3, 0xFFFF_0000), (4, 0xFFFF_FFFF)]),
+        (0x39, 1, Dir::D2H, &[(0, 0xFFFF_F000)]),
+        (0x41, 7, Dir::D2H, &[(0, 0xFFFF_1000), (3, 0xFFFF_FFFF), (6, 0xFFFF_FFFF)]),
+        (0x58, 3, Dir::H2D, &[(0, 0xFF02_F000)]),
+        (0x5F, 5, Dir::D2H, &[(0, 0x0000_9000), (2, 0xFF00_0000), (3, 0x00FF_0000), (4, 0xFFFF_0000)]),
+        (0xA1, 2, Dir::D2H, &[(0, 0x0088_3000)]),
+        (0x46, 2, Dir::D2H, &[(0, 0xFFFF_F000)]),
+    ];
+    for (ty, n, dir, masks) in layouts {
+        for dw in 0..n {
+            let mask = masks.iter().find(|m| m.0 == dw).map(|m| m.1).unwrap_or(0);
+            for bit in 0..32 {
+                if dw == 0 && bit < 8 {
+                    continue; // the FIS type
+                }
+                let mut w = vec![0u32; n];
+                w[0] = u32::from(ty);
+                w[dw] |= 1 << bit;
+                let r = check(&w, dir).contains(&Issue::ReservedNonZero);
+                assert_eq!(r, mask >> bit & 1 == 1, "type {ty:02X} Dword {dw} bit {bit}");
+            }
+        }
+    }
+}

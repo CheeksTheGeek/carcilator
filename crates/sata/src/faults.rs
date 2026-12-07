@@ -13,6 +13,15 @@ use crate::oob::*;
 use crate::phy::PhyCfg;
 use crate::Ps;
 
+/// Mix a sweep seed into an odd xorshift seed: distinct sweep seeds give distinct generator seeds (`seed | 1` alone maps 2 and 3 to the same value).
+pub fn mix_seed(s: u32) -> u32 {
+    let mut x = s.wrapping_mul(0x9E37_79B1);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    x | 1
+}
+
 /// The wire hook: `(time, direction index, pins)`.
 pub type Wire = fn(Ps, usize, &mut Pins);
 
@@ -90,9 +99,10 @@ impl Scn {
 
     pub fn session(&self) -> Session {
         let mut hl = self.hlink;
-        hl.seed = self.seed | 1;
+        hl.seed = mix_seed(self.seed);
         let mut dc = self.dev;
-        dc.link.seed = self.seed.wrapping_mul(3) | 1;
+        dc.link.seed = mix_seed(self.seed.wrapping_add(1000));
+        dc.seed = mix_seed(self.seed.wrapping_add(2000));
         dc.link.host = false;
         let mut dev = Device::new(dc);
         dev.faults = self.df;

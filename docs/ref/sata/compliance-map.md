@@ -11,7 +11,7 @@ specification itself to the rules (`rules.md`), the models and the tests, with w
 | 7.2 - 7.6 | electrical specifications, eye, jitter, SSC, return loss | - | - | not modelled |
 | 7.7.1 | OOB signalling: COMRESET, COMINIT, COMWAKE, Table 59 / 76 | O1 - O7 | `oob.rs`, `phy.rs`, `rules_oob.rs` | modelled, ps exact |
 | 7.7.2 | idle bus condition | O5 - O7 | `checker.rs` | modelled as the quiet times after a signal |
-| 8.1, Table 78 | interface power states | P4, P5 | `phy.rs`, `link.rs` | modelled: exit latency Partial 10 us, Slumber 10 ms |
+| 8.1, Table 78 | interface power states | P4, P5 | `phy.rs`, `link.rs` | checker rules only (exit latency Partial 10 us, Slumber 10 ms); the Partial request is exercised end to end, but wake from Partial / Slumber and DEVSLP are NOT driven by the session or the E2E runs (host wake, DEVSLP signal and the O13 / P2 - P7 system faults not done) |
 | 8.2 | asynchronous signal recovery | O8 | `phy.rs` (`asr`) | modelled in the host Phy; no rule beyond O8 |
 | 8.4.2, 8.4.3 | host and device Phy initialization state machines | O8 - O13 | `phy.rs` (HP1 - HP11, DP1 - DP11) | modelled |
 | 8.4.4 | speed negotiation, wake from Partial / Slumber | O10 - O13 | `phy.rs`, `sim.rs`, `session.rs` | modelled for every pair of Gen1 / 2 / 3 |

@@ -9,7 +9,7 @@
 // (3.99) of the class, 0 when its gate is closed, 0x7FFFFFFF when there is none within two cycles (8.6.8.4 NOTE 3: the implementation determines the next close from the
 // sequence of gate operations).
 //
-//   +SEED=n shifts the base time by 5 x (n mod 7) columns (the scenario shift);  fault 4: the first operation of every cycle runs one column too long (TSN-G4).
+//   +SEED=n shifts the base time by 5 x (n mod 7) columns (the scenario shift).
 `timescale 1ps/1ps
 
 module tsn_gcl #(
@@ -53,7 +53,6 @@ module tsn_gcl #(
     begin
       gs = g_state[ptr];
       exit_timer = (g_iv_ps[ptr] == 0) ? 1000 : g_iv_ps[ptr];
-      if (fault == 8'd4 && ptr == 0) exit_timer = exit_timer + PERIOD;
       ptr = ptr + 1;
       delay = 1;
     end
@@ -89,7 +88,7 @@ module tsn_gcl #(
           tt = (ct == 0) ? base_ps : cstart;
           for (cyc_i = 0; cyc_i < 3 && !found; cyc_i = cyc_i + 1) begin
             for (i = ((cyc_i == 0 && ct == 1) ? ptr : 0); i < g_n && !found; i = i + 1) begin
-              cand = tt + cyc_i * g_cycle_ps + off[i] + ((fault == 8'd4 && i >= 1) ? PERIOD : 0);
+              cand = tt + cyc_i * g_cycle_ps + off[i];
               if (cand < tt + (cyc_i + 1) * g_cycle_ps && cand > tnow) begin
                 if (!g_state[i][tc]) begin found = 1; ttc_ps[32*tc +: 32] <= (cand - tnow > 32'h7FFFFFF0) ? 32'h7FFFFFFF : (cand - tnow); end
               end

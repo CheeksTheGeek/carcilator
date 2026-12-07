@@ -58,6 +58,21 @@ Priority Code Point encoding / decoding, priority regeneration, Traffic Class Ta
 | TSN-V4 | Regeneration | 6.9.4 Table 6-4 | the default priority regeneration table maps each received priority to itself, within the range 0 to 7 |
 | TSN-V5 | TcMap | 8.6.6 Table 8-5, 34.5 Table 34-1, Table 34-2 (recommended mappings) | the Traffic Class Table of a Port with N traffic classes is the recommended mapping of Table 8-5, or of Table 34-1 / Table 34-2 when the credit-based shaper carries SR class A and B / SR class B |
 
+## Per-stream filtering and policing
+
+Stream filters, maximum SDU, stream gates, flow meters, counters (`tsn::rules::PsfpRule`, `tsn::psfp`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| TSN-F1 | MaxSdu | 8.6.5.3.1 | a frame whose SDU exceeds the maximum SDU size of its stream filter (when not 0) is discarded, and with StreamBlockedDueToOversizeFrameEnable every later frame of the filter is discarded too |
+| TSN-F2 | GateClosed | 8.6.5.4 b), Table 8-4, 8.6.10 | a frame received while the operational stream gate state of its stream filter is closed is discarded |
+| TSN-F3 | OctetsLeft | 8.6.5.4 Table 8-4 (IntervalOctetMax), 8.6.10.8 (IntervalOctetsLeft) | a frame is discarded when its SDU is larger than the octets left in the current interval of the stream gate (IntervalOctetsLeft is reset to IntervalOctetMax when an operation starts) |
+| TSN-F4 | Permanent | 8.6.5.4 i), j), 8.6.5.5 (MarkAllFramesRed) | after a discard caused by a closed gate or exceeded octets with the permanent discarding enabled, every later frame of the gate is discarded until management resets the condition |
+| TSN-F5 | Ipv | 8.6.5.4 c), 8.6.6 | a frame that passes a stream gate whose operational IPV specification is an IPV is queued by that IPV instead of its priority; the null IPV leaves the priority |
+| TSN-F6 | MeterColor | 8.6.5.5 (MEF 10.3 bandwidth profile, DropOnYellow; the bucket algorithm is defined here) | a frame is discarded when the flow meter marks it red, or yellow with DropOnYellow, and is marked drop eligible when yellow without DropOnYellow |
+| TSN-F7 | Pass | 8.6.5.2 a), 8.6.5.2 | a frame that no stream filter, stream gate or flow meter discards, and a frame that matches no stream filter, is queued |
+| TSN-F8 | Counters | 8.6.5.3 h) .. m) | the counters of a stream filter (matching, passing SDU, not passing SDU, passing frame, not passing frame, red frames) count exactly the frames of those outcomes |
+
 ## gPTP
 
 IEEE 802.1AS-2025 messages, intervals, peer delay, neighborRateRatio, asCapable, time accuracy (`tsn::rules::GptpRule`, `tsn::gptp`).

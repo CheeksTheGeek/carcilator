@@ -48,3 +48,17 @@ rule_enum! {
         AnnounceTimeout => ("TSN-B5", "10.7.3.2", "announceReceiptTimeout is the number of announce intervals without an Announce before a time receiver Port times out: default 3, range 2 through 255"),
     }
 }
+
+rule_enum! {
+    /// A per-stream filtering and policing rule (IDs `TSN-F`), 802.1Q-2022 8.6.5.2 .. 8.6.5.5, 8.6.10.
+    pub enum PsfpRule {
+        MaxSdu => ("TSN-F1", "8.6.5.3.1", "a frame whose SDU exceeds the maximum SDU size of its stream filter (when not 0) is discarded, and with StreamBlockedDueToOversizeFrameEnable every later frame of the filter is discarded too"),
+        GateClosed => ("TSN-F2", "8.6.5.4 b), Table 8-4, 8.6.10", "a frame received while the operational stream gate state of its stream filter is closed is discarded"),
+        OctetsLeft => ("TSN-F3", "8.6.5.4 Table 8-4 (IntervalOctetMax), 8.6.10.8 (IntervalOctetsLeft)", "a frame is discarded when its SDU is larger than the octets left in the current interval of the stream gate (IntervalOctetsLeft is reset to IntervalOctetMax when an operation starts)"),
+        Permanent => ("TSN-F4", "8.6.5.4 i), j), 8.6.5.5 (MarkAllFramesRed)", "after a discard caused by a closed gate or exceeded octets with the permanent discarding enabled, every later frame of the gate is discarded until management resets the condition"),
+        Ipv => ("TSN-F5", "8.6.5.4 c), 8.6.6", "a frame that passes a stream gate whose operational IPV specification is an IPV is queued by that IPV instead of its priority; the null IPV leaves the priority"),
+        MeterColor => ("TSN-F6", "8.6.5.5 (MEF 10.3 bandwidth profile, DropOnYellow; the bucket algorithm is defined here)", "a frame is discarded when the flow meter marks it red, or yellow with DropOnYellow, and is marked drop eligible when yellow without DropOnYellow"),
+        Pass => ("TSN-F7", "8.6.5.2 a), 8.6.5.2", "a frame that no stream filter, stream gate or flow meter discards, and a frame that matches no stream filter, is queued"),
+        Counters => ("TSN-F8", "8.6.5.3 h) .. m)", "the counters of a stream filter (matching, passing SDU, not passing SDU, passing frame, not passing frame, red frames) count exactly the frames of those outcomes"),
+    }
+}

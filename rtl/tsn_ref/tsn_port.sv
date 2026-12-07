@@ -9,7 +9,7 @@
 // is open, which fits before the next gate-close event and whose credit is not negative, starts (Start in lane 0 of this column); the credit of every shaped queue is integrated octet
 // time by octet time. Side bands for the monitor, valid for the column of this edge: gate (OperGateStates), ovr (TransmissionOverrun), enq_* (the frame queued in this column).
 //
-//   +FAULT=n  1 TSN-G1  class 0 ignores its gate       2 TSN-G2 guard band without the 12 octet gap     3 TSN-G3 queueMaxSDU not enforced     4 TSN-G4 (tsn_gcl.sv)
+//   +FAULT=n  1 TSN-G1  class 0 ignores its gate       2 TSN-G2 guard band without the 12 octet gap     3 TSN-G3 queueMaxSDU not enforced     4 TSN-G4 gate side band one column late
 //             5 TSN-G5  overrun counter counts one extra       6 TSN-S1 lowest class first    7 TSN-S2 five columns of selection delay    8 TSN-S3 second frame of class 5 first
 //             9 TSN-S4  priority 5 transmitted as priority 4      10 TSN-C1 credit ignored    11 TSN-C1 credit accrues while the gate is closed
 `timescale 1ps/1ps
@@ -68,6 +68,7 @@ module tsn_port #(
   reg [7:0] b;
   reg ctl, tx_slot, elig, ge, nonempty, q2;
   longint need, tt;
+  reg [7:0] gate_prev;
   integer quiet, col_pos;
   reg col_active;
 
@@ -112,6 +113,7 @@ module tsn_port #(
     expect_sent = 0;
     for (i = 0; i < e_n; i = i + 1) if (!(q_sdu[e_prio[i]] > 0 && e_len[i] - 22 > q_sdu[e_prio[i]])) expect_sent = expect_sent + 1;
     for (i = 0; i < 8; i = i + 1) begin q_head[i] = 0; q_cnt[i] = 0; credit[i] = 0; end
+    gate_prev = 8'hFF;
     nxt = 0; sent = 0; ovr = 0; busy = 0; pos = 0; free_cyc = 0; started = 0; delay_cols = 0; quiet = 0;
     tx_d = 64'h0707070707070707; tx_c = 8'hFF; gate_q = 8'hFF; ovr_q = 0; ccerr_q = 0; enq_v = 0; enq_prio = 0; enq_len = 0; enq_id = 0; done = 0;
   end
@@ -200,7 +202,8 @@ module tsn_port #(
         end
       end
       tx_d <= d; tx_c <= c;
-      gate_q <= gate;
+      gate_q <= (fault == 8'd4) ? gate_prev : gate;
+      gate_prev = gate;
       ovr_q <= ovr;
       done <= (sent >= expect_sent && nxt >= e_n && !busy);
     end

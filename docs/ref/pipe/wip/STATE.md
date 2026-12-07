@@ -69,3 +69,13 @@ section 8.28 in the model (finding 2).
 2. PCIe SerDes lane against the pcieVhost: `SerdesPhy` in `pcie-pipe` (10 / 20 / 40-bit groups to the partner), an SV 8b/10b MAC adapter (the usb3 codec module is the template),
    gen_shell ports, an E2E build.
 3. USB 3 SerDes at 10 GT/s (10-bit slices carrying 128b/132b), PCIe SerDes 64 / 128 GT/s data path.
+
+## Gates on the final tree (commit d75c3d9e; sources of the tests identical to b9de0380)
+
+* `cargo test --release -p pipe71 -p usb3-pipe`: 301 passed (pipe71 263, usb3-pipe 38), 0 failed; `cargo clippy --release -p pipe71 -p usb3-pipe --all-targets -- -D warnings` clean;
+  `crates/usb3-pipe-carc` and `crates/pcie-pipe-carc` (out of workspace) clippy `-D warnings` clean (two pre-existing lint errors in pcie-pipe-carc fixed).
+* `tools/usb3/test.sh`: 439 passed (usb3 + usb3-pipe), 0 failed, clippy clean. `tools/usb3/run_all.sh hub`: 3 of 3 match.
+* `tools/pipe/run_p71.sh`: PCIe 23 of 23 exact sets (1 clean + 14 MAC + 8 PHY fault runs); USB 3 41 pass runs (20 seeds original, 20 seeds SerDes, 1 SerDes PHY fault) + 2 known-gap runs, 0 mismatch.
+* Mutation: `docs/ref/pipe/mutation-report71.md` (849 mutants, 842 killed, 7 equivalent, 0 unexplained).
+* The PCIe binary was built at b9de0380; the usb3 binaries at a3576f6f (the later commit changes only the timeout of a detect started with TxElecIdle deasserted, which no usb3 run exercises);
+  d75c3d9e changes the pcie-pipe-carc source only by two clippy fixes (one logging statement).

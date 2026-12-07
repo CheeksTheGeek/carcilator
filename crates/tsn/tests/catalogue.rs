@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The rule catalogue gate: `docs/ref/tsn/rules.md` lists exactly the rules of the `Rule` enums (ID, name, source, text); `tsn::history` has a version-history entry for every rule;
 //! the mutation feature is off by default. `TSN_WRITE_CATALOGUE=1 cargo test -p tsn --test catalogue` regenerates the file from the enums (review the diff).
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 
 use tsn::rules::*;
 

@@ -9,6 +9,8 @@
 //! Output lines: `TSN VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`, at the end `TSN E2E PASS [<instance>] <counters>` or
 //! `TSN E2E FAIL [<instance>]: <reason>` followed by `TSN RULES [<instance>] <sorted ids>` (every rule id any module reported in this run, process wide, `ETH-*` included), then `$finish`.
 
+#![allow(clippy::collapsible_if, clippy::too_many_arguments)]
+
 pub mod common;
 pub mod port;
 

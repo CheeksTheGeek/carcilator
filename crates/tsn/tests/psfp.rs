@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Per-stream filtering and policing (`tsn::psfp`): the reference model, and the judge against a second, independently driven instance standing for the design under test whose
 //! decision is altered at one frame. Every `PsfpRule` has a negative, an at-limit case and an exact case (one octet or one picosecond beyond).
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use periph::Ps;
 use tsn::psfp::*;
 use tsn::rules::PsfpRule;

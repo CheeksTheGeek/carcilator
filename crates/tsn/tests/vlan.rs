@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! VLAN priority handling (`tsn::vlan`): the tables of 802.1Q-2022 6.9.3, 6.9.4, 8.6.6 and 34.5 with a negative, an at-limit case and an exact (one entry off by one) case for
 //! each of `TSN-V1` .. `TSN-V5`. The tables are transcribed from the standard in the tests as text rows, independently of the arrays in the source.
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use tsn::rules::{Log, VlanRule};
 use tsn::vlan::*;
 

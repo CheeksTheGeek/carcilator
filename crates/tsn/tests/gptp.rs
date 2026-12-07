@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! gPTP (IEEE 802.1AS-2025): every rule of `GptpRule` has a negative (a gross violation), an at-limit case (the boundary that is still legal) and an exact case (the boundary
 //! plus one unit, a picosecond or a parts-per-trillion step, reporting exactly that rule). `coverage` fails when a rule lacks one of the three.
-#![allow(clippy::type_complexity, clippy::too_many_arguments)]
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use eth::frame::Frame;
 use eth::ptp::{PortId, Timestamp};
 use periph::{MS, Ps};
@@ -148,6 +148,36 @@ fn cases() -> Vec<Case> {
     add("TSN-A8", K::AtLimit, [syncs(14, SI * 7 / 10), vec![Ev::Fin(10 * SI * 8)]].concat());
     add("TSN-A8", K::Over, [syncs(14, SI * 13 / 10 + 1), vec![Ev::Fin(10 * SI * 8)]].concat());
     add("TSN-A8", K::Over, [syncs(14, SI * 7 / 10 - 1), vec![Ev::Fin(10 * SI * 8)]].concat());
+    // the mean can be over the limit while 90% of the intervals are within it: nine intervals of the nominal and one of 4 x nominal have the mean 1.3 exactly (at the limit),
+    // one picosecond more is over
+    let uneven = |last: Ps| -> Vec<Ev> {
+        let mut ev = Vec::new();
+        let mut at = 1_000_000;
+        for i in 0..11u16 {
+            ev.push(tx(at, &sync(me(), i, 0, -3)));
+            ev.push(tx(at + 1000, &follow_up(me(), i, 0, -3, Timestamp::default(), 0)));
+            at += if i == 9 { last } else { SI };
+        }
+        ev.push(Ev::Fin(100 * PI));
+        ev
+    };
+    add("TSN-A8", K::AtLimit, uneven(4 * SI));
+    add("TSN-A8", K::Over, uneven(4 * SI + 1));
+    let uneven_a = |last: Ps| -> Vec<Ev> {
+        let mut ev = Vec::new();
+        let mut at = 1_000_000;
+        for i in 0..11u16 {
+            let mut m = sync(me(), i, 0, 0);
+            m.h.msg_type = ANNOUNCE;
+            m.h.flags = [0, 0];
+            ev.push(tx(at, &m));
+            at += if i == 9 { last } else { PI };
+        }
+        ev.push(Ev::Fin(100 * PI));
+        ev
+    };
+    add("TSN-A18", K::AtLimit, uneven_a(4 * PI));
+    add("TSN-A18", K::Over, uneven_a(4 * PI + 1));
     // A9 Pdelay_Req interval: not shorter than 2^0 s
     let reqs = |gap: Ps| vec![tx(t, &pdelay_req(me(), 0, 0)), tx(t + gap, &pdelay_req(me(), 1, 0))];
     add("TSN-A9", K::Neg, reqs(PI / 2));
@@ -178,6 +208,7 @@ fn cases() -> Vec<Case> {
     add("TSN-A14", K::Neg, rep(100_000_000));
     add("TSN-A14", K::AtLimit, rep(5_000_000));
     add("TSN-A14", K::Over, rep(5_000_000 + 1001));
+    add("TSN-A14", K::Over, rep(5_000_000 + 1));
     // A15 neighborRateRatio: the peer runs 25 ppm fast = 25 000 000 ppt
     let fast = [exchange(0, 1_000_000_000, 5_000_000, 100_000_000, 25_000_000, 0), exchange(1, 1_000_000_000_000 + 1_000_000_000, 5_000_000, 100_000_000, 25_000_000, 0)].concat();
     let nrr = |r: i128| [fast.clone(), vec![Ev::Nrr(2_100_000_000_000, r)]].concat();

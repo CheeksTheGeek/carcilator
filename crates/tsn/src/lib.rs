@@ -9,6 +9,8 @@
 //!
 //! Time is picoseconds ([`Ps`]).
 
+#![allow(clippy::collapsible_if, clippy::too_many_arguments, clippy::type_complexity, clippy::manual_find, clippy::needless_range_loop, clippy::manual_memcpy, clippy::manual_is_multiple_of)]
+
 pub mod bmca;
 pub mod bridge;
 pub mod cbs;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Frame preemption at the Bridge (`tsn::preempt`): the status table, hold and release windows of a gate control list, the express delay, the advance of holdRequest. Every
 //! `PreRule` has a negative, an at-limit case and a picosecond-exact case.
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use periph::Ps;
 use tsn::gcl::{GateList, GateOp, OpKind};
 use tsn::preempt::*;

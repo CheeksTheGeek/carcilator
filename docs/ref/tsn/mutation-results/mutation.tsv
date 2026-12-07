@@ -1,0 +1,147 @@
+A1.minor	lim:A1.minor:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A1.minor	lim:A1.minor:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A12.max	lim:A12.max:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A12.max	lim:A12.max:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A14.tol	lim:A14.tol:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A14.tol	lim:A14.tol:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A15.ppt	lim:A15.ppt:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A15.ppt	lim:A15.ppt:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A17.err	lim:A17.err:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A17.err	lim:A17.err:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A18.mean	lim:A18.mean:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A18.mean	lim:A18.mean:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A8.mean	lim:A8.mean:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A8.mean	lim:A8.mean:-1	killed	gptp::every_case_reports_exactly_its_rule 
+A9.min	lim:A9.min:+1	killed	gptp::every_case_reports_exactly_its_rule 
+A9.min	lim:A9.min:-1	killed	gptp::every_case_reports_exactly_its_rule 
+B1.on	lim:B1.on:+1	killed	bmca::b1_vector_order 
+B1.on	lim:B1.on:-1	killed	bmca::b1_vector_order 
+B2.steps	lim:B2.steps:+1	killed	bmca::b2_announce_fields 
+B2.steps	lim:B2.steps:-1	killed	bmca::b2_announce_fields 
+B3.steps	lim:B3.steps:+1	killed	bmca::b3_b4_selection_and_states 
+B3.steps	lim:B3.steps:-1	killed	bmca::b3_b4_selection_and_states 
+B5.max	lim:B5.max:+1	killed	bmca::b5_announce_receipt_timeout 
+B5.max	lim:B5.max:-1	killed	bmca::b5_announce_receipt_timeout 
+B5.min	lim:B5.min:+1	killed	bmca::b5_announce_receipt_timeout 
+B5.min	lim:B5.min:-1	killed	bmca::b5_announce_receipt_timeout 
+C1.credit_min	lim:C1.credit_min:+1	killed	port::every_case_reports_exactly_its_rule bridge::e1_sr_priorities_are_for_streams bridge::e2_tspec bridge::e3_per_stream_shaper config::the_credit_threshold_is_exactly_zero 
+C1.credit_min	lim:C1.credit_min:-1	killed	config::the_credit_threshold_is_exactly_zero 
+C2.idle_max	lim:C2.idle_max:+1	killed	config::cbs_config_rules 
+C2.idle_max	lim:C2.idle_max:-1	killed	config::cbs_config_rules 
+C3.send_delta	lim:C3.send_delta:+1	killed	config::cbs_config_rules 
+C3.send_delta	lim:C3.send_delta:-1	killed	config::cbs_config_rules 
+C5.reservable	lim:C5.reservable:+1	killed	config::cbs_config_rules 
+C5.reservable	lim:C5.reservable:-1	killed	config::cbs_config_rules 
+C6.rate	lim:C6.rate:+1	killed	config::c6_one_unit_over_the_rate 
+C6.rate	lim:C6.rate:-1	killed	config::c6_one_unit_over_the_rate config::gated_idle_slope 
+E2.size	lim:E2.size:+1	killed	bridge::e2_tspec 
+E2.size	lim:E2.size:-1	killed	bridge::e1_sr_priorities_are_for_streams bridge::e2_tspec bridge::e3_per_stream_shaper 
+E4.slope	lim:E4.slope:+1	killed	bridge::e4_class_slope_is_the_sum 
+E4.slope	lim:E4.slope:-1	killed	bridge::e4_class_slope_is_the_sum 
+F2.max	lim:F2.max:+1	killed	psfp::f1_maximum_sdu psfp::f8_counters 
+F2.max	lim:F2.max:-1	killed	psfp::f1_maximum_sdu psfp::f3_octets_left psfp::f4_permanent_discarding 
+F6.len	lim:F6.len:+1	killed	psfp::f6_flow_meter 
+F6.len	lim:F6.len:-1	killed	psfp::f6_flow_meter 
+G2.close	lim:G2.close:+1	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit 
+G2.close	lim:G2.close:-1	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit 
+G3.max_sdu	lim:G3.max_sdu:+1	killed	port::every_case_reports_exactly_its_rule 
+G3.max_sdu	lim:G3.max_sdu:-1	killed	port::every_case_reports_exactly_its_rule 
+G6.min_cycle_ps	lim:G6.min_cycle_ps:+1	killed	config::gate_list_rules 
+G6.min_cycle_ps	lim:G6.min_cycle_ps:-1	killed	config::gate_list_rules 
+G7.list_max	lim:G7.list_max:+1	killed	config::gate_list_rules 
+G7.list_max	lim:G7.list_max:-1	killed	config::gate_list_rules 
+G8.interval_max_ps	lim:G8.interval_max_ps:+1	killed	config::gate_list_rules 
+G8.interval_max_ps	lim:G8.interval_max_ps:-1	killed	config::gate_list_rules 
+P2.start	lim:P2.start:+1	killed	preempt::p2_hold 
+P2.start	lim:P2.start:-1	killed	preempt::p2_hold 
+P3.lat	lim:P3.lat:+1	killed	preempt::p3_release 
+P3.lat	lim:P3.lat:-1	killed	preempt::p3_release 
+P4.delay	lim:P4.delay:+1	killed	preempt::p4_express_delay 
+P4.delay	lim:P4.delay:-1	killed	preempt::p4_express_delay 
+P5.hold	lim:P5.hold:+1	killed	preempt::p5_advance 
+P5.hold	lim:P5.hold:-1	killed	preempt::p5_advance 
+P5.release	lim:P5.release:+1	killed	preempt::p5_advance 
+P5.release	lim:P5.release:-1	killed	preempt::p5_advance 
+S2.lat	lim:S2.lat:+1	killed	port::every_case_reports_exactly_its_rule 
+S2.lat	lim:S2.lat:-1	killed	port::every_case_reports_exactly_its_rule 
+TSN-A1	off:TSN-A1	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A10	off:TSN-A10	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A11	off:TSN-A11	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A12	off:TSN-A12	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A13	off:TSN-A13	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A14	off:TSN-A14	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A15	off:TSN-A15	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A16	off:TSN-A16	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A17	off:TSN-A17	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A18	off:TSN-A18	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A2	off:TSN-A2	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A3	off:TSN-A3	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A4	off:TSN-A4	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A5	off:TSN-A5	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A6	off:TSN-A6	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A7	off:TSN-A7	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A8	off:TSN-A8	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-A9	off:TSN-A9	killed	gptp::every_case_reports_exactly_its_rule 
+TSN-B1	off:TSN-B1	killed	bmca::b1_vector_order 
+TSN-B2	off:TSN-B2	killed	bmca::b2_announce_fields 
+TSN-B3	off:TSN-B3	killed	bmca::b3_b4_selection_and_states 
+TSN-B4	off:TSN-B4	killed	bmca::b3_b4_selection_and_states 
+TSN-B5	off:TSN-B5	killed	bmca::b5_announce_receipt_timeout 
+TSN-BR1	off:TSN-BR1	killed	bridge::br1_ipv_selects_the_queue_br2_priority_is_kept 
+TSN-BR2	off:TSN-BR2	killed	bridge::br1_ipv_selects_the_queue_br2_priority_is_kept 
+TSN-C1	off:TSN-C1	killed	port::every_case_reports_exactly_its_rule 
+TSN-C2	off:TSN-C2	killed	bridge::the_whole_port_configuration config::cbs_config_rules 
+TSN-C3	off:TSN-C3	killed	config::cbs_config_rules 
+TSN-C4	off:TSN-C4	killed	config::cbs_config_rules 
+TSN-C5	off:TSN-C5	killed	config::cbs_config_rules 
+TSN-C6	off:TSN-C6	killed	bridge::the_whole_port_configuration config::c6_one_unit_over_the_rate config::gated_idle_slope 
+TSN-C7	off:TSN-C7	killed	port::every_case_reports_exactly_its_rule 
+TSN-E1	off:TSN-E1	killed	bridge::e1_sr_priorities_are_for_streams 
+TSN-E2	off:TSN-E2	killed	bridge::e2_tspec 
+TSN-E3	off:TSN-E3	killed	bridge::e3_per_stream_shaper 
+TSN-E4	off:TSN-E4	killed	bridge::e4_class_slope_is_the_sum 
+TSN-F1	off:TSN-F1	killed	psfp::f1_maximum_sdu 
+TSN-F2	off:TSN-F2	killed	psfp::f2_gate_closed psfp::f7_unjustified_discard_and_unmatched 
+TSN-F3	off:TSN-F3	killed	psfp::f3_octets_left psfp::f4_permanent_discarding 
+TSN-F4	off:TSN-F4	killed	psfp::f4_permanent_discarding 
+TSN-F5	off:TSN-F5	killed	psfp::f5_ipv 
+TSN-F6	off:TSN-F6	killed	psfp::f6_flow_meter 
+TSN-F7	off:TSN-F7	killed	psfp::f7_unjustified_discard_and_unmatched 
+TSN-F8	off:TSN-F8	killed	psfp::f8_counters 
+TSN-G1	off:TSN-G1	killed	port::every_case_reports_exactly_its_rule 
+TSN-G10	off:TSN-G10	killed	port::every_case_reports_exactly_its_rule 
+TSN-G2	off:TSN-G2	killed	port::every_case_reports_exactly_its_rule port::guard_band_at_a_second_cycle_and_with_credit port::overrun_counter_boundary 
+TSN-G3	off:TSN-G3	killed	port::every_case_reports_exactly_its_rule 
+TSN-G4	off:TSN-G4	killed	port::every_case_reports_exactly_its_rule 
+TSN-G5	off:TSN-G5	killed	port::every_case_reports_exactly_its_rule port::overrun_counter_boundary 
+TSN-G6	off:TSN-G6	killed	bridge::the_whole_port_configuration config::gate_list_rules 
+TSN-G7	off:TSN-G7	killed	bridge::the_whole_port_configuration config::gate_list_rules 
+TSN-G8	off:TSN-G8	killed	config::gate_list_rules 
+TSN-G9	off:TSN-G9	killed	bridge::the_whole_port_configuration config::gate_list_rules 
+TSN-P1	off:TSN-P1	killed	preempt::p1_status_table 
+TSN-P2	off:TSN-P2	killed	preempt::p2_hold 
+TSN-P3	off:TSN-P3	killed	preempt::p3_release 
+TSN-P4	off:TSN-P4	killed	preempt::p4_express_delay 
+TSN-P5	off:TSN-P5	killed	preempt::p5_advance 
+TSN-S1	off:TSN-S1	killed	port::every_case_reports_exactly_its_rule 
+TSN-S2	off:TSN-S2	killed	port::every_case_reports_exactly_its_rule 
+TSN-S3	off:TSN-S3	killed	port::every_case_reports_exactly_its_rule 
+TSN-S4	off:TSN-S4	killed	port::every_case_reports_exactly_its_rule 
+TSN-U1	off:TSN-U1	killed	config::the_pin_rule_reports 
+TSN-V1	off:TSN-V1	killed	vlan::v1_the_pcp_of_a_tag 
+TSN-V2	off:TSN-V2	killed	vlan::v2_decoding_matches_table_6_3 
+TSN-V3	off:TSN-V3	killed	vlan::v3_constraints_on_a_modified_table 
+TSN-V4	off:TSN-V4	killed	vlan::v4_regeneration 
+TSN-V5	off:TSN-V5	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration 
+V1.pcp	lim:V1.pcp:+1	killed	vlan::v1_the_pcp_of_a_tag 
+V1.pcp	lim:V1.pcp:-1	killed	vlan::v1_the_pcp_of_a_tag 
+V2.prio	lim:V2.prio:+1	killed	vlan::v2_decoding_matches_table_6_3 
+V2.prio	lim:V2.prio:-1	killed	vlan::v2_decoding_matches_table_6_3 
+V3.a	lim:V3.a:+1	killed	vlan::v3_constraints_on_a_modified_table 
+V3.a	lim:V3.a:-1	killed	vlan::v3_constraints_on_a_modified_table 
+V3.c	lim:V3.c:+1	killed	vlan::v3_constraints_on_a_modified_table 
+V3.c	lim:V3.c:-1	killed	vlan::v3_constraints_on_a_modified_table 
+V4.regen	lim:V4.regen:+1	killed	vlan::v4_regeneration 
+V4.regen	lim:V4.regen:-1	killed	vlan::v4_regeneration 
+V5.tc	lim:V5.tc:+1	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration 
+V5.tc	lim:V5.tc:-1	killed	vlan::v5_traffic_class_tables bridge::the_whole_port_configuration 

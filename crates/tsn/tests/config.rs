@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Configuration rules: the gate control list (`TSN-G6` .. `TSN-G9`) and the credit-based shaper classes (`TSN-C2` .. `TSN-C6`). Each has a negative, an at-limit case (the legal
 //! extreme: no report) and an exact case (one unit beyond: exactly that rule; the unit is a picosecond, a nanosecond, a bit per second or a percent).
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use tsn::cbs::CbsPortCfg;
 use tsn::gcl::{GateList, GateOp, GclCaps};
 use tsn::rules::{CbsRule, GclRule, Log};
@@ -129,4 +130,38 @@ fn gated_idle_slope() {
     assert_eq!(chk(499_999), vec!["TSN-C6"]);
     assert_eq!(chk(250_000), vec!["TSN-C6"]);
     assert_eq!(chk(0), vec!["TSN-C6"]);
+}
+
+#[test]
+fn c6_one_unit_over_the_rate() {
+    // cycle 1 ps, gate open the whole time: idleSlope one bit per second above portTransmitRate is over, equal is at the limit
+    let mut c = CbsPortCfg { rate_bps: 1_000_000_000, idle: [None; 8], max_frame_bits: [0; 8], max_interf_bits: [0; 8], delta_pct: [0; 8], lock: [false; 8], send_slope: [None; 8] };
+    c.idle[7] = Some(1_000_000_000);
+    let mut log: Log<CbsRule> = Log::default();
+    c.check_gated(7, 1, 1, &mut log);
+    assert!(log.is_empty());
+    c.idle[7] = Some(1_000_000_001);
+    c.check_gated(7, 1, 1, &mut log);
+    assert_eq!(log.ids(), vec!["TSN-C6"]);
+}
+
+#[test]
+fn the_credit_threshold_is_exactly_zero() {
+    // rate 3, idle 2: the send slope is -1 per ps, so one ps of transmission leaves a credit of exactly one unit below zero
+    let mut c = tsn::cbs::Cbs::new(3, 2, 1, 1);
+    assert!(c.allowed());
+    c.set(0, Some(true), None, Some(true));
+    c.advance(1);
+    assert_eq!(c.credit, -1);
+    assert!(!c.allowed());
+    c.set(1, Some(false), None, None);
+    c.advance(1 + 1); // one ps at the idle slope 2 brings it to +1
+    assert!(c.allowed());
+}
+
+#[test]
+fn the_pin_rule_reports() {
+    let mut l: Log<tsn::rules::PinRule> = Log::default();
+    l.report(tsn::rules::PinRule::Unknown, 5, "x".into());
+    assert_eq!(l.ids(), vec!["TSN-U1"]);
 }

@@ -2,6 +2,7 @@
 //! The gate control list scheduler (`tsn::gcl::GateMachine`, closed form) against a literal one-nanosecond-tick execution of the three state machines of IEEE Std 802.1Q-2022
 //! Figures 8-19 (Cycle Timer), 8-20 (List Execute) and 8-21 (List Config), including SetConfigChangeTime() (8.6.9.3.1 a, b, c), the interval-0 rule (8.6.9.2.1 a), the truncation of a list at the
 //! cycle time, and the cycle that runs on while a configuration change is pending (STAGE_WAIT). Both are compared at every nanosecond, for fixed and for random schedules.
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use periph::Rng;
 use tsn::gcl::{GateList, GateMachine, GateOp};
 

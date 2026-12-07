@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The best timeTransmitter clock algorithm (IEEE 802.1AS-2025 10.3): the priority vector order, the selection, the port states and the Announce fields, with a negative, an
 //! at-limit case and an exact case (the smallest change of one component) for each of `TSN-B1` .. `TSN-B5`.
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use tsn::bmca::*;
 use tsn::rules::{BmcaRule, Log};
 

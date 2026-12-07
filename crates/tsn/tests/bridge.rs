@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The Bridge Port (`tsn::bridge`: ingress classification to queue, configuration rules of the whole port) and the end station Talker (`tsn::endstation`), each rule with a negative,
 //! an at-limit and an exact case.
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use periph::{Ps, US};
 use tsn::bridge::*;
 use tsn::cbs::CbsPortCfg;

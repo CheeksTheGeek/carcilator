@@ -2,7 +2,7 @@
 //! The transmitting port judge (`tsn::port`): gate control list, guard band, queueMaxSDU, strict priority, credit-based shaper. Every rule of `GclRule`, `SelRule`, `CbsRule`
 //! that a transmission trace can break has a negative (a gross violation), an at-limit case (the boundary value that is still legal, no report) and a picosecond-exact case (the
 //! boundary plus one unit, reporting exactly that rule). `coverage` fails when a rule lacks one of the three.
-#![allow(clippy::type_complexity)]
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::manual_is_multiple_of, clippy::useless_vec, clippy::identity_op, clippy::too_many_arguments, clippy::needless_range_loop, unused_mut)]
 use periph::Ps;
 use tsn::cbs::CbsPortCfg;
 use tsn::gcl::{GateList, GateMachine, GateOp};

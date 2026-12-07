@@ -30,6 +30,7 @@ CONFIGS=(
   "advrep|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=5"
   "adv|-G MS=20000 -G LANES=64 -G ADV=1"
   "advrev|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=7 -G BOARD_REV=1"
+  "advr|-G MS=20000 -G LANES=64 -G ADV=1 -G BOARD_REV=1"
   "mgmt|-G MS=20000 -G SELF=1"
   "x8|-G MS=20000 -G LANES=8"
 )
@@ -395,6 +396,38 @@ RUNS=(
   "adv|FAIL:UC-CR6|+FAULT=219"
   "adv|FAIL:UC-CR7|+FAULT=220"
   "adv|FAIL:UC-RG5|+FAULT=221 +UCIE_PINDEF_SV=ckp:lo"
+  # data lane repair of the x64 SystemVerilog module (round 8, UC-LN2 / UC-LN5 / UC-LN6): STUCKSV = lanes of the module's Transmitter that the Rust Receiver sees stuck (the module repairs
+  # onto TRD_P), STUCKRUST = lanes of the Rust Transmitter that the module's Receiver sees stuck (the module follows the Rust die's Apply repair)
+  "adv|PASS|+UCIE_STUCKSV=5|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,dlrep_rust_tx<=0,dlrep_sv_rx<=0,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=0|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=31|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=32|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=63|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=5,20|$NEED_ADV,dlrep_sv_tx>=2,dlrep_rust_rx>=2,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=7,40|$NEED_ADV,dlrep_sv_tx>=2,dlrep_rust_rx>=2,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=3,4,33,62|$NEED_ADV,dlrep_sv_tx>=4,dlrep_rust_rx>=4,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=5|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,dlrep_sv_tx<=0,dlrep_rust_rx<=0,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=0|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=31|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=32|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=63|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=5,20|$NEED_ADV,dlrep_rust_tx>=2,dlrep_sv_rx>=2,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=7,40|$NEED_ADV,dlrep_rust_tx>=2,dlrep_sv_rx>=2,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=3 +UCIE_STUCKRUST=50|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=5 +UCIE_PINDEF_SV=ckp:lo|$NEED_ADV,dlrep_sv_tx>=1,ckrep_rx>=1,trainerrors<=0"
+  "advr|PASS|+UCIE_STUCKSV=5|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "advr|PASS|+UCIE_STUCKRUST=40|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "advr|PASS|+UCIE_STUCKSV=3,4 +UCIE_STUCKRUST=33,60|$NEED_ADV,dlrep_sv_tx>=2,dlrep_rust_rx>=2,dlrep_rust_tx>=2,dlrep_sv_rx>=2,trainerrors<=0"
+  # late failures (MBTRAIN.LINKSPEED error -> MBTRAIN.REPAIR Apply repair), alone and added to an early repair
+  "adv|PASS|+UCIE_LATESV=3|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_LATERUST=12|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKSV=5 +UCIE_LATESV=20|$NEED_ADV,dlrep_sv_tx>=2,dlrep_rust_rx>=2,trainerrors<=0"
+  "adv|PASS|+UCIE_STUCKRUST=5 +UCIE_LATERUST=20|$NEED_ADV,dlrep_rust_tx>=2,dlrep_sv_rx>=2,trainerrors<=0"
+  "advr|PASS|+UCIE_LATESV=3|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
+  "advr|PASS|+UCIE_LATERUST=40|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  "adv|FAIL:UC-LN2|+FAULT=222 +UCIE_STUCKSV=5"
+  "adv|FAIL:UC-LN5|+FAULT=223 +UCIE_STUCKSV=5"
+  "adv|FAIL:UC-LN6|+FAULT=224 +UCIE_STUCKSV=5"
 )
 # SWEEP=1: the 20-seed sweep of the end-to-end scenarios of rounds 3 / 4 (seeds 1 .. 20: the module starts at a random time after the Rust die and the line flips bits at random
 # ticks, `+UCIE_SEED`): the compliance scenarios, the late lane faults and the width degrade; every run keeps the counters it needs. Run it with `RUN_FILTER=UCIE_SEED` to leave the

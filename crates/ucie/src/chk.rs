@@ -241,6 +241,11 @@ struct Side {
     /// Physical lanes of a Standard Package Transmitter that took a width degrade and must stay tri-stated (UC-LN3), set at the start of each LFSR window.
     tri_exp: Vec<bool>,
     bad: Vec<usize>,
+    /// Receiver lanes (bit q) that failed in the last Per Lane ID test of this module as the Transmitter of MBINIT.REPAIRMB (from the partner's results response; UC-LN5).
+    res_fail: Option<u64>,
+    /// Per Lane ID windows this module completed in MBINIT.REPAIRMB, and the count when its {Apply repair req} went out (UC-LN6).
+    rmb_ids: u32,
+    rmb_apply: Option<u32>,
     code: u8,
     id_done_in_state: bool,
     regs: Vec<(u8, u8, u64, u32, u32, u8)>,
@@ -393,6 +398,9 @@ impl Side {
             map_logical: (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect(),
             tri_exp: vec![false; g.lanes()],
             bad: Vec::new(),
+            res_fail: None,
+            rmb_ids: 0,
+            rmb_apply: None,
             code: lane::LM_ALL16,
             id_done_in_state: false,
             regs: Vec::new(),
@@ -826,6 +834,9 @@ impl Checker {
                 s.te_req_t = None;
                 s.te_hs = false;
                 s.orient = None;
+                s.res_fail = None;
+                s.rmb_ids = 0;
+                s.rmb_apply = None;
                 s.bad.clear();
                 s.code = lane::LM_ALL16;
                 s.rate = 0;
@@ -1672,6 +1683,11 @@ impl Checker {
         self.s[i].acm = m;
     }
 
+    /// The tick the checker stands at (125 ps ticks since its first `tick`).
+    pub fn now(&self) -> u64 {
+        self.t
+    }
+
     /// Test hook: arm the Per Lane ID window of module `i`.
     pub fn arm_id(&mut self, i: usize) {
         self.s[i].lfsr_armed_id = true;
@@ -1892,7 +1908,36 @@ impl Checker {
                         bad.push(a);
                     }
                 }
+                if m.name == "MBINIT.REPAIRMB Apply repair req" {
+                    // 4.5.3.3.6 (REPAIRMB step 4): the repair names the Transmitter lanes whose Receiver lanes failed, the lower of a group in TRD_P[0] / [2], the upper in TRD_P[1] / [3]
+                    let n = self.g.n;
+                    let rev = self.s[i].orient.unwrap_or(false);
+                    let failed: Vec<usize> = (0..n).filter(|q| self.s[i].res_fail.is_some_and(|f| f >> q & 1 != 0)).map(|q| if rev { n - 1 - q } else { q }).collect();
+                    let repairable = (0..n / 32).all(|gi| failed.iter().filter(|&&x| x / 32 == gi).count() <= 2);
+                    let mut want = failed;
+                    want.sort_unstable();
+                    let mut got = bad.clone();
+                    got.sort_unstable();
+                    if self.g.adv() && repairable && self.s[i].res_fail.is_some() && want != got {
+                        self.report(Rule::LnApply, format!("module {i}: {{MBINIT.REPAIRMB Apply repair req}} names Transmitter lanes {got:?}, the failed Receiver lanes of the partner's results are {want:?}"));
+                    }
+                    self.s[i].rmb_apply = Some(self.s[i].rmb_ids);
+                }
                 self.s[i].bad = bad;
+                if self.g.adv() {
+                    // the lanes of the data tests and of ACTIVE follow the repair from now on (a late repair of MBTRAIN.REPAIR has no Per Lane ID window to learn it from)
+                    let mut map = LaneMap::new(self.g);
+                    map.reversed = self.s[i].orient.unwrap_or(false);
+                    map.bad = self.s[i].bad.clone();
+                    let tl = map.tx_logical();
+                    self.s[i].map_logical = tl;
+                }
+            }
+            "MBINIT.REPAIRMB end req" => {
+                // step 6: an applied repair is checked by repeating the test (a new Per Lane ID window) before the substate ends
+                if self.s[i].rmb_apply.take().is_some_and(|c| c == self.s[i].rmb_ids) {
+                    self.report(Rule::LnRetest, format!("module {i}: {{MBINIT.REPAIRMB end req}} after an Apply repair without a repeated test"));
+                }
             }
             "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => {
                 self.s[i].code = (info & 7) as u8;
@@ -1913,6 +1958,10 @@ impl Checker {
         match req.name {
             "MBINIT.PARAM configuration req" => self.s[i].resp_rate = Some(((data & 0xf) as u8, data >> 9 & 1 != 0)),
             "MBTRAIN.SPEEDIDLE done req" => self.s[j].rate = self.neg_rate,
+            "Tx Init D to C results req" if self.s[j].st == S_MBINIT_REPAIRMB && self.g.adv() => {
+                let n = self.g.n;
+                self.s[j].res_fail = Some(!data & if n >= 64 { u64::MAX } else { (1u64 << n) - 1 });
+            }
             "LFSR_clear_error req" => {
                 let sj = self.s[j].st;
                 if sj == S_MBINIT_REPAIRMB {
@@ -2808,6 +2857,9 @@ impl Checker {
         let st = self.s[i].st;
         if self.s[i].id.on && (st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB) {
             self.id_windows += 1;
+            if st == S_MBINIT_REPAIRMB {
+                self.s[i].rmb_ids += 1;
+            }
             let w = self.s[i].id.clone();
             self.s[i].id.on = false;
             self.s[i].lfsr_armed_id = false;

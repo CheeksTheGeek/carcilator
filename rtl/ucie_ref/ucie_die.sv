@@ -354,8 +354,9 @@ module ucie_die #(
       cr_enc = (cr_bad == 2'd3) ? 2'd2 : cr_bad;
     end
   endtask
-  reg [15:0] id_hist [0:N-1]; integer id_since [0:N-1]; integer id_run [0:N-1]; integer id_best [0:N-1];
-  reg [22:0] rlf [0:N-1]; integer lane_err [0:N-1];
+  reg [15:0] id_hist [0:NT-1]; integer id_since [0:NT-1]; integer id_run [0:NT-1]; integer id_best [0:NT-1];
+  reg [22:0] rlf [0:NT-1]; integer lane_err [0:NT-1];
+  reg [31:0] txa32, rxa32, txa_live; reg [63:0] txbadm; reg peer_rev, lr_applied; integer lr_res, lr_tx_n, lr_rx_n; integer rxl [0:NT-1]; reg [NT-1:0] txd_core, od_t, oo_t;
   integer rblk_k; reg rblk_on; reg [7:0] rblk_b [0:N-1];
   reg cmp_lfsr; integer rx_framing_err;
   integer rx_blk_n;
@@ -409,6 +410,7 @@ module ucie_die #(
       if ({code, sub} == 16'hA500) req_data = ((CONT != 0) ? 64'h200 : 64'h0) | MAXRATE | ((SBFE != 0) ? 64'h4000 : 64'h0) | ((N == 8) ? 64'h2000 : 64'h0);   // bit 14: SFES
       if ({code, sub} == 16'hA501) req_data = (SBFE != 0) ? 64'd1 : 64'd0;                                                    // SBFE req bit 0: MTP
       if ({code, sub} == 16'h8501) req_data = (stt == S_MBINIT_REPAIRMB) ? 64'd1 : 64'd0;
+      if (({code, sub} == 16'hA512 || {code, sub} == 16'hB51C) && ADVP) req_data = {32'hFFFF_FFFF, txa32};   // the repair addresses TRD_P[3:0] (bits [63:32] as the Rust die sends them)
     end
   endfunction
 
@@ -523,8 +525,84 @@ module ucie_die #(
     begin
       for (q = 0; q < 4; q = q + 1) begin c_best[q] = 0; c_run[q] = 0; end
       v_best = 0; v_run = 0; v2_best = 0; v2_run = 0;
-      for (q = 0; q < N; q = q + 1) begin id_best[q] = 0; id_run[q] = 0; id_since[q] = 0; lane_err[q] = 0; rlf[q] = seed_of(q); end
+      for (q = 0; q < NT; q = q + 1) begin id_best[q] = 0; id_run[q] = 0; id_since[q] = 0; lane_err[q] = 0; rlf[q] = seed_of((rxl[q] >= 0) ? rxl[q] : q); end
       rblk_on = 0;
+    end
+  endtask
+
+  // ---- Advanced Package data lane repair (UCIe 4.0 4.3.1 .. 4.3.3, MBINIT.REPAIRMB steps 4 .. 6, MBTRAIN.REPAIR), written from the pseudo code of 4.3.3 ----------------------
+  // `txa32` / `rxa32` hold the four repair addresses {TRD_P[3], TRD_P[2], TRD_P[1], TRD_P[0]} of the {Apply repair req} (FFh: no repair); group 0 (TD_P[31:0]) uses TRD_P[0] for the
+  // lower and TRD_P[1] for the upper failed lane, group 1 (TD_P[63:32]) TRD_P[2] and TRD_P[3]. `rxl[q]`: the logical lane the Receiver lane q carries (-1: not checked).
+  // (the registers are declared with the Receiver arrays above)
+  function automatic integer lr_base(input integer p, input rv);
+    lr_base = rv ? (N - 1 - p) : p;
+  endfunction
+  // the logical lane the Transmitter physical lane p carries (reversal rv, repair addresses a); -1: not driven (a repaired-away lane, or a redundant lane without a repair)
+  function automatic integer lr_log(input integer p, input rv, input [31:0] a);
+    integer gi, lo, hi, x, y;
+    begin
+      lr_log = (p < N) ? lr_base(p, rv) : -1;
+      if (ADVP) begin
+        for (gi = 0; gi < N / 32; gi = gi + 1) begin
+          lo = 32 * gi; hi = lo + 31;
+          if (a[16*gi +: 8] != 8'hFF) begin
+            x = a[16*gi +: 8];
+            if (p >= lo && p < x) lr_log = lr_base(p + 1, rv);     // TD_P[x-i-1] = TD_L[x-i]
+            if (p == x) lr_log = -1;
+            if (p == N + 2 * gi) lr_log = lr_base(lo, rv);          // TRD_P[0] = TD_L[0]
+          end
+          if (a[16*gi + 8 +: 8] != 8'hFF) begin
+            y = a[16*gi + 8 +: 8];
+            if (p == y) lr_log = -1;
+            if (p > y && p <= hi) lr_log = lr_base(p - 1, rv);     // TD_P[y+j+1] = TD_L[y+j]
+            if (p == N + 2 * gi + 1) lr_log = lr_base(hi, rv);      // TRD_P[1] = TD_L[31]
+          end
+        end
+      end
+    end
+  endfunction
+  // does the redundant lane group of the redundant lane p carry a repair?
+  function automatic lr_grp(input integer p, input [31:0] a);
+    lr_grp = (p >= N) && (a[16*((p - N) / 2) +: 8] != 8'hFF);
+  endfunction
+  task rxmap_set(input rv, input [31:0] a);
+    integer p, q;
+    begin
+      for (q = 0; q < NT; q = q + 1) rxl[q] = -1;
+      for (p = 0; p < NT; p = p + 1) begin
+        q = rv ? ((p < N) ? (N - 1 - p) : (N + R - 1 - (p - N))) : p;
+        rxl[q] = lr_log(p, rv, a);
+      end
+    end
+  endtask
+  task lr_reset;
+    begin
+      txa32 = 32'hFFFF_FFFF; txa_live = 32'hFFFF_FFFF; rxa32 = 32'hFFFF_FFFF; txbadm = 64'd0; peer_rev = 0; lr_applied = 0; lr_res = 0; lr_tx_n = 0; lr_rx_n = 0;
+      rxmap_set(1'b0, 32'hFFFF_FFFF);
+    end
+  endtask
+  // the failed Receiver lanes `fl` (bit q: Receiver lane q failed) name the failed Transmitter lanes (the Transmitter reversal undone); up to two per group of 32 are repaired.
+  // lr_res: 0 nothing failed, 1 repair announced (txa32), 2 not repairable (or a failure after the repair of MBINIT.REPAIRMB: 4.5.3.3.6 step 6) -> TRAINERROR
+  task lr_decide(input [63:0] fl, input mbinit);
+    integer q, g2, c, k; reg [63:0] fp, nm; reg [7:0] a0, a1;
+    begin
+      lr_res = 0; fp = 64'd0;
+      for (q = 0; q < N; q = q + 1) if (fl[q]) fp[tx_rev ? (N - 1 - q) : q] = 1'b1;
+      if (fp != 64'd0) begin
+        nm = txbadm | fp;
+        if (mbinit && lr_applied) lr_res = 2;
+        else begin
+          lr_res = 1;
+          for (g2 = 0; g2 < N / 32; g2 = g2 + 1) begin
+            c = 0; a0 = 8'hFF; a1 = 8'hFF;
+            for (k = 0; k < 32; k = k + 1) if (nm[32 * g2 + k]) begin c = c + 1; if (c == 1) a0 = 32 * g2 + k; else if (c == 2) a1 = 32 * g2 + k; end
+            if (c > 2) lr_res = 2;
+            txa32[16*g2 +: 8] = a0; txa32[16*g2 + 8 +: 8] = a1;
+          end
+          if (FAULT == 223 && lr_res == 1 && txa32[7:0] != 8'hFF) txa32[7:0] = txa32[7:0] ^ 8'd1;   // fault 223 (UC-LN5): the repair names (and repairs) a lane that did not fail
+          if (lr_res == 1) begin txbadm = nm; lr_applied = 1; lr_tx_n = 0; for (k = 0; k < 64; k = k + 1) if (nm[k]) lr_tx_n = lr_tx_n + 1; end
+        end
+      end
     end
   endtask
 
@@ -533,7 +611,7 @@ module ucie_die #(
     begin
       r = 64'd0;
       // lanes the Receiver disabled by a width degrade report no failure ("they will ignore the information related to the disabled Lanes", 4.5.3.3.6)
-      for (p = 0; p < N; p = p + 1) r[p] = !rx_func[p] || (idp ? (id_best[p] >= 16) : (lane_err[p] == 0));
+      for (p = 0; p < N; p = p + 1) r[p] = !rx_func[p] || (rxl[p] < 0) || (idp ? (id_best[p] >= 16) : (lane_err[p] == 0));
       lane_results = r;
     end
   endfunction
@@ -2225,8 +2303,19 @@ module ucie_die #(
           if (FAULT == 220) rinfo[0] = ~rinfo[0];
         end
         16'hA50B: if (info[1:0] == 2'd0) begin rx_vrep = 1; r_rxv = 2'b00; end
+        16'hA512, 16'hB51C: if (ADVP) begin
+          // 4.3.1: the Receiver applies the repair of the Transmitter: a valid address is 0..31 (TRD_P[0]), 1..31 (TRD_P[1]), 32..63 (TRD_P[2]), 33..63 (TRD_P[3]); anything else is no repair
+          rxa32 = 32'hFFFF_FFFF; lr_rx_n = 0;
+          for (p = 0; p < 4; p = p + 1) begin
+            if ((p == 0 && data[7:0] <= 8'd31) || (p == 1 && data[15:8] >= 8'd1 && data[15:8] <= 8'd31) || (p == 2 && data[23:16] >= 8'd32 && data[23:16] <= 8'd63) || (p == 3 && data[31:24] >= 8'd33 && data[31:24] <= 8'd63)) begin
+              rxa32[8*p +: 8] = data[8*p +: 8]; lr_rx_n = lr_rx_n + 1;
+            end
+          end
+          rxmap_set(peer_rev, rxa32);
+        end
         16'hA50F: begin
           r = lane_results(1'b1); rdata = r; rhas = 1'b1;
+          if (!((popc({{(64-N){1'b0}}, r[N-1:0]}) * 2) > N)) peer_rev = 1;   // a mostly failed test: the partner reverses its lanes, the board is reversed
           rinfo = {11'd0, ((popc({{(64-N){1'b0}}, r[N-1:0]}) * 2) > N), 4'd0};
         end
         16'h8501: begin cmp_lfsr = (data[2:0] == 3'd0); rx_clear(); end
@@ -2402,8 +2491,12 @@ module ucie_die #(
         P_RMB_DECIDE: begin
           // failures among the lanes in use give the lane map code of this Transmitter; "Degrade not possible" ends in TRAINERROR
           if (ADVP) begin
-            // Advanced Package: no failed lane, no repair (4.5.3.3.6; the data lane repair of the Advanced Package is not modelled by this module)
-            if (((~test_results[N-1:0]) & tx_func) != {N{1'b0}}) begin to_trainerror(); nxt = PROG_LEN; end else nxt = L_RMB_END;
+            // Advanced Package (4.5.3.3.6 steps 4 .. 6): failed lanes are repaired onto the redundant lanes (4.3.1 .. 4.3.3), the test is repeated, a failure after the repair
+            // or more failures than the repair resources cover end in TRAINERROR; no failed lane: the substate ends
+            lr_decide({{(64-N){1'b0}}, (~test_results[N-1:0]) & tx_func}, 1'b1);
+            if (lr_res == 2) begin to_trainerror(); nxt = PROG_LEN; end
+            else if (lr_res == 1) nxt = L_RMB_REPAIR;
+            else nxt = L_RMB_END;
           end else begin
           if (((~test_results[N-1:0]) & tx_func) != {N{1'b0}}) my_code = std_code((~test_results[N-1:0]) & tx_func);
           if (my_code == 3'd0) to_trainerror(); else nxt = L_RMB_DEGRADE;
@@ -2413,6 +2506,7 @@ module ucie_die #(
           deg_mine_done = 1;
           if (deg_peer_seen) begin deg_decide(); nxt = deg_pc; end else nxt = PROG_LEN;
         end
+        P_APPLY_DONE: nxt = (st == S_MBINIT_REPAIRMB) ? ((FAULT == 224) ? L_RMB_END : L_RMB_TEST) : L_REPAIR_END;   // fault 224 (UC-LN6): the applied repair is not checked by a second test   // the applied repair is checked by repeating the test (REPAIRMB step 6)
         P_SPEED: begin rate = neg_rate; ui_ticks = (neg_rate == 1) ? 1 : 2; end
         P_LS_RESULT: begin ls_ok = ((data[N-1:0] | ~tx_func) == {N{1'b1}}); test_results = data; end
         P_LS_DECIDE: if (!ls_ok) nxt = L_LS_ERROR;
@@ -2420,7 +2514,11 @@ module ucie_die #(
       endcase
       if (prog(out_pc)[29:22] == S_MBTRAIN_LINKSPEED && out_pc == L_LS_DONE) begin next_valid = 1; next_state = S_LINKINIT; nxt = PROG_LEN; end
       // LINKSPEED error (4.5.3.4.9): the lanes that failed decide between the exit to repair (width degrade on a Standard Package) and the exit to a lower speed
-      if (out_pc == L_LS_ERROR) begin
+      if (out_pc == L_LS_ERROR && ADVP) begin
+        // Advanced Package: the failed lanes are repaired when at most two per group of 32 fail (the repairs add up), otherwise the speed degrades
+        lr_decide({{(64-N){1'b0}}, (~test_results[N-1:0]) & tx_func}, 1'b0);
+        nxt = (lr_res == 2) ? L_LS_TO_DEGRADE : L_LS_TO_REPAIR;
+      end else if (out_pc == L_LS_ERROR) begin
         if (std_code((~test_results[N-1:0]) & tx_func) != 3'd0) begin my_code = std_code((~test_results[N-1:0]) & tx_func); nxt = L_LS_TO_REPAIR; end
         else nxt = L_LS_TO_DEGRADE;
       end
@@ -2428,7 +2526,7 @@ module ucie_die #(
       if (out_pc == L_LS_TO_DEGRADE) begin
         if (neg_rate == 4'd0) to_trainerror(); else begin neg_rate = neg_rate - 4'd1; next_valid = 1; next_state = S_MBTRAIN_SPEEDIDLE; nxt = L_SPEEDIDLE; end
       end
-      if (out_pc == L_REPAIR) nxt = L_REPAIR + 1;          // Standard Package: apply degrade (the Advanced Package repair of the lanes is not modelled by this module)
+      if (out_pc == L_REPAIR) nxt = ADVP ? (L_REPAIR + 2) : (L_REPAIR + 1);          // Standard Package: apply degrade; Advanced Package: apply repair
       if (out_pc == L_REPAIR_END) begin next_valid = 1; next_state = S_MBTRAIN_TXSELFCAL; nxt = L_TXSELFCAL; end
       pc = nxt;
       end
@@ -2456,6 +2554,7 @@ module ucie_die #(
       rx_ckp_q = 0; rx_known_q = 0; v_hist = 0; v_n = 0; v2_hist = 0; v2_n = 0; adv_reset(); cmp_lfsr = 0; rx_framing_err = 0; rx_blk_n = 0; rblk_k = 0; rblk_on = 0;
       for (i = 0; i < 4; i = i + 1) begin c_edges[i] = 0; c_quiet[i] = 0; c_prev[i] = 0; end
       for (i = 0; i < N; i = i + 1) begin tlf[i] = seed_of(i); end
+      lr_reset(); txd_core = 0;
       rx_clear();
       tx_sb_d = 0; tx_sb_ck = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0; tx_rdck = 0; tx_rdvld = 0; tx_rdck_oe = 0; tx_rdvld_oe = 0; tx_ckn_oe = 0;
       st_x = 0; st_y = 0; mon_state = S_RESET; st_blocks_tx = 0; st_blocks_rx = 0; st_blocks_bad = 0; st_crc_err = 0; st_replays = 0; st_flits_tx = 0; mon_ifc = 0;
@@ -2681,10 +2780,10 @@ module ucie_die #(
           else v_run = 0;
         end
         // the pattern is sent 1111 0000 (first bit 1): after eight UI the first bit is the MSB of the history
-        for (lane = 0; lane < N; lane = lane + 1) begin
+        for (lane = 0; lane < NT; lane = lane + 1) if (rxl[lane] >= 0) begin
           id_hist[lane] = {id_hist[lane][14:0], (rx_data[lane] === 1'b1)};
           id_since[lane] = id_since[lane] + 1;
-          if (id_hist[lane] == rev16(id_pat(lane))) begin
+          if (id_hist[lane] == rev16(id_pat(rxl[lane]))) begin
             if (id_run[lane] == 0 || id_since[lane] == 16) begin id_run[lane] = id_run[lane] + 1; if (id_run[lane] > id_best[lane]) id_best[lane] = id_run[lane]; id_since[lane] = 0; end
           end else if (id_run[lane] > 0 && id_since[lane] >= 16) begin id_run[lane] = 0; id_since[lane] = 0; end
         end
@@ -2765,7 +2864,7 @@ module ucie_die #(
         S_TRAINERROR: begin
           // (the age of the state itself: `ph_age` was taken before a TRAINERROR entry of this very tick, when it still was the age of the state left)
           if (!tx_act && txq_n == 0 && (t - st_t0) > 16) begin
-            rev_tried = 0; tx_rev = 0; rate = 0; ui_ticks = 2; out_valid = 0; def_valid = 0; pc = 0; next_valid = 0; pat_wait = 0;
+            rev_tried = 0; tx_rev = 0; rate = 0; ui_ticks = 2; out_valid = 0; def_valid = 0; pc = 0; next_valid = 0; pat_wait = 0; lr_reset();
             tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; nf = N; nr = N;
             for (i = 0; i < 1; i = i + 1) begin end
             enter(S_RESET);
@@ -3042,7 +3141,7 @@ module ucie_die #(
       if (ld_ph >= 2 && st == S_ACTIVE) mon_ifc[17:14] = ld_k;
       if ((ld_ph == 3 && st != S_ACTIVE) || ld_hold) begin mon_ifc[7:4] = ld_k; mon_ifc[17:14] = ld_k; end
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
-      st_x = {15'd0, rgs1[4][0], at_enc, 3'd0, nrt, nf_dn[3:0], nf_n[3:0]};
+      st_x = {4'd0, lr_rx_n[3:0], lr_tx_n[3:0], 3'd0, rgs1[4][0], at_enc, 3'd0, nrt, nf_dn[3:0], nf_n[3:0]};
       st_y = {rlt_nakrx_n[3:0], rlt_req_n[3:0], rlt_err_n[7:0], rlt_chk_n[7:0], rlt_ins_n[7:0]};
       if (pm_ph == 4'd7) begin mon_ifc[3:0] = 4'd1; mon_ifc[13:10] = 4'd1; mon_ifc[17:14] = 4'd11; end   // the Adapter LSM leaves L1 once {Req.Active} / {Rsp.Active} are through
       mon_ifc[20] = rs_req; mon_ifc[21] = rs_ack; mon_ifc[22] = fs_req; mon_ifc[23] = fs_ack;
@@ -3096,11 +3195,11 @@ module ucie_die #(
     integer p; reg b;
     begin
       if ((l_vld === 1'b1) != (kk < 4)) rx_framing_err = rx_framing_err + 1;
-      for (p = 0; p < N; p = p + 1) begin
+      for (p = 0; p < NT; p = p + 1) if (rxl[p] >= 0) begin
         b = (rx_data[p] === 1'b1) ^ rlf[p][22];
         rlf[p] = lf_next(rlf[p]);
         if (cmp_lfsr) begin if (b) lane_err[p] = lane_err[p] + 1; end
-        else rblk_b[p][kk] = b;
+        else rblk_b[rxl[p]][kk] = b;
       end
     end
   endtask
@@ -3235,14 +3334,31 @@ module ucie_die #(
 
   // one UI of the transmitter: the Standard Package behaviour above, then (Advanced Package) the clock / track / Valid pins of 4.5.3.3.3 / 4.5.3.3.4 and the repair remap of 4.3.4 / 4.3.7
   task tx_ui_step;
+    integer lr_l;
     begin
       jc = (job == J_CLK); jv = (job == J_VAL); jid = (job == J_ID) && (tidle == 3); jp0 = job_pos;
+      if (ADVP) tx_data = txd_core;
       tx_ui_core;
       if (ADVP) begin
         // the redundant lanes carry their Per Lane ID (64 + k, Table 4-2) in the Per Lane ID pattern and are tri-stated otherwise
         for (rkk = 0; rkk < R; rkk = rkk + 1) begin
           tx_data[N + rkk] = (id_pat(64 + rkk) >> (jp0 % 16)) & 1'b1;
           tx_data_oe[N + rkk] = jid;
+        end
+        txd_core = tx_data;
+        // data lane repair (4.3.3): the lanes below the failed lane x carry the logical lane of their upper neighbour, the redundant lane TRD_P[0] the lowest one (and above a second
+        // failed lane y the other way round, TRD_P[1] the highest lane); the failed lane is tri-stated
+        // (a repair announced between two tests takes hold on the pins at the next UI that carries a forwarded clock edge: the data lanes never change without one, UC-MB7)
+        if (clk_st == 2 || txa32 == 32'hFFFF_FFFF) txa_live = txa32;
+        if (txa_live != 32'hFFFF_FFFF && FAULT != 222) begin
+          od_t = tx_data; oo_t = tx_data_oe;
+          for (rkk = 0; rkk < NT; rkk = rkk + 1) begin
+            lr_l = lr_log(rkk, tx_rev, txa_live);
+            if (rkk < N ? (lr_l < 0 || lr_l != lr_base(rkk, tx_rev)) : lr_grp(rkk, txa_live)) begin
+              tx_data[rkk] = (lr_l < 0) ? 1'b0 : od_t[lr_base(lr_l, tx_rev)];
+              tx_data_oe[rkk] = (lr_l < 0) ? 1'b0 : oo_t[lr_base(lr_l, tx_rev)];
+            end
+          end
         end
       end
       tx_rdck = 1'b0; tx_rdvld = 1'b0; tx_rdck_oe = 1'b0; tx_rdvld_oe = 1'b0; tx_ckn_oe = tx_ck_oe;

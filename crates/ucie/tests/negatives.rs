@@ -798,6 +798,25 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
+        Rule::LnApply => lane_case(
+            Geometry::ADV32,
+            |c| {
+                // lane 3 failed in the partner's results, the repair names lane 5 (the pins follow the announcement, so UC-LN2 stays quiet)
+                c.inject(0, "Tx Init D to C results req", 0, 0);
+                c.inject(1, "Tx Init D to C results resp", 0, 0xFFFF_FFFF & !(1 << 3));
+                c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, 0xFFFF_FFFF_FFFF_FF05);
+                c.inject(1, "MBINIT.REPAIRMB Apply repair resp", 0, 0);
+            },
+            |tx| tx.map.bad = vec![5],
+        ),
+        Rule::LnRetest => {
+            let mut c = Checker::new(Geometry::ADV32, MS);
+            c.assume_state(0, S_MBINIT_REPAIRMB);
+            c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, 0xFFFF_FFFF_FFFF_FF05);
+            c.inject(1, "MBINIT.REPAIRMB Apply repair resp", 0, 0);
+            c.inject(0, "MBINIT.REPAIRMB end req", 0, 0);
+            c.rule_ids()
+        }
         Rule::LnDegrade => lane_case(
             Geometry::STD16,
             |c| {

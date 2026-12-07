@@ -52,6 +52,8 @@ impl Rule {
             Rule::TrLfsr => "1.1",
             Rule::LnReversal => "1.0",
             Rule::LnRepair => "1.0",
+            Rule::LnApply => "1.0",
+            Rule::LnRetest => "1.0",
             Rule::AdCrc => "1.0",
             Rule::AdHeader => "1.0",
             Rule::AdSeq => "1.0",

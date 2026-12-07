@@ -1078,6 +1078,11 @@ impl Phy {
         self.pat_wait = true;
     }
 
+    /// Data lanes repaired onto the redundant lanes: (this Transmitter's, the partner Transmitter's that this Receiver follows).
+    pub fn lane_repairs(&self) -> (usize, usize) {
+        (self.mbtx.map.bad.len(), self.peer_bad.len())
+    }
+
     /// Management Transport on the sideband is negotiated in both directions (SB_MGMT_UP, 4.5.3.3.1.1).
     pub fn sb_mgmt_up(&self) -> bool {
         !self.sb_mgmt_cleared && self.sfes_neg && self.sb_tx_mtp && self.sb_rx_mtp
@@ -1293,11 +1298,20 @@ impl Phy {
             "MBTRAIN.REPAIR init req" => next = if g.adv() { L_REPAIR + 2 } else { L_REPAIR + 1 },
             "MBTRAIN.LINKSPEED error req" => {
                 let failed = self.failed_lanes();
-                let repairable = if g.adv() { (0..g.n / 32).all(|gi| failed.iter().filter(|&&x| x / 32 == gi).count() <= 2) } else { lane::std_map_code(g.n, &failed) != lane::LM_NONE };
+                // Advanced Package: the failed Receiver lanes name Transmitter lanes (the reversal undone) and add to the lanes repaired before (a model fix of round 8: the earlier
+                // code replaced the repairs and ignored the reversal)
+                let mut adv_bad: Vec<usize> = failed.iter().map(|&l| if self.mbtx.map.reversed { g.n - 1 - l } else { l }).collect();
+                for b in &self.bad {
+                    if !adv_bad.contains(b) {
+                        adv_bad.push(*b);
+                    }
+                }
+                adv_bad.sort_unstable();
+                let repairable = if g.adv() { (0..g.n / 32).all(|gi| adv_bad.iter().filter(|&&x| x / 32 == gi).count() <= 2) } else { lane::std_map_code(g.n, &failed) != lane::LM_NONE };
                 if repairable {
                     if g.adv() {
-                        self.bad = failed.clone();
-                        self.mbtx.map.bad = failed;
+                        self.bad = adv_bad.clone();
+                        self.mbtx.map.bad = adv_bad;
                     } else {
                         self.my_code = lane::std_map_code(g.n, &failed);
                     }

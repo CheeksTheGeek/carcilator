@@ -71,6 +71,8 @@ P = {
     'TrLfsr': ['{LFSR_clear_error req}'],
     'LnReversal': ['Lane reversal is discovered and applied'],
     'LnRepair': ['Lane remapping is accomplished by'],
+    'LnApply': ['Apply repair req', 'Repair Address for TRD_P[1]'],
+    'LnRetest': ['applied repair is checked by UCIe Module by repeating'],
     'LnDegrade': ['Standard Package Logical Lane Map', 'Transmitters of the disabled Lanes'],
     'AdCrc': ['The CRC generator polynomial'],
     'AdHeader': ['Flit Header'],

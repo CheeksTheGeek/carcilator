@@ -214,9 +214,10 @@ fn reg_fields_sit_at_bits_3_0_7_4_9_8_11_10() {
     ck.partner_applied("MBINIT.REPAIRCLK apply repair req", 2);
     ck.send("MBINIT.REPAIRVAL apply repair req", 0);
     ck.partner_applied("MBINIT.REPAIRVAL apply repair req", 3);
-    assert_eq!(ck.reg(), 1 | 2 << 4 | 0 << 8 | 3 << 10);
+    // TRDCK_P = 1, RRDCK_P = 2, TRDVLD_P = 0, RRDVLD_P = 3
+    assert_eq!(ck.reg(), 0xc21);
     ck.partner_applied("MBINIT.REPAIRVAL apply repair req", 0);
-    assert_eq!(ck.reg(), 1 | 2 << 4 | 0 << 8 | 0 << 10);
+    assert_eq!(ck.reg(), 0x21);
 }
 
 /// 9.5.3.39 TRDCK_P = 7: the check repair failed (TRAINERROR after a check round); a TRAINERROR before any check leaves the field "none" (Fh).
@@ -794,6 +795,30 @@ fn check_round_with_two_toggling_pins_names_the_one_with_more_bursts() {
     assert!(has(&v, Rule::CrRemap), "{v:?}");
 }
 
+/// UC-CR3: the exit of an unrepairable plan (two lanes need repair) is taken at the plan stage; a die that runs a check round first and exits afterwards did not.
+#[test]
+fn an_exit_after_a_check_round_is_not_the_plan_stage_exit() {
+    let mut ck = CkTrack::new();
+    let mut t = 0;
+    ck.begin();
+    for (p, log) in [(Pin::Ckp, 0u16), (Pin::Ckn, 0), (Pin::Rdck, 8), (Pin::Trk, 4)] {
+        let rx = if p == Pin::Ckp || p == Pin::Ckn { vec![] } else { vec![(p, good())] };
+        round_lv(&mut ck, &mut t, false, &[(p, good())], &rx, Some(log), 8);
+    }
+    round_lv(&mut ck, &mut t, true, &[(Pin::Ckn, good())], &[], None, 8);
+    let v = ck.send("TRAINERROR Entry req", 0);
+    assert!(has(&v, Rule::CrPlan), "{v:?}");
+    // the plan stage exit itself is fine
+    let mut ck = CkTrack::new();
+    let mut t = 0;
+    ck.begin();
+    for (p, log) in [(Pin::Ckp, 0u16), (Pin::Ckn, 0), (Pin::Rdck, 8), (Pin::Trk, 4)] {
+        let rx = if p == Pin::Ckp || p == Pin::Ckn { vec![] } else { vec![(p, good())] };
+        round_lv(&mut ck, &mut t, false, &[(p, good())], &rx, Some(log), 8);
+    }
+    assert!(ck.send("TRAINERROR Entry req", 0).is_empty());
+}
+
 /// The same with malformed bursts: 200 bursts of 30 edges (200 events) against 300 clean bursts.
 #[test]
 fn check_round_with_two_toggling_pins_counts_malformed_bursts_once() {
@@ -1223,6 +1248,47 @@ fn sbinit_of_a_clean_advanced_package_pair_ends_at_a_fixed_tick() {
 
 /// Measured on the unmutated tree (round 8 lane uciesurvA); the value changes only when the model's SBINIT timing is changed on purpose.
 const GOLDEN_SBINIT_END: u64 = 88_642;
+
+/// Module A starts `ahead` ticks before module B (B never sees what A sent meanwhile): returns both Results and the tick (counted from B's start) at which both are in
+/// MBINIT.PARAM.
+fn async_sbinit(ahead: u64, no_mirror: bool) -> (Option<u8>, Option<u8>, u64) {
+    let mut l = adv_link();
+    l.a.flt_sb.no_mirror = no_mirror;
+    for _ in 0..ahead {
+        let ra = ucie::link::wire(l.g, &l.tb, &l.b_to_a);
+        l.ta = l.a.step(&ra);
+    }
+    for _ in 0..300_000 {
+        l.step();
+        if l.a.st == S_MBINIT_PARAM && l.b.st == S_MBINIT_PARAM {
+            break;
+        }
+    }
+    (l.a.sb_res, l.b.sb_res, l.t)
+}
+
+/// 4.5.3.2: the dies start their sideband initialisation independently; whatever the offset (a fraction of a word up to several words) both Receivers freeze the same
+/// Result (all four combinations) and the initialisation ends at the same tick after the later start. The ticks are "defined here", measured on the unmutated tree.
+#[test]
+fn sbinit_with_the_dies_starting_at_different_ticks() {
+    for (ahead, no_mirror, end) in [
+        (1, false, 88_642),
+        (3, false, 88_642),
+        (31, false, 88_642),
+        (64, false, 88_642),
+        (100, false, 88_642),
+        (129, false, 88_642),
+        (200, false, 88_642),
+        (517, false, 89_602),
+        (1, true, 88_642),
+        (64, true, 88_642),
+        (100, true, 88_642),
+        (200, true, 88_642),
+    ] {
+        let (ra, rb, t) = async_sbinit(ahead, no_mirror);
+        assert_eq!((ra, rb, t), (Some(15), Some(15), end), "A starts {ahead} ticks ahead, no_mirror {no_mirror}");
+    }
+}
 
 /// The sideband initialisation of every pass through SBINIT (after each TRAINERROR) takes as long as the first one: the detection state of the Receivers is cleared on entry.
 #[test]

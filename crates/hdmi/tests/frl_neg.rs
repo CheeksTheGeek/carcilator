@@ -522,7 +522,7 @@ fn packet_length_limits_2_and_1023_pass_and_0_and_1_fail() {
     assert!(packet_rules(blank(1022)).is_empty(), "Map Length 1023");
     assert_eq!(packet_rules(vec![map(ty::BLANK, 1)]), vec!["HDMI21-F6"], "Map Length 1 is for the Gap Character only");
     assert_eq!(packet_rules(vec![map(ty::ACTIVE, 0)]), vec!["HDMI21-F6"], "Map Length 0");
-    // 1024 cannot be written: the Map Length field is 10 bits (the +1 mutant of V21.max_len is equivalent, docs/ref/hdmi/mutation2-frl.md)
+    // 1024 cannot be written: the Map Length field is 10 bits (the +1 mutant of V21.max_len is equivalent, docs/ref/hdmi/mutation2.md)
 }
 
 #[test]
@@ -771,7 +771,7 @@ fn every_link_training_pattern_is_checked_on_every_lane() {
 
 #[test]
 fn the_map_length_field_cannot_exceed_1023() {
-    // the equivalence argument for the +1 mutant of V21.max_len (docs/ref/hdmi/mutation2-frl.md): a 10 bit field has no value above 1023
+    // the equivalence argument for the +1 mutant of V21.max_len (docs/ref/hdmi/mutation2.md): a 10 bit field has no value above 1023
     for w in [0u16, 0x03FF, 0xFFFF, 0x8000] {
         assert!(packet::map_parts(w).1 <= 1023);
     }

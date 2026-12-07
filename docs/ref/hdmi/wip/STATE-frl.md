@@ -15,7 +15,7 @@ Facts found (also for the lead):
 | 3 link training (incl. retraining test) | DONE |
 | 4 rules (32) + checker + frl_neg | DONE |
 | 5 SV reference + Carcilator E2E | DONE: 5 configs, 29 FAIL runs + clean / error runs; see the final report for the run counts |
-| 6 mutation | DONE: 62 targets, 61 killed, 1 equivalent (V21.max_len +1), docs/ref/hdmi/mutation2-frl.md |
+| 6 mutation | DONE: 62 targets, 61 killed, 1 equivalent (V21.max_len +1), docs/ref/hdmi/mutation2.md |
 | 7 README-frl.md | DONE |
 
 Resume (if the E2E has to be rerun): build each config once (`tools/hdmi2/build.sh frl <name> $OUT_ROOT/<name> -G ...`, parameters in tools/hdmi2/configs.d/frl.sh, ~5 min each, they can run in parallel), then

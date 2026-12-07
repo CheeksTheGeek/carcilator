@@ -173,7 +173,7 @@ impl Foreign for Hdmi2ExtMon {
                     let (f, s, b) = (self.counts[0], self.counts[1], self.counts[2]);
                     if let Some(t0) = self.frame_t0 {
                         let fr = Frame { vfront: f, vsync: s as u32, vback: b as u32, period_ps: t - t0 };
-                        let fo = if self.base.vsync > 0 && s as u32 % self.base.vsync == 0 { (s as u32 / self.base.vsync).max(1) } else { 1 };
+                        let fo = if self.base.vsync > 0 && (s as u32).is_multiple_of(self.base.vsync) { (s as u32 / self.base.vsync).max(1) } else { 1 };
                         self.hash = (self.hash ^ f as u64).wrapping_mul(0x100_0000_01b3);
                         self.chk.end_mtw(t, &fr);
                         self.chk.emp.set_fapa(self.base.vblank(), fo);

@@ -20,7 +20,7 @@ HDMI_TARGET_PREFIX=hdmi3f for the final build. Rule prefixes HDMI2-* / HDMI21-*;
   c16b18b.rs, rs.rs, README-frl.md section 3. New `frl/unverified.rs` (Rule::unverified_input) and a last section of rules2.md list the rules excluded from any compliance claim: F4..F12, R1, R2, T12.
   Tables needed: 16b18b 9b10b + 7b8b sheets (6.5.8 / Table 4-1) and RS vectors (6.5.4.4 / Table 4-1; feed order, parity order).
 * Item 2 (limits/rule-off mutation, `tools/hdmi2/mutate.sh`, 261 targets after fixing gen_mutation_targets.py duplicate ids): result /mnt/bulk/carc-scratch-models/hdmi3/mut_limits.tsv: 351 mutants, 348 killed, 3 survived, 0 na
-  (V20.ced_*, hpd_reset, rr_holdoff, rr_tbuf, rr_timeout all killed/reached now). Survivors = equivalents to write up: `V21.max_len +1` (10 bit field, see mutation2-frl.md), `V20.char_rate_limit_hz +-1`
+  (V20.ced_*, hpd_reset, rr_holdoff, rr_tbuf, rr_timeout all killed/reached now). Survivors = equivalents to write up: `V21.max_len +1` (10 bit field, see mutation2.md), `V20.char_rate_limit_hz +-1`
   (above = k*1e12 > limit*period over integer ps periods: the nearest integer period is >= 6e7 away from the limit for k=1 and >= 1e8 for k=4, so +-1 Hz (+-period) never flips it; for period >= 2942 / 11765 the product exceeds the limit by >=2.8e8 / 1e8 x ... always).
 * Source mutation (`tools/hdmi2/mutate_src.sh`, mutate.py regex fixed for ids with numerals): group `lead` was RUNNING (log /mnt/bulk/carc-scratch-models/hdmi3/msrc_lead.log, rows in /mnt/bulk/carc-scratch-models/hdmi3/msrc/lead.tsv,
   CARGO_TARGET_DIR hdmi3s, ~1000 mutants; 381 done at pause: 268 killed, 96 survived, 17 cfail). Survivors so far in link20.rs were addressed by bf21a182 (not yet re-verified with `MUT_ONLY=msrc/lead.tsv`).
@@ -30,7 +30,7 @@ HDMI_TARGET_PREFIX=hdmi3f for the final build. Rule prefixes HDMI2-* / HDMI21-*;
    (hf: add tests for `(7..=31)` bound (5 bit length: 32 unreachable = equivalent) and `ScdcDependent` with rr_capable only / lte only, in tests/link20_limits.rs e1_e4). Rerun survivors with `MUT_ONLY=<lead.tsv>`.
    Known equivalents to document: link20.rs `depth_bits > 24` vs `> 25` (depths are 24/30/36/48); `sscp_seen > 0` -> `>= 0` (scrambled implies an SSCP seen).
 2. Groups `frl`, `ext`, `earc` of mutate_src.sh (166 / 251 / 228 mutants) never run; triage the same way.
-3. Write docs/ref/hdmi/mutation2.md merging mutation2-frl.md, mutation2-ext.md and the lead slice (numbers above + survivors/equivalence notes); delete the two slice files or leave them pointing at it.
+3. Write docs/ref/hdmi/mutation2.md merging mutation2.md, mutation2.md and the lead slice (numbers above + survivors/equivalence notes); delete the two slice files or leave them pointing at it.
 4. Final E2E in a FRESH OUT_ROOT on the FINAL tree (model changed after the provisional run: the provisional run in /mnt/bulk/carc-scratch-models/hdmi3/final, logs summary_f1..f6.txt, may still be running/finished -
    it is stale w.r.t. bf21a182). Build + run all configs (6 groups, see below), CPUS=2-char ranges, `OUT_ROOT=... HDMI_TARGET_PREFIX=hdmi3f SUMMARY=$OUT_ROOT/summary_fN.txt tools/hdmi2/run_all.sh <configs>`:
    {scr_lo scr_slow scr_hi} {scr_rr plain20 nosc y420_8 y420_pr} {frl4 frl4fb frl4ffe frl4end frl3} {ext} {dmac earc_cm} {y420_10 y420_10nd y420_lo}. Every run must match. Provisional: frl 36/36 and ext+dmac+earc 77/77 matched on the merged tree.

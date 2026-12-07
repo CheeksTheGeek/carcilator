@@ -38,11 +38,35 @@ Slice history of the limit runs: the FRL slice reported 62 targets (30 `V21` lim
 
 ## 2. Source mutants (`mutate_src.sh`)
 
-@@SRC_TABLE@@
+Final state of each group after the tests of section 3 (every mutant of the group was run; the survivors of a pass were rerun after the tests for them were written; ids are `file:line:kind:detail`, the rows are kept in the lane scratch directory and are reproducible with `tools/hdmi2/mutate_src.sh <out> <group>`):
+
+| Group | Files | Mutants | Killed | Equivalent (section 4) | CFAIL (section 5) | Unexplained |
+|-------|-------|---------|--------|------------------------|-------------------|-------------|
+| `lead` | `link20.rs` | 252 | 248 | 1 | 3 | 0 |
+| | `scdc.rs` | 369 | 322 | 16 | 31 | 0 |
+| | `descr.rs` | 176 | 129 | 15 | 32 | 0 |
+| | `scramble.rs` | 117 | 85 | 3 | 29 | 0 |
+| | `ycc420.rs` | 45 | 35 | 0 | 10 | 0 |
+| | `hf_vsdb.rs` | 46 | 45 | 1 | 0 | 0 |
+| | **total** | **1005** | **864** | **36** | **105** | **0** |
+| `frl` | `frl/check.rs` | 165 | 157 | 8 | 0 | 0 |
+| `ext` | `ext/allm.rs`, `ext/emp.rs`, `ext/vrr.rs` | 248 | 245 | 3 | 0 | 0 |
+| `earc` | `earc.rs`, `earc/dmac.rs` | 223 | 222 | 1 | 0 | 0 |
+
+The first pass of the lead group (run before this report) had 573 killed, 328 survived, 104 CFAIL. Of its 55 `link20.rs` survivors 54 were killed by `tests/link20_mut.rs` (re-verified here with `MUT_ONLY`: one survivor remains, `link20.rs:668`, equivalent); of the 273 others, 231 were killed by `tests/scdc_mut.rs` / `tests/hdmi20_mut2.rs` in the second pass and 6 more by the two tests added after it (`p5v_loss_clears_exactly_the_ced_register_bytes_0x50_to_0x5a`, `a_trailing_island_guard_band_with_a_damaged_channel_0_is_relabelled_as_nibble_0xc`); one CFAIL appeared (`scdc.rs:465`, section 5).
 
 ## 3. Survivors closed by tests (what kills what)
 
-@@KILLERS@@
+| Area | New tests (all cite the clause they hold the code to) | Survivors they closed |
+|------|-----------------------------------------------------|-----------------------|
+| SCDC register file, Read Request machine (`scdc.rs`) | `tests/scdc_mut.rs`: the register map of Table 10-15 and the update flag bits of 10-18, power-on state, TMDS / FRL configuration bits, update flag log and Read Request events, status and pattern request nibbles per lane, Valid bit clears on 0 -> 1 only, the 4-errors-in-1-second window to the picosecond for CED and RS, saturation at 0x7FFF, 15 bit counts on lane 3 and RSCC, checksum with 3 and 4 lanes, every reserved offset, the update flag read stamp, writable bits, the manufacturer block, +5 V loss (all CED bytes, nothing around them), the RR_Enable-survives defect, the 100 ms HPD reset, TestReadRequest to the picosecond, `ScdcTarget` auto-increment and the Update Read, `ReadRequest` tBUF / 1 ms time-out / 10 ms hold-off to the picosecond, STOP-only acknowledge, not-acknowledged transfer, acknowledged transfer | 147 of the 164 `scdc.rs` survivors (16 equivalent, 1 CFAIL) |
+| descrambler, scrambler (`descr.rs`, `scramble.rs`) | `tests/hdmi20_mut2.rs`: the XOR masks of Tables 6-11, 6-12, 6-16 bit for bit over all 65536 LFSR states, Tables 6-13 / 6-14 / 6-15, `classify`, data islands through scrambler and descrambler for all four hs / vs guard band combinations, damaged leading and trailing guard bands, SSCP completed by exactly the 8th character, the two clock lag, a 9 character run, partial channel control characters, a scrambled control code after an unscrambled period | 44 of the 59 `descr.rs` survivors, 25 of the 28 `scramble.rs` survivors |
+| 4:2:0 test picture (`ycc420.rs`) | `the_4_2_0_test_picture_is_the_defined_pattern` (the formulas pinned over a grid and by spot values; the SV source writes the same formulas) | all 19 |
+| HF-VSDB (`hf_vsdb.rs`) | RR_Capable / LTE_340Mcsc_scramble each alone, each DC_xx_420 bit alone | 2 of 3 |
+| `link20.rs` | `tests/link20_mut.rs` (bf21a182) | 54 of 55 |
+| FRL checker (`frl/check.rs`) | `tests/frl_neg.rs`: a Super Block with no marker on any lane, every CED byte alone for 3 and 4 lanes, both RSCC bytes bit for bit and at a count of 256, the guard band once per line and for a 6 byte line, ReadyFirst for every rate | 23 of 31 |
+| ALLM / EMP / VRR (`ext/*.rs`) | `tests/ext_neg.rs`: an HF-VSIF shorter than PB5, the EMP first packet Sequence_Index / reserved bits / DS_Type 3, vendor OUI 0 at exactly 3 bytes, two byte vendor sets, continuation packets (no open set, Last flag, FAPA of every packet), every VTEM field with VRR off, the Base_Refresh_Rate rounding at 59.499 / 59.500 Hz, FVA without the sink bit, an irregular timing, MMAX with VRRMIN = 1, negative MVRR needing CNMVRR and FVA together | 31 of 34 |
+| eARC CMDC / DMAC (`earc.rs`, `earc/dmac.rs`) | `tests/earc_neg.rs`, `tests/dmac_neg.rs`: every bit of the packet frame, COMMA ON bit and toggle times, the 50 ms end of a discovery attempt to the picosecond, a Master that starts over the Slave, a Slave that issues a command / uses an unknown op code / answers out of phase, the EARC_TX_STAT reserved bits, a status read is no capabilities read, a lost preamble, a format change signalled by channel status bit 0 | 19 of 20 |
 
 ## 4. Equivalent mutants (written arguments)
 
@@ -92,6 +116,15 @@ An equivalent mutant is one whose behaviour is identical for every input the cod
 | 623 | `0x50..=0x55` -> `0x4F..=0x55` | offsets below 0x50 return before this line (`_ => return` of the index match) |
 | 625 | `a.off < 0x57` -> `a.off < 0x56` | `is_ced` already excludes offset 0x56 (the checksum has its own statement), so 0x56 is never judged here whichever way the bound goes |
 
+
+**`ext/emp.rs`, `ext/vrr.rs`, `earc/dmac.rs`**
+
+| Line | Mutant | Why it cannot change a result |
+|------|--------|-------------------------------|
+| `emp.rs:248` (twice) | `ds.length >= 3` -> `>= 2`, `payload.len() >= 3` -> `>= 2` | both guard the same indexing `payload[..3]`: the payload is never longer than the declared length, so `payload.len() >= 3` already implies `length >= 3`; and a payload of exactly 2 bytes needs a length of 2, which the first operand (`length >= 3`) excludes before the second is evaluated |
+| `vrr.rs:356` | `vrrmin > 0` -> `>= 0` | with VRRMIN = 0, `mmax_v` is `i64::MAX` (line 354) and `m > MAX` is never true |
+| `dmac.rs:588` | `self.gap.unwrap_or(0)` -> `1` | a missing gap is 0 ps or 1 ps, and both are below the 100 ms the next statement compares against |
+
 ## 5. Not compiled (CFAIL)
 
 `CFAIL` mutants are mutants of types and array lengths that no longer compile (for example `[u8; 3]` -> `[u8; 4]` of a parameter whose callers pass three octets), of suffixes and of shifts whose operand type changes; they are
@@ -99,4 +132,7 @@ not counted as killed and have nothing to kill. `scdc.rs:465` (`set_manufacturer
 
 ## 6. Model and testbench bugs found on the way
 
-@@BUGS@@
+* **`earc/dmac.rs` `DmacChecker::block_done` panicked on a stream that loses a sub-frame** (`copy_from_slice` of a channel status block shorter than 192 bits, after the preamble of a sub-frame was missing and the sub-frame count slipped by one). Found while writing the test for the `DmPreamble` source mutant at the end of a stream. Fixed in the model (a block that is not complete is not judged and is no reference for the next one); the E2E bench `dmac` and `earc_cm` were rebuilt and rerun on the fixed tree.
+* **`rtl/hdmi2_ref/scdc_master.sv` kept clocking after a not-acknowledged address** (fault 18, "SCDC accessed although the sink has no SCDC", also fired `I2C-P7`, so the run was not caught by exactly its own rule). Testbench defect, fixed: the master sends STOP after a NACK of the address (UM10204 3.1.6).
+* **`crates/hdmi2-carc/src/tmds20.rs`**: the sink EDID of the `nosc` config declared `LTE_340Mcsc_scramble` without `SCDC_Present`, which rule `HDMI2-E3` correctly reported (the clean `nosc` run failed). Testbench defect, fixed in the EDID generator (10.3.2).
+* FAULT=15 (a clock outage that overruns 6.1.3.2 step 3) fires exactly `HDMI2-R13` (one defect, one rule; decision of the earlier lane, `link20.rs` `ratio_resume_late`).

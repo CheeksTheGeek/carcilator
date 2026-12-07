@@ -4,7 +4,7 @@
 Written from **High-Definition Multimedia Interface Specification Version 2.1** (HDMI Forum, licensed; the PDF and its text extraction stay outside git: PDF in
 `/root/hw-specs/vesa-displayport-hdmi/`, text extract `/mnt/ssd/carc-models-specs/hdmi2/`). Section numbers are that document's. Everything is paraphrased; only short quotes are cited.
 The rule catalogue is [rules2.md](rules2.md) (section "FRL link", generated from `crates/hdmi/src/frl/rules.rs` by `crates/hdmi/tests/catalogue2.rs`); the mutation report is
-[mutation2-frl.md](mutation2-frl.md). Code: `crates/hdmi/src/frl/`, tests `crates/hdmi/tests/frl_*.rs` and the unit tests inside the modules, SV reference `rtl/hdmi2_ref/frl_src.sv` +
+[mutation2.md](mutation2.md). Code: `crates/hdmi/src/frl/`, tests `crates/hdmi/tests/frl_*.rs` and the unit tests inside the modules, SV reference `rtl/hdmi2_ref/frl_src.sv` +
 `tb_frl.sv`, Carcilator foreign module `crates/hdmi2-carc/src/frl.rs`, tools `tools/hdmi2/{shell.d/frl.py,kinds.d/frl.sh,configs.d/frl.sh}`.
 
 ## 1. What is modelled

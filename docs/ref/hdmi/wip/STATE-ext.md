@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 # hdmi2 slice e (VRR / ALLM / EMP / eARC): state
 
-All six steps are done; see `docs/ref/hdmi/README-ext.md` (what is modelled, every "defined here", gaps, E2E coverage) and `docs/ref/hdmi/mutation2-ext.md`.
+All six steps are done; see `docs/ref/hdmi/README-ext.md` (what is modelled, every "defined here", gaps, E2E coverage) and `docs/ref/hdmi/mutation2.md`.
 
 Env: CARGO_TARGET_DIR=/mnt/bulk/carc-target/hdmi2x TMPDIR=/mnt/bulk/carc-scratch-models/hdmi2x/tmp, `taskset -c 1-15,17-31`, OUT_ROOT=/mnt/bulk/carc-scratch-models/hdmi2x/out HDMI_TARGET_PREFIX=hdmi2x.
 Run: `tools/hdmi2/run_all.sh ext earc_cm dmac` (`EARC_SHARD=i/n` shards the eARC runs); mutation: `tools/hdmi2/mutate.sh out.tsv "cores"`.

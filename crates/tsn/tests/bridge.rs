@@ -167,5 +167,66 @@ fn e4_class_slope_is_the_sum() {
     assert_eq!(chk(sum + 1), vec!["TSN-E4"]);
     assert_eq!(chk(sum - 1), vec!["TSN-E4"]);
     assert_eq!(chk(spec().bandwidth_bps()), vec!["TSN-E4"]);
-    let _ = BridgeRule::ALL;
+}
+
+/// (rule id, kind, ids reported) for BR1, BR2 and E1 .. E4: `neg` a gross violation, `limit` the last conforming case, `exact` one unit (a class, a priority, an octet, a ps, an
+/// idleSlope unit) beyond it.
+fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let recv = |ipv: Option<u8>, q: usize, txp: u8| {
+        let mut b = bp();
+        b.receive(1000, 1, 7, 2, 100, 122, Decision::Pass { ipv, de: false }, Some(q), txp);
+        ids(&b)
+    };
+    let tf = |stream: Option<u32>, prio: u8, msdu: u32| {
+        let mut t = tk();
+        t.frame(0, stream, prio, msdu);
+        eids(&t)
+    };
+    let two = |gap: Ps| {
+        let mut t = tk();
+        t.frame(0, Some(1), 3, 100);
+        t.frame(gap, Some(1), 3, 100);
+        eids(&t)
+    };
+    let slope = |v: u64| {
+        let mut l: Log<EndRule> = Log::default();
+        check_class_slope(&[spec(), StreamSpec { id: 2, ..spec() }], 3, v, &mut l);
+        l.ids()
+    };
+    let sum = 2 * spec().bandwidth_bps();
+    vec![
+        ("TSN-BR1", "neg", recv(Some(6), 2, 2)),
+        ("TSN-BR1", "limit", recv(Some(6), 6, 2)),
+        ("TSN-BR1", "exact", recv(Some(6), 5, 2)),
+        ("TSN-BR2", "neg", recv(Some(6), 6, 6)),
+        ("TSN-BR2", "limit", recv(Some(6), 6, 2)),
+        ("TSN-BR2", "exact", recv(Some(6), 6, 3)),
+        ("TSN-E1", "neg", tf(None, 3, 100)),
+        ("TSN-E1", "limit", tf(Some(1), 3, 100)),
+        ("TSN-E1", "exact", tf(Some(1), 2, 100)),
+        ("TSN-E2", "neg", tf(Some(1), 3, 1500)),
+        ("TSN-E2", "limit", tf(Some(1), 3, 100)),
+        ("TSN-E2", "exact", tf(Some(1), 3, 101)),
+        ("TSN-E3", "neg", two(1_000_000)),
+        ("TSN-E3", "limit", two(wait(100))),
+        ("TSN-E3", "exact", two(wait(100) - 1)),
+        ("TSN-E4", "neg", slope(spec().bandwidth_bps())),
+        ("TSN-E4", "limit", slope(sum)),
+        ("TSN-E4", "exact", slope(sum + 1)),
+    ]
+}
+
+#[test]
+fn coverage() {
+    let cs = cases();
+    let all: Vec<&str> = BridgeRule::ALL.iter().map(|r| r.id()).chain(EndRule::ALL.iter().map(|r| r.id())).collect();
+    for id in &all {
+        for kind in ["neg", "limit", "exact"] {
+            let hits: Vec<_> = cs.iter().filter(|c| c.0 == *id && c.1 == kind).collect();
+            assert_eq!(hits.len(), 1, "{id} has {} {kind} cases", hits.len());
+            let want: Vec<&str> = if kind == "limit" { vec![] } else { vec![id] };
+            assert_eq!(hits[0].2, want, "{id} {kind}");
+        }
+    }
+    assert_eq!(cs.len(), 3 * all.len(), "a case for a rule that is not in the catalogue");
 }

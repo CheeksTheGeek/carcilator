@@ -126,7 +126,50 @@ fn p5_advance() {
     assert_eq!(ids(&c), vec!["TSN-P5"], "negative");
 }
 
+/// (rule id, kind, ids reported): `neg` a gross violation, `limit` the last conforming case, `exact` one unit (a ps, a fragment) beyond it.
+fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let on = |f: TxFrame| {
+        let mut c = chk();
+        c.frame(&f);
+        ids(&c)
+    };
+    let req = |h: Ps, r: Ps| {
+        let mut c = chk();
+        c.requests(&[h], &[r]);
+        ids(&c)
+    };
+    let lim4 = 80 * 800 + 12_800;
+    let express = |prio: u8, frags: Vec<(Ps, Ps)>| TxFrame { prio, express: true, fragments: frags, available: 0, line_free: 0 };
+    vec![
+        ("TSN-P1", "neg", on(TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0 })),
+        ("TSN-P1", "limit", on(pre(&[(0, 100_000), (150_000, 250_000)], 0))),
+        ("TSN-P1", "exact", on(express(7, vec![(0, 40_000), (50_000, 90_000)]))),
+        ("TSN-P2", "neg", on(pre(&[(450_000, 550_000)], 450_000))),
+        ("TSN-P2", "limit", on(pre(&[(300_000, 400_000)], 300_000))),
+        ("TSN-P2", "exact", on(pre(&[(300_000, 400_001)], 300_000))),
+        ("TSN-P3", "neg", on(pre(&[(900_000, 990_000)], 450_000))),
+        ("TSN-P3", "limit", on(pre(&[(600_000 + 12_800, 700_000)], 450_000))),
+        ("TSN-P3", "exact", on(pre(&[(600_000 + 12_801, 700_000)], 450_000))),
+        ("TSN-P4", "neg", on(exp(2_500_000, 2_000_000))),
+        ("TSN-P4", "limit", on(exp(2_000_000 + lim4, 2_000_000))),
+        ("TSN-P4", "exact", on(exp(2_000_000 + lim4 + 1, 2_000_000))),
+        ("TSN-P5", "neg", req(399_000, 599_000)),
+        ("TSN-P5", "limit", req(300_000, 550_000)),
+        ("TSN-P5", "exact", req(300_001, 550_000)),
+    ]
+}
+
 #[test]
 fn coverage() {
-    assert_eq!(PreRule::ALL.len(), 5);
+    let cs = cases();
+    for r in PreRule::ALL {
+        let id = r.id();
+        for kind in ["neg", "limit", "exact"] {
+            let hits: Vec<_> = cs.iter().filter(|c| c.0 == id && c.1 == kind).collect();
+            assert_eq!(hits.len(), 1, "{id} has {} {kind} cases", hits.len());
+            let want: Vec<&str> = if kind == "limit" { vec![] } else { vec![id] };
+            assert_eq!(hits[0].2, want, "{id} {kind}");
+        }
+    }
+    assert_eq!(cs.len(), 3 * PreRule::ALL.len(), "a case for a rule that is not in the catalogue");
 }

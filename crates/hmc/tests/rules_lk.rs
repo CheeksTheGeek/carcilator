@@ -155,6 +155,28 @@ fn lk5_negative_the_receiver_never_starts_a_retry() {
 }
 
 #[test]
+fn lk5_at_limit_a_second_corrupted_packet_while_the_receiver_is_in_error_abort_needs_no_second_startretry() {
+    let mut found = 0;
+    for off in 2..40u64 {
+        let mut s = Sim::new(Rev::V2_1, 3, 150);
+        s.train();
+        s.flip[H2C] = Some((s.c + 300, 1 << 90));
+        while s.hits == 0 {
+            s.step();
+        }
+        // a later packet of the host is corrupted too, while the cube discards everything until the retry sequence ends
+        s.flip[H2C] = Some((s.c + off, 1 << 91));
+        s.run(RUN);
+        assert!(s.ids().is_empty(), "offset {off}: {}", s.dump());
+        // one StartRetry and one ClearErrorAbort stream covering both packets: the second one landed inside the abort (a later offset gets a retry sequence of its own)
+        if s.hits == 2 && s.chk.stats.retries == 2 && s.chk.stats.irtry_streams == 2 {
+            found += 1;
+        }
+    }
+    assert!(found >= 3, "the second corruption hit a different packet during the abort in {found} runs");
+}
+
+#[test]
 fn lk6_negative_a_retransmitted_packet_differs() {
     let s = retry_run(|s| s.host.link.quirks.replay_alter = true);
     assert!(s.ids().contains(&"HMC-LK6"), "{}", s.dump());

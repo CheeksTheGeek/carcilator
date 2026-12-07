@@ -103,6 +103,8 @@ struct Side {
     // retry
     irtry_len: u32,
     irtry_kind: u8, // 1 start, 2 clear
+    /// the receiver of this direction is in error abort mode (a StartRetry stream was sent / is due and the ClearErrorAbort stream has not ended yet)
+    rx_abort: bool,
     irtry_last_rrp: u16,
     /// the RRP of the opposite end's StartRetry stream: what this end's retry buffer retires before it retransmits
     retire_rrp: u16,
@@ -434,9 +436,11 @@ impl Checker {
             self.v(Rule::LkIrtryStream, t, format!("IRTRY stream of {n} packets, {want} programmed"));
         }
         if kind == 1 {
+            self.s[1 - d].rx_abort = true;
             self.s[1 - d].retire_rrp = self.s[d].irtry_last_rrp;
         } else {
-            // the stream is over: the replay of the saved packets follows
+            // the stream is over: the receiver of this direction leaves error abort mode and the replay of the saved packets follows
+            self.s[d].rx_abort = false;
             let saved: Vec<Packet> = self.s[d].saved.iter().cloned().collect();
             let rrp = self.s[d].retire_rrp;
             let cut = if rrp == 0 { None } else { saved.iter().position(|p| p.frp() == rrp) };
@@ -457,10 +461,15 @@ impl Checker {
             self.end_irtry(t, d);
         }
         if hit {
-            // a packet corrupted on the wire: the receiver must start a retry
+            // a packet corrupted on the wire: the receiver must start a retry. A receiver that is already in error abort mode (HMC 2.1 Error Abort Mode: it discards packets
+            // until the retry sequence ends) starts no second one for a packet it discards.
             self.stats.retries += 1;
+            let already = self.s[d].rx_abort;
+            self.s[d].rx_abort = true;
             let due = t + limu("retry_window", self.cfg.retry_window) * self.cfg.clk_ps;
-            self.arm(Rule::LkRetryStart, due, Cond::IrtryStart(1 - d), "no StartRetry stream after a corrupted packet");
+            if !already {
+                self.arm(Rule::LkRetryStart, due, Cond::IrtryStart(1 - d), "no StartRetry stream after a corrupted packet");
+            }
         }
         if !self.s[d].first_pkt_seen && p.cmd() != cmd::NULL {
             self.s[d].first_pkt_seen = true;

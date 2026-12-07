@@ -376,7 +376,9 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
         }
         PipeRule::RateChange => {
             h.reset();
-            h.m.rate = 1; // in P2
+            h.power(pd::P0);
+            h.power(pd::P1);
+            h.m.rate = 1; // in P1: USB allows P0 and P2 only (PIPE 8.4.2)
             h.run(40);
         }
         PipeRule::Polarity => {

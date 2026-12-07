@@ -24,6 +24,8 @@ pub struct Cfg {
     pub pcie_gen: u8,
     /// PCLK is a PHY input (the PclkChangeOk / PclkChangeAck handshake applies).
     pub pclk_input: bool,
+    /// The MAC and the PHY implement the optional deep power management handshake (DeepPMReq#, DeepPMAck#); a lane without the pins has no DPM rules.
+    pub deep_pm: bool,
     /// The PHY requires the handshake for every rate change (PHY datasheet parameter), not only for PCLK Rate changes (Table 8-3).
     pub handshake_always: bool,
     /// PowerDown values the PHY implements (PHY-specific states included).
@@ -95,6 +97,7 @@ impl Cfg {
             arch,
             pcie_gen: 4,
             pclk_input: true,
+            deep_pm: true,
             handshake_always: false,
             n_power_states: n,
             pclk_off_states: off,
@@ -488,9 +491,7 @@ impl Checker {
         self.reset_status_high = p.phy_status;
         self.pd = m.power_down;
         self.check_static_cfg(t, m, e);
-        if !m.deep_pm_req_n {
-            // DeepPMReq# default out of reset is 0
-        } else {
+        if self.cfg.deep_pm && m.deep_pm_req_n {
             self.flag(Rule::DpmRequest, t, "DeepPMReq# is 1 (exit) out of reset; its default must be 0".into());
         }
     }
@@ -893,7 +894,7 @@ impl Checker {
 
     fn power_request(&mut self, t: Ps, m: &MacPins, pm: &MacPins, rate_changed: bool, e: &Env) {
         self.check_pd_encoding(t, m, pm);
-        if self.last_dpm_ack_low() {
+        if self.cfg.deep_pm && self.last_dpm_ack_low() {
             self.flag(Rule::DpmPower, t, "PowerDown changed while DeepPMAck# shows the PHY in deep power management".into());
         }
         if idle_dropped(pm, m) {
@@ -1325,6 +1326,9 @@ impl Checker {
 
     // ------------------------------------------------------------------ deep power management
     fn deep_pm(&mut self, t: Ps, m: &MacPins, p: &PhyPins, pm: &MacPins, pp: &PhyPins) {
+        if !self.cfg.deep_pm {
+            return;
+        }
         if !m.deep_pm_req_n && m.power_down == 0 && self.req.is_none() {
             self.flag(Rule::DpmRequest, t, "DeepPMReq# asserted in P0".into());
         }

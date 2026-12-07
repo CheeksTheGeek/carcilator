@@ -58,6 +58,9 @@ struct LanePorts {
 pub struct PipePhyCore {
     phy: Phy,
     chk: Vec<Checker>,
+    /// The PIPE 7.1 mode checker (`pipe71`, rules `P71-*`) per lane and the time of its PCLK edges in ps.
+    p71: Vec<pipe71::checker::Checker>,
+    p71_t: u64,
     /// Register-level rules of the message bus (PHY with dynamic preset coefficients, `+PIPE_MBEQ=1|alt`).
     reg: Vec<RegChecker>,
     mbeq: bool,
@@ -242,6 +245,8 @@ impl Foreign for PipePhyCore {
             phy,
             spec,
             spec_cursor: (0, 0),
+            p71: (0..lanes).map(|_| p71_checker(max_rate, pclk_input)).collect(),
+            p71_t: 0,
             chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, rev: rev.rev, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
             reg: if mbeq { (0..lanes).map(|l| RegChecker::new(RegCfg::new(pclk_mhz, l, true))).collect() } else { Vec::new() },
             mbeq,
@@ -330,6 +335,11 @@ impl Foreign for PipePhyCore {
             for (l, c) in self.chk.iter_mut().enumerate() {
                 c.step(&mac[l], &self.last[l]);
             }
+            let hz = pipe71::tables::pclk_hz(pipe71::Mode::Pcie, mac[0].pclk_rate).unwrap_or(500_000_000);
+            for (l, c) in self.p71.iter_mut().enumerate() {
+                p71_step(c, self.p71_t, &mac[l], &self.last[l], hz);
+            }
+            self.p71_t += 1_000_000_000_000 / hz;
             self.link.step(&mac);
             for (l, r) in self.reg.iter_mut().enumerate() {
                 r.step(&mac[l], &self.last[l]);
@@ -440,6 +450,12 @@ impl Drop for PipePhyCore {
         if self.check {
             let n: usize = self.chk.iter().map(|c| c.violations.len()).sum::<usize>() + self.link.violations.len() + self.reg.iter().map(|c| c.violations.len()).sum::<usize>();
             let compl: u64 = self.chk.iter().map(|c| c.completions).sum();
+            for (l, c) in self.p71.iter().enumerate() {
+                eprintln!("P71 RULES lane {l} [{}]", c.rule_set().join(" "));
+                for v in c.v.iter().take(5) {
+                    eprintln!("P71 VIOLATION lane {l} {} t={} ps: {}", v.rule.id(), v.t, v.msg);
+                }
+            }
             eprintln!("pcie-pipe: checker: {n} violation(s), {} X report(s), {compl} PhyStatus completions over {} PCLK edges", self.x_reports, self.edges);
             // symbols carried per byte position of the data-path word (all lanes): a byte position above 0 that stays 0 never carried one
             let (p, _) = (&self.phy, ());
@@ -480,4 +496,54 @@ impl Drop for PipePhyCore {
             eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }
     }
+}
+
+/// The PIPE 7.1 mode checker for a PCIe lane: original architecture; `max_rate` is the pcie-pipe rate code (0: 2.5 GT/s only, 1: 5.0, up to 4: 32 GT/s).
+fn p71_checker(max_rate: u8, pclk_input: bool) -> pipe71::checker::Checker {
+    let mut cfg = pipe71::checker::Cfg::new(pipe71::Mode::Pcie, pipe71::Arch::Original);
+    cfg.pclk_input = pclk_input;
+    cfg.pcie_gen = max_rate + 1;
+    cfg.deep_pm = false;
+    pipe71::checker::Checker::new(cfg)
+}
+
+/// Map the pcie-pipe pins of one lane onto the PIPE 7.1 pins and run one PCLK of the mode checker.
+fn p71_step(chk: &mut pipe71::checker::Checker, t: u64, m: &MacSigs, p: &PhySigs, hz: u64) {
+    use pipe71::pins::{Env, MacPins, PhyPins};
+    let mp = MacPins {
+        reset_n: m.reset_n,
+        phy_mode: 0,
+        serdes_arch: false,
+        power_down: m.power_down,
+        rate: m.rate,
+        width: m.width,
+        rx_width: m.width,
+        pclk_rate: m.pclk_rate,
+        tx_elec_idle: m.tx_elec_idle as u8,
+        tx_detect_rx: m.tx_detect_rx,
+        rx_standby: m.rx_standby,
+        rx_termination: m.rx_termination,
+        tx_data_valid: m.tx_data_valid,
+        tx_start_block: m.tx_start_block,
+        pclk_change_ack: m.pclk_change_ack,
+        async_power_change_ack: m.async_power_change_ack,
+        deep_pm_req_n: true,
+        m2p: m.m2p,
+        ..MacPins::default()
+    };
+    let pp = PhyPins {
+        phy_status: p.phy_status,
+        rx_valid: p.rx_valid,
+        rx_elec_idle: p.rx_elec_idle,
+        rx_status: p.rx_status,
+        rx_standby_status: p.rx_standby_status,
+        rx_data_valid: p.rx_data_valid,
+        rx_start_block: p.rx_start_block,
+        pclk_change_ok: p.pclk_change_ok,
+        p2m: p.p2m,
+        power_present: true,
+        ..PhyPins::default()
+    };
+    let env = Env { pclk_hz: hz, far_end: true, line_rx_idle: p.rx_elec_idle, ..Env::default() };
+    chk.cycle(t, &mp, &pp, &env);
 }

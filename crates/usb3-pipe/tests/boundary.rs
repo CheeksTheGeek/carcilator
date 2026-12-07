@@ -308,7 +308,7 @@ fn tx_lfps_must_appear_within_50_cycles_of_the_request() {
 }
 
 #[test]
-fn rate_changes_only_in_p0_or_p1_with_txelecidle_and_data_waits_for_phystatus() {
+fn rate_changes_only_in_p0_or_p2_with_txelecidle_and_data_waits_for_phystatus() {
     let go = |idle: bool, pdn: u8| {
         let mut d = D::up();
         d.m.power_down = pdn;
@@ -321,9 +321,12 @@ fn rate_changes_only_in_p0_or_p1_with_txelecidle_and_data_waits_for_phystatus() 
         d
     };
     assert!(!go(true, pd::P0).rules().contains(&RATE));
-    assert!(!go(true, pd::P1).rules().contains(&RATE));
+    assert!(!go(true, pd::P2).rules().contains(&RATE));
     assert!(go(false, pd::P0).rules().contains(&RATE));
-    assert!(go(true, pd::P2).rules().contains(&RATE));
+    assert!(go(false, pd::P2).rules().contains(&RATE));
+    // PIPE 8.4.2: not in P1 (the PCIe flow of 8.4.1 allowed it) and not in P3
+    assert!(go(true, pd::P1).rules().contains(&RATE));
+    assert!(go(true, pd::P3).rules().contains(&RATE));
     // data before the PhyStatus of the rate change
     let mut d = go(true, pd::P0);
     d.m.tx_elec_idle = false;

@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")/../.." && pwd)
 M=x8
 [ "${1:-}" = "-m" ] && { M=$2; shift 2; }
 MODES=${*:-default hold-link qemu-late msix intx flr ext big combined}
-S=${S:-/mnt/bulk/carc-scratch-models/ptl2}
+S=${S:-/mnt/bulk/carc-scratch-models/ftile/guest2}
 fail=0
 for m in $MODES; do
   case $m in

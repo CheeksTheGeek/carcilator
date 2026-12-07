@@ -6,10 +6,10 @@
 # and MSIs go to the guest's memory and interrupt controller. The guest driver is tools/guest/carc_ref_drv.c (the same register map as
 # the Xilinx reference), vendor/device IDs from the configuration. Same harness as tools/guest/run_rtl_drv_test.sh.
 # Usage: tools/ftile/run_guest.sh [x16|x8]       (default: x8)
-# Env: S (scratch, default /mnt/bulk/carc-scratch-models/ptl/guest), CPUS (default 3), QEMU_TIMEOUT, SIM_TIMEOUT, DMA_TIMEOUT, DRV_ARGS.
+# Env: S (scratch, default /mnt/bulk/carc-scratch-models/ftile/guest), CPUS (default 3), QEMU_TIMEOUT, SIM_TIMEOUT, DMA_TIMEOUT, DRV_ARGS.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-S=${S:-/mnt/bulk/carc-scratch-models/ptl/guest}
+S=${S:-/mnt/bulk/carc-scratch-models/ftile/guest}
 CPUS=${CPUS:-3}
 M=${1:-x8}
 export SIM_ARGS=${SIM_ARGS:-}
@@ -20,7 +20,7 @@ G=$S/guest
 cfg=$HERE/tools/ftile/samples/ftile_$M.json
 d=$S/ptile_$M
 if [ ! -x "$d/obj/Vtb" ] || [ -n "${REBUILD:-}" ] || [ -n "$(find "$HERE/crates/ftile-carc/src" "$HERE/crates/pcie4-carc/src" "$HERE/crates/ftile-axis/src" "$HERE/crates/vfio-user/src" "$HERE/rtl/ftile_ref/ftile_ref.sv" "$HERE"/tools/ftile/*.py "$cfg" -newer "$d/obj/Vtb" 2>/dev/null | head -1)" ]; then
-  if ! CARCILATOR_TARGET_DIR=${FTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ptl}-guest-$M timeout 3000 "$HERE/tools/ftile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
+  if ! CARCILATOR_TARGET_DIR=${FTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ftile/carc}-guest-$M timeout 3000 "$HERE/tools/ftile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
     echo "[$M] BUILD FAILED (see $d.build.log)"; exit 1
   fi
 fi

@@ -10,7 +10,7 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
 mkdir -p "$S"
-MODES=${*:-x16 x8}
+MODES=${*:-x16 x8 x4}
 CPUS=${CPUS:-3}
 fail=0
 declare -A DIR
@@ -18,7 +18,7 @@ build() {  # tag cfg [TB_ARGS]
   local tag=$1 cfg=$2 args=${3:-}
   local d=$S/$tag
   if [ -n "${DIR[$tag]:-}" ]; then return 0; fi
-  if ! TB_ARGS="$args" CARCILATOR_TARGET_DIR=${FTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ptl}-$tag timeout 3000 "$HERE/tools/ftile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
+  if ! TB_ARGS="$args" CARCILATOR_TARGET_DIR=${FTILE_BUILD_TARGET:-/mnt/bulk/carc-target/ftile/carc}-$tag timeout 3000 "$HERE/tools/ftile/build.sh" "$cfg" "$d" > "$d.build.log" 2>&1; then
     echo "[$tag] BUILD FAILED (see $d.build.log)"; fail=1; return 1
   fi
   DIR[$tag]=$d
@@ -117,7 +117,7 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
-# x16 as a Root Port (Configuration Mode 0 is EP/RP/BP, guide Tbl 10): the two-segment root port application (rtl/ftile_rp_ref_x16 around rtl/ftile_rp_ref), the TX credits finite, then with the
+# x16 as a Root Port (Tbl 3-1 D): the two-segment root port application (rtl/ftile_rp_ref_x16 around rtl/ftile_rp_ref), the TX credits finite, then with the
 # hot plug interface (sys_*), int_status_o (hot plug events, AER root errors, the device's INTx) and the byte parity ports
 if [[ " $MODES " == *" x16 "* ]]; then
   build xrp16 "$HERE/tools/ftile/samples/ftile_x16_rp.json" && for path in composed fast; do
@@ -131,24 +131,17 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="xrphp16-$path-stall"; run "$l" xrphp16 rp +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_hp "$l" 1 1
   done
 fi
-# TLP Bypass (guide 3.3, Tbl 41): the user's logic is the Transaction Layer. Upstream ports (rtl/ftile_up_ref: Configuration TLPs forwarded to the application and completed by it, BAR0 PIO,
+# TLP Bypass (Tbl 4-26): the user's logic is the Transaction Layer. Upstream ports (rtl/ftile_up_ref: Configuration TLPs forwarded to the application and completed by it, BAR0 PIO,
 # DMA, interrupt, the Lite configuration space through the User Avalon-MM interface) face a root complex model, Downstream ports (rtl/ftile_rp_ref BP = 1) the device model of the Root
-# Port runs; x16 UP and DN, x8x8 UP/UP, UP/DN, DN/DN and the Endpoint next to an Upstream port (EP*/UP, UP/EP*), x4x4x4x4 all UP and all DN
+# Port runs; x16 UP and DN, x8x8 UP/UP, UP/DN, DN/DN and the Endpoint next to an Upstream port (EP/UP), x4x4x4x4 all UP and all DN
 if [[ " $MODES " == *" x16 "* ]]; then
   build bpx16u "$HERE/tools/ftile/samples/ftile_x16_bp_up.json" && for path in composed fast; do
     l="bpx16u-$path"; run "$l" bpx16u up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
     l="bpx16u-$path-stall"; run "$l" bpx16u up +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=7,3; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
   done
-  # Strip ECRC on ("Strip ECRC: Strip off the ECRC field from the TLP payload when the TD bit is set", only in TLP Bypass mode): the digests are removed and checked, ECRC errors are reported
-  build bpx16us "$HERE/tools/ftile/samples/ftile_x16_bp_up_strip.json" && for path in composed fast; do
-    l="bpx16us-$path"; run "$l" bpx16us up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 1 1
-  done
-  build bpx16d "$HERE/tools/ftile/samples/ftile_x16_bp_dn.json" && for path in composed fast; do
+    build bpx16d "$HERE/tools/ftile/samples/ftile_x16_bp_dn.json" && for path in composed fast; do
     l="bpx16d-$path"; run "$l" bpx16d rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1; expect_filter "$l" dn 0 1
     l="bpx16d-$path-small-credits"; run "$l" bpx16d rp +PCIE4_PATH=$path +FTILE_PARTNER_CREDITS=small; expect_pass "$l"; expect_filter "$l" dn 0 1
-  done
-  build bpx16ds "$HERE/tools/ftile/samples/ftile_x16_bp_dn_strip.json" && for path in composed fast; do
-    l="bpx16ds-$path"; run "$l" bpx16ds rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1; expect_filter "$l" dn 1 1
   done
 fi
 if [[ " $MODES " == *" x8 "* ]]; then
@@ -156,28 +149,19 @@ if [[ " $MODES " == *" x8 "* ]]; then
     l="bp2x8ud-$path"; run "$l" bp2x8ud rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 0 1; expect_filter "$l" dn 0 1
     l="bp2x8ud-$path-stall"; run "$l" bp2x8ud rp +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 0 1; expect_filter "$l" dn 0 1
   done
-  build bp2x8uds "$HERE/tools/ftile/samples/ftile_2x8_bp_ud_strip.json" && for path in composed fast; do
-    l="bp2x8uds-$path"; run "$l" bp2x8uds rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 1 1; expect_filter "$l" dn 1 1
-  done
   # the x8x8 entries of Tbl 41 with an Endpoint: EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode", Tbl 85 "TLP Bypass Off : Endpoint"): an ordinary Endpoint port (rtl/ftile_ref_sr,
   # a host program of its own) beside an Upstream Bypass port (rtl/ftile_up_ref, the root complex model); both ports pass, each with its own checker
   build bp2x8eu "$HERE/tools/ftile/samples/ftile_2x8_ep_up.json" && for path in composed fast; do
     l="bp2x8eu-$path"; run "$l" bp2x8eu dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
     l="bp2x8eu-$path-stall"; run "$l" bp2x8eu pio_smoke +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
   done
-  build bp2x8ue "$HERE/tools/ftile/samples/ftile_2x8_up_ep.json" && for path in composed fast; do
-    l="bp2x8ue-$path"; run "$l" bp2x8ue msix_pba +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
-    l="bp2x8ue-$path-stall"; run "$l" bp2x8ue dma_e2e +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
-  done
   build bp4x4up "$HERE/tools/ftile/samples/ftile_4x4_bp_up.json" && for path in composed fast; do
     l="bp4x4up-$path"; run "$l" bp4x4up up +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 4 0; expect_filter "$l" up 0 4
   done
-  build bp4x4ups "$HERE/tools/ftile/samples/ftile_4x4_bp_up_strip.json" && { l="bp4x4ups-composed"; run "$l" bp4x4ups up +PCIE4_PATH=composed; expect_pass_n "$l" 4; expect_bp "$l" 4 0; expect_filter "$l" up 1 4; }
   build bp4x4dn "$HERE/tools/ftile/samples/ftile_4x4_bp_dn.json" && for path in composed fast; do
     l="bp4x4dn-$path"; run "$l" bp4x4dn rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 0 4
     l="bp4x4dn-$path-stall"; run "$l" bp4x4dn rp +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=5,2; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 0 4
   done
-  build bp4x4dns "$HERE/tools/ftile/samples/ftile_4x4_bp_dn_strip.json" && { l="bp4x4dns-composed"; run "$l" bp4x4dns rp +PCIE4_PATH=composed; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 1 4; }
 fi
 # configuration intercept interface (rtl/ftile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
 if [[ " $MODES " == *" x8 "* ]]; then
@@ -192,7 +176,7 @@ if [[ " $MODES " == *" x8 "* ]]; then
     l="mp2x8-$path"; run "$l" mp2x8 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
     l="mp2x8-$path-flr-msix"; run "$l" mp2x8 ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +FTILE_RX_LAT=0 +FTILE_TX_STALL=7,3; expect_pass_n "$l" 2
   done
-  # 4x4 = four ROOT PORTS (guide Tbl 10, Configuration Mode 2): the root port application of rtl/ftile_rp_ref on every port, the model is the device behind it
+  # 4x4 = four ROOT PORTS (Tbl 3-1 C): the root port application of rtl/ftile_rp_ref on every port, the model is the device behind it
   # (no host program: the application ends the run with the device's TEST_DONE register, the verdict is the device's)
   build mp4x4 "$HERE/tools/ftile/samples/ftile_4x4.json" && for path in composed fast; do
     l="mp4x4-$path"; run "$l" mp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4

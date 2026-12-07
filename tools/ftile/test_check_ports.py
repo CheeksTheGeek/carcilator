@@ -51,7 +51,7 @@ def main():
             caught += 1
     # mixed per-port roles are refused (the guide has the Port Mode as one parameter of the IP: R-tile 5.1, F-tile Tbl 10 / 5.1), and a role the mode does not have too
     import json
-    cfg = json.load(open(os.path.join(HERE, 'samples', 'ptile_4x4_hp.json')))
+    cfg = json.load(open(os.path.join(HERE, 'samples', 'ftile_4x4_hp.json')))
     cfg['ftile_port_mode'] = 'root_port'
     for k, v in (('port1_ftile_port_mode', 'endpoint'), ('port1_ftile_port_mode', 'root_port')):
         c = dict(cfg)
@@ -61,25 +61,25 @@ def main():
         try:
             gen_shell.generate(t, os.path.join(scratch, 'mixed_roles.sv'))
         except SystemExit as e:
-            assert 'Port Mode is one parameter' in str(e), e
+            assert 'a topology is Endpoint, Root Port' in str(e), e
             caught += 1
         else:
             raise AssertionError(f'a mixed role {k} = {c[k]} was accepted')
-    # TLP Bypass (guide 3.3, Tbl 41): the topologies and the roles, and what a Bypass port does not have
+    # TLP Bypass (Tbl 4-26): the topologies and the roles, and what a Bypass port does not have
     U, D = 'tl_bypass_upstream', 'tl_bypass_downstream'
     base = {k: v for k, v in cfg.items() if k not in ('hot_plug_enabled', 'ftile_port_mode')}
     refused = [
-        ({'ftile_mode': '4x4', 'ftile_port_mode': U, 'port1_ftile_port_mode': D}, 'Tbl 41 has x16 UP | DN'),                   # x4x4x4x4 mixed
-        ({'ftile_mode': 'x8', 'ftile_port_mode': U}, 'Tbl 41 has x16 UP | DN'),                                                # a single x8 is not a Bypass topology
-        ({'ftile_mode': '2x8', 'ftile_port_mode': D, 'port1_ftile_port_mode': U}, 'Tbl 41 has x16 UP | DN'),                 # DN/UP is not in Tbl 41
-        ({'ftile_mode': '2x8', 'ftile_port_mode': D, 'port1_ftile_port_mode': 'endpoint'}, 'only next to an Upstream port of the x8x8 mode'),       # Tbl 41 / 85: the Endpoint is next to an Upstream port only
-        ({'ftile_mode': '2x8', 'ftile_port_mode': 'endpoint', 'port1_ftile_port_mode': D}, 'only next to an Upstream port of the x8x8 mode'),
-        ({'ftile_mode': '4x4', 'ftile_port_mode': U, 'port1_ftile_port_mode': 'endpoint'}, 'Tbl 41 has x16 UP | DN'),                              # no Endpoint in x4x4x4x4
+        ({'ftile_mode': '4x4', 'ftile_port_mode': U, 'port1_ftile_port_mode': D}, 'Tbl 4-26 has x16 UP | DN'),                   # x4x4x4x4 mixed
+        ({'ftile_mode': 'x8', 'ftile_port_mode': U}, 'Tbl 4-26 has x16 UP | DN'),                                                # a single x8 is not a Bypass topology
+        ({'ftile_mode': '2x8', 'ftile_port_mode': D, 'port1_ftile_port_mode': U}, 'Tbl 4-26 has x16 UP | DN'),                 # DN/UP is not in Tbl 41
+        ({'ftile_mode': '2x8', 'ftile_port_mode': D, 'port1_ftile_port_mode': 'endpoint'}, 'EP/UP'),       # Tbl 4-26: the Endpoint is next to an Upstream port only
+        ({'ftile_mode': '2x8', 'ftile_port_mode': 'endpoint', 'port1_ftile_port_mode': D}, 'EP/UP'),
+        ({'ftile_mode': '4x4', 'ftile_port_mode': U, 'port1_ftile_port_mode': 'endpoint'}, 'Tbl 4-26 has x16 UP | DN'),                              # no Endpoint in x4x4x4x4
         ({'ftile_mode': '4x4', 'ftile_port_mode': U, 'port1_ftile_port_mode': 'root_port'}, 'cannot be mixed with Endpoint / Root Port ports'),
         ({'ftile_mode': 'x16', 'ftile_port_mode': D, 'hot_plug_enabled': 'true'}, 'hot plug interface is Root Port only'),
         ({'ftile_mode': 'x16', 'ftile_port_mode': U, 'pf_count': 2, 'vf_count_pf0': 2}, 'no SR-IOV'),
         ({'ftile_mode': '2x8', 'ftile_port_mode': 'endpoint', 'port1_ftile_port_mode': U, 'port0_pf_count': 2, 'port0_vf_count_pf0': 2}, 'no SR-IOV and no CII on any port'),   # the Endpoint port next to a Bypass port
-        ({'ftile_mode': '2x8', 'ftile_port_mode': U, 'port1_ftile_port_mode': 'endpoint', 'cii_enabled': 'true'}, 'no SR-IOV and no CII'),
+        ({'ftile_mode': '2x8', 'ftile_port_mode': 'endpoint', 'port1_ftile_port_mode': U, 'cii_enabled': 'true'}, 'no SR-IOV and no CII'),
         ({'ftile_mode': 'x16', 'ftile_port_mode': 'sideways'}, 'want one of'),
     ]
     for over, why in refused:
@@ -95,7 +95,7 @@ def main():
         else:
             raise AssertionError(f'{over} was accepted')
     E = 'endpoint'
-    for mode, roles in (('x16', [U]), ('x16', [D]), ('2x8', [U, U]), ('2x8', [U, D]), ('2x8', [D, D]), ('2x8', [E, U]), ('2x8', [U, E]), ('4x4', [U] * 4), ('4x4', [D] * 4)):
+    for mode, roles in (('x16', [U]), ('x16', [D]), ('2x8', [U, U]), ('2x8', [U, D]), ('2x8', [D, D]), ('2x8', [E, U]), ('4x4', [U] * 4), ('4x4', [D] * 4)):
         c = dict(base)
         c['ftile_mode'] = mode
         c['ftile_port_mode'] = roles[0]

@@ -55,13 +55,13 @@ FAULTS = {
     'port3-rx-parity': (0, 'FT-PA-02', '+FTILE_RX_PAR_FAULT +FTILE_RX_PAR_FAULT_PORT=3', 'rp', 'mp4x4hp', 3),
 }
 
-# TLP Bypass (guide 3.3; samples/ftile_x16_bp_up.json = bpx16u, ptile_2x8_bp_ud.json = bp2x8ud (port 0 Upstream, port 1 Downstream), ptile_4x4_bp_dn.json = bp4x4dn): the Upstream
+# TLP Bypass (Tbl 4-26; samples/ftile_x16_bp_up.json = bpx16u, ftile_2x8_bp_ud.json = bp2x8ud (port 0 Upstream, port 1 Downstream), ftile_4x4_bp_dn.json = bp4x4dn): the Upstream
 # application never completes its first Configuration write (FT-BP-01, FAULT 60 of rtl/ftile_up_ref); a Downstream application sends without the credits
 FAULTS['bp-up-cfg-write-not-completed'] = (60, 'FT-BP-01', '', 'up', 'bpx16u', 0)
 FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'FT-BP-01', '+FTILE_FAULT_PORT=0', 'up', 'bp2x8ud', 0)
 FAULTS['bp-4x4-port3-dn-tx-without-credits'] = (47, 'FT-CR-05', '+FTILE_FAULT_PORT=3 +FTILE_PARTNER_CREDITS=small', 'rp', 'bp4x4dn', 3)
 
-# the write-back flow of the Upstream application (rtl/ftile_up_ref, Tbl 45): the first write to the Power Management Control register is never written back (61: FT-BP-08, with the
+# the write-back flow of the Upstream application (rtl/ftile_up_ref, Tbl 4-29): the first write to the Power Management Control register is never written back (61: FT-BP-08, with the
 # checker's bound shortened to 400 cycles: the run is not long enough for the default 5000), the Power State is written back before the Completion of the write that set it (62: FT-BP-09)
 FAULTS['bp-up-pmcsr-not-written-back'] = (61, 'FT-BP-08', '+FTILE_WB_LIMIT=400', 'up', 'bpx16u', 0)
 FAULTS['bp-up-d3hot-before-completion'] = (62, 'FT-BP-09', '', 'up', 'bpx16u', 0)
@@ -69,40 +69,30 @@ FAULTS['bp-mixed-port0-up-pmcsr-not-written-back'] = (61, 'FT-BP-08', '+FTILE_WB
 FAULTS['bp-4x4-port1-up-d3hot-before-completion'] = (62, 'FT-BP-09', '+FTILE_FAULT_PORT=1', 'up', 'bp4x4up', 1)
 FAULTS['bp-4x4-port3-up-pmcsr-not-written-back'] = (61, 'FT-BP-08', '+FTILE_WB_LIMIT=400 +FTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3)
 
-# the receive filter of TL Bypass (Appendix D, serr_out_o, Strip ECRC: crates/ftile-carc/src/bpf.rs `FAULTS`): the shell's filter deviates in one way (+FTILE_BP_FAULT=<n>, of port <k> with
-# +FTILE_BP_FAULT_PORT=<k>) and the checker, which recomputes the decision from what arrived, names the rule. The Strip ECRC faults (5, 7) run on the samples with strip_ecrc (the `...s` tags),
-# fault 6 (the digest removed although Strip ECRC is off) and the others on the samples without.
+# the receive filter of TL Bypass (Appendix C, serr_out_o: crates/ftile-carc/src/bpf.rs `FAULTS`): the shell's filter deviates in one way (+FTILE_BP_FAULT=<n>, of port <k> with
+# +FTILE_BP_FAULT_PORT=<k>) and the checker, which recomputes the decision from what arrived, names the rule. The F-tile has no Strip ECRC option (the P-tile faults 5, 7 and 9 do not exist here),
+# fault 6 is the digest removed from the payload.
 BPF = {1: ('undefined-type-forwarded', 'FT-BP-02', False), 2: ('poisoned-dropped', 'FT-BP-03', False), 3: ('malformed-unreported', 'FT-BP-04', False), 4: ('enable-ignored', 'FT-BP-05', False),
-       5: ('digest-kept', 'FT-BP-06', True), 6: ('digest-removed', 'FT-BP-07', False), 7: ('ecrc-unreported', 'FT-BP-04', True), 8: ('spurious-serr', 'FT-BP-05', False)}
+       6: ('digest-removed', 'FT-BP-07', False), 8: ('spurious-serr', 'FT-BP-05', False)}
 for _n, (_name, _rule, _strip) in BPF.items():
-    FAULTS[f'bpf-up-{_name}'] = (0, _rule, f'+FTILE_BP_FAULT={_n}', 'up', 'bpx16us' if _strip else 'bpx16u', 0)
-    FAULTS[f'bpf-dn-{_name}'] = (0, _rule, f'+FTILE_BP_FAULT={_n}', 'rp', 'bpx16ds' if _strip else 'bpx16d', 0)
+    FAULTS[f'bpf-up-{_name}'] = (0, _rule, f'+FTILE_BP_FAULT={_n}', 'up', 'bpx16u', 0)
+    FAULTS[f'bpf-dn-{_name}'] = (0, _rule, f'+FTILE_BP_FAULT={_n}', 'rp', 'bpx16d', 0)
 # in every port of the bifurcated IPs: (tag, host, ports -> fault numbers)
-for _tag, _host, _tag_s, _plan in (('bp4x4up', 'up', 'bp4x4ups', {0: 1, 1: 2, 2: 3, 3: 6}), ('bp4x4dn', 'rp', 'bp4x4dns', {0: 4, 1: 8, 2: 1, 3: 2}), ('bp2x8ud', 'rp', 'bp2x8uds', {0: 1, 1: 2})):
-    for _k, _n in _plan.items():
-        FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+FTILE_BP_FAULT={_n} +FTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
-for _tag, _host, _plan in (('bp4x4ups', 'up', {0: 5, 1: 7}), ('bp4x4dns', 'rp', {2: 5, 3: 7}), ('bp2x8uds', 'rp', {0: 7, 1: 5})):
+for _tag, _host, _plan in (('bp4x4up', 'up', {0: 1, 1: 2, 2: 3, 3: 6}), ('bp4x4dn', 'rp', {0: 4, 1: 8, 2: 1, 3: 2}), ('bp2x8ud', 'rp', {0: 1, 1: 2})):
     for _k, _n in _plan.items():
         FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+FTILE_BP_FAULT={_n} +FTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
 
-# the F-tile's `rx_st_tlp_abort_o` (FT-BP-10): never asserted for a TLP with a bad digest (9, Strip ECRC on), asserted for a poisoned TLP with a good one (10)
-FAULTS['bpf-up-abort-missing'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=9', 'up', 'bpx16us', 0)
-FAULTS['bpf-dn-abort-missing'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=9', 'rp', 'bpx16ds', 0)
+# the F-tile's `rx_st_tlp_abort_o` (FT-BP-10): the IP does not check the ECRC in TLP Bypass mode, so it is never asserted; fault 10 asserts it for a poisoned TLP
 FAULTS['bpf-up-abort-spurious'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=10', 'up', 'bpx16u', 0)
 FAULTS['bpf-dn-abort-spurious'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=10', 'rp', 'bpx16d', 0)
-FAULTS['bpf-bp4x4ups-port3-abort-missing'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=9 +FTILE_BP_FAULT_PORT=3', 'up', 'bp4x4ups', 3)
 FAULTS['bpf-bp4x4dn-port0-abort-spurious'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=10 +FTILE_BP_FAULT_PORT=0', 'rp', 'bp4x4dn', 0)
-FAULTS['bpf-bp2x8uds-port1-abort-missing'] = (0, 'FT-BP-10', '+FTILE_BP_FAULT=9 +FTILE_BP_FAULT_PORT=1', 'rp', 'bp2x8uds', 1)
 
-# the x8x8 entries of Tbl 41 with an Endpoint (EP*/UP = samples/ftile_2x8_ep_up.json = bp2x8eu, UP/EP* = ptile_2x8_up_ep.json = bp2x8ue): a fault of the Endpoint port's application, of the Upstream
+# the x8x8 entry of Tbl 4-26 with an Endpoint (EP/UP = samples/ftile_2x8_ep_up.json = bp2x8eu): a fault of the Endpoint port's application, of the Upstream
 # port's application and of the Upstream port's receive filter, each in its own port (the run ends in the checker of THAT port, the other port passes)
 FAULTS['eu-port0-ep-over-mps'] = (4, 'FT-ID-03', '+FTILE_FAULT_PORT=0', 'dma_e2e', 'bp2x8eu', 0)
 FAULTS['eu-port1-up-cfg-write-not-completed'] = (60, 'FT-BP-01', '+FTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
 FAULTS['eu-port1-up-malformed-unreported'] = (0, 'FT-BP-04', '+FTILE_BP_FAULT=3 +FTILE_BP_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
 FAULTS['eu-port1-up-pmcsr-not-written-back'] = (61, 'FT-BP-08', '+FTILE_WB_LIMIT=400 +FTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
-FAULTS['ue-port0-up-poisoned-dropped'] = (0, 'FT-BP-03', '+FTILE_BP_FAULT=2 +FTILE_BP_FAULT_PORT=0', 'dma_e2e', 'bp2x8ue', 0)
-FAULTS['ue-port0-up-d3hot-before-completion'] = (62, 'FT-BP-09', '+FTILE_FAULT_PORT=0', 'dma_e2e', 'bp2x8ue', 0)
-FAULTS['ue-port1-ep-tag-reuse'] = (5, 'FT-ID-02', '+FTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8ue', 1)
 
 # the four Root Ports of samples/ftile_4x4_hp.json: the hot plug event / AER root error that is never serviced, in every port (the run ends in the checker of THAT port,
 # after the other ports have printed their PASS verdicts: run_all.sh's expectation is per port)

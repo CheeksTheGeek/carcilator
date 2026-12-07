@@ -18,8 +18,8 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/ftile/gen_shell.py" "$CFG" "$OUT/shell.sv"
 python3 -I "$HERE/tools/ftile/gen_tb.py" "$CFG" "$OUT/tb.sv" ${TB_ARGS:-}
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/ptl-$(basename "$OUT")}
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ptl/tmp}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/ftile/carc-$(basename "$OUT")}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ftile/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-MULTIDRIVEN "$@" \

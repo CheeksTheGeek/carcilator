@@ -7,8 +7,8 @@ the tie-offs listed in the header and the `ftile_carc::FtileCore` foreign instan
 Usage: gen_shell.py <config.json> <out.sv>
 Config (flat JSON): Component_Name, ftile_mode (x16 | x8), coreclkout_mhz, link_gen (1..4), PF0_VENDOR_ID, PF0_DEVICE_ID, PF0_SUBSYSTEM_*,
 PF0_CLASS_CODE, pf0_bar<i>_size (bytes) / pf0_bar<i>_flags, msi / msix / interrupt-pin fields as the samples show. `ftile_port_mode`: `endpoint` or `root_port` (the guide's Port Mode
-parameter, one role for every port of an IP; Configuration Mode 0 (x16) may be either, Mode 1 (2x8, x8) is Endpoint only and Mode 2 (4x4) Root Port only: Tbl 10); `tl_bypass_upstream` /
-`tl_bypass_downstream` (TLP Bypass, guide 3.3, Tbl 41: x16 UP | DN, x8x8 UP/UP, UP/DN, DN/DN, x4x4x4x4 all UP or all DN; the roles are per port: `port<k>_ftile_port_mode`); `hot_plug_enabled`
+parameter, one role for every port of an IP; x16, x8, x4 and 2x8 may be either (Tbl 3-1 A / D, I / K, H / R, B / S), 4x4 is Root Port only (C)); `tl_bypass_upstream` /
+`tl_bypass_downstream` (TLP Bypass, guide Tbl 4-26: x16 UP | DN, x8x8 UP/UP, UP/DN, EP/UP, DN/DN, x4x4x4x4 all UP or all DN, x4 DN; the roles are per port: `port<k>_ftile_port_mode`); `hot_plug_enabled`
 (Root Port: the `sys_*` interface, guide 4.8), `parity_enabled` (the byte parity ports, 4.4).
 """
 import json
@@ -55,7 +55,7 @@ UNREAD = {
     'p0_hip_reconfig_clk': 'Hard IP reconfiguration not modelled', 'p0_hip_reconfig_address': '-', 'p0_hip_reconfig_read': '-',
     'p0_hip_reconfig_write': '-', 'p0_hip_reconfig_writedata': '-',
 }
-# Root Port mode (the `4x4` mode, guide Tbl 10): the EP-only ports are absent (P.EP_ONLY), the Hard IP reconfiguration interface (the Root Port's own configuration space) is
+# Root Port mode (Tbl 3-1 C, D, K, R, S): the EP-only ports are absent (P.EP_ONLY), the Hard IP reconfiguration interface (the Root Port's own configuration space) is
 # served by the core, `int_status_o` is tied 0 (the device never raises a legacy interrupt), the RP-only inputs are not read
 RP_HIP_IN = ['p0_hip_reconfig_address', 'p0_hip_reconfig_read', 'p0_hip_reconfig_write', 'p0_hip_reconfig_writedata']
 RP_HIP_OUT = ['p0_hip_reconfig_readdata', 'p0_hip_reconfig_readdatavalid', 'p0_hip_reconfig_waitrequest']
@@ -84,8 +84,7 @@ PORT_MODES = {'endpoint': 'ep', 'root_port': 'rp', 'tl_bypass_upstream': 'up', '
 
 
 def roles_of(c, mode):
-    """The role of every port (`ep` `rp` `up` `dn`): `ftile_port_mode` and `port<k>_ftile_port_mode`. An Endpoint / Root Port IP has one role for every port (guide Tbl 10 / 5.1 Port
-    Mode: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP); only TLP Bypass mixes ports (Tbl 41: x8x8 UP/UP, UP/DN, DN/DN)."""
+    """The role of every port (`ep` `rp` `up` `dn`): `ftile_port_mode` and `port<k>_ftile_port_mode`. An Endpoint / Root Port IP has one role for every port (guide Tbl 3-1: a topology is one role per IP); only TLP Bypass mixes ports (Tbl 4-26: x8x8 UP/UP, UP/DN, EP/UP, DN/DN)."""
     m = c.get('ftile_port_mode')
     n = len(P.BIF[mode])
     base = m if m is not None else ('root_port' if P.ROLES[mode][0] == 'rp' else 'endpoint')
@@ -101,16 +100,16 @@ def roles_of(c, mode):
     bp = [r in P.BP_ROLES for r in out]
     if any(bp):
         if 'rp' in out:
-            raise SystemExit('gen_shell: TLP Bypass ports cannot be mixed with Endpoint / Root Port ports (guide 5.1; Tbl 41 mixes Upstream, Downstream and, next to an Upstream port in x8x8, Endpoint ports: EP*/UP, UP/EP*)')
+            raise SystemExit('gen_shell: TLP Bypass ports cannot be mixed with Endpoint / Root Port ports (Tbl 4-26 mixes Upstream, Downstream and, next to an Upstream port in x8x8, an Endpoint port: EP/UP)')
         if tuple(out) not in P.BP_TOPOLOGIES.get(mode, ()):
-            note = ' (Tbl 41 / Tbl 85 list an Endpoint, "TLP Bypass Off : Endpoint", only next to an Upstream port of the x8x8 mode)' if 'ep' in out else ''
-            raise SystemExit(f'gen_shell: TLP Bypass {"/".join(r.upper() for r in out)} in mode {mode}: Tbl 41 has x16 UP | DN, x8x8 UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN and x4x4x4x4 UP/UP/UP/UP, DN/DN/DN/DN only{note}')
+            note = ' (Tbl 4-26 lists an Endpoint only as the x16 core next to an Upstream x8 core: EP/UP)' if 'ep' in out else ''
+            raise SystemExit(f'gen_shell: TLP Bypass {"/".join(r.upper() for r in out)} in mode {mode}: Tbl 4-26 has x16 UP | DN, x8x8 UP/UP, UP/DN, EP/UP, DN/DN, x4x4x4x4 UP/UP/UP/UP, DN/DN/DN/DN and x4 DN (Tbl 3-1 Q) only{note}')
         return out
     if len(set(out)) != 1:
-        raise SystemExit(f'gen_shell: the ports of an Endpoint / Root Port IP have the same role {out}: the Port Mode is one parameter of the IP (guide 5.1 "Port Mode: Root Port / Native Endpoint", '
-                         'Tbl 10: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP; only TLP Bypass, Tbl 41, mixes Upstream and Downstream ports) (Port Mode is one parameter of the IP)')
+        raise SystemExit(f'gen_shell: the ports of an Endpoint / Root Port IP have the same role {out}: the Port Mode is one parameter of the IP (Tbl 3-1: a topology is Endpoint, Root Port, Upstream or Downstream '
+                         'for every port; only TLP Bypass, Tbl 4-26, mixes Upstream and Downstream ports)')
     if out[0] not in P.ROLES[mode]:
-        raise SystemExit(f'gen_shell: ftile_port_mode {m} in mode {mode}: guide Tbl 10 has {"/".join(r.upper() for r in P.ROLES[mode])} there (Configuration Mode 0 x16 EP/RP/BP, Mode 1 x8x8 EP/BP, Mode 2 x4 RP/BP, Mode 3 x8 EP)')
+        raise SystemExit(f'gen_shell: ftile_port_mode {m} in mode {mode}: Tbl 3-1 has {"/".join(r.upper() for r in P.ROLES[mode])} there (x16 A / D, x8 I / K, x4 H / R, 2x8 B / S, 4x4 C)')
     return out
 
 
@@ -204,13 +203,13 @@ def params(c, port=0):
     if role in P.BP_ROLES:
         p['BP'] = 1 if role == 'up' else 2
         if truthy(c.get('strip_ecrc', 'false')):
-            p['STRIP_ECRC'] = 1   # "Strip ECRC: Strip off the ECRC field from the TLP payload when the TD bit is set. Note that this option is only available in the TLP-Bypass mode" (Tbl of the Configuration, Debug and Extension parameters)
+            raise SystemExit('gen_shell: strip_ecrc: the F-tile guide has no Strip ECRC option ("In TLP bypass mode, the ECRC is not generated or stripped by the F-Tile Avalon-ST IP", ECRC)')
         if p.get('FUNCS', 1) > 1 or sum(p.get(f'VF_COUNT_{k}', 0) for k in range(8)) or p.get('CII', 0):
             raise SystemExit('gen_shell: TLP Bypass: no SR-IOV and no CII (the application implements the configuration space; those are Endpoint interfaces)')
     if 'rtile_mode' not in c and truthy(c.get('parity_enabled', 'false')):
         p['PARITY'] = 1
     if 'rtile_mode' not in c and role not in P.BP_ROLES and truthy(c.get('strip_ecrc', 'false')):
-        raise SystemExit('gen_shell: strip_ecrc: "this option is only available in the TLP-Bypass mode"')
+        raise SystemExit('gen_shell: strip_ecrc: the F-tile guide has no Strip ECRC option')
     return c.get('Component_Name', 'ftile_pcie_0'), mode, int(round(half)), mhz, p
 
 

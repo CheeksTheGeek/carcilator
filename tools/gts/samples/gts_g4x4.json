@@ -1,0 +1,18 @@
+{
+  "Component_Name": "gts_g4x4",
+  "gts_mode": "g4x4",
+  "coreclkout_mhz": 250,
+  "PF0_VENDOR_ID": "0x1172",
+  "PF0_DEVICE_ID": "0xe102",
+  "PF0_SUBSYSTEM_VENDOR_ID": "0x1172",
+  "PF0_SUBSYSTEM_ID": "0x0001",
+  "PF0_CLASS_CODE": "0x058000",
+  "pf0_bar0_size": 65536,
+  "pf0_bar0_flags": 0,
+  "msi_enabled": "true",
+  "msix_enabled": "true",
+  "msix_table_size": 16,
+  "msix_table_offset": "0xE000",
+  "msix_pba_offset": "0xF800",
+  "max_payload_bytes": 256
+}

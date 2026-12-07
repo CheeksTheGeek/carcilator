@@ -270,23 +270,25 @@ AV = dict(kind="vendor", note="Intel Avalon-ST interface rule, no Base text; the
 rule(r"(?:PT|FT)-(FR-(0[1-6]|09|1[0-2])|RD-.*|RX-0[1-3]|CR-.*|ID-0[14]|TE-.*|IN-.*|CF-01|ST-.*|FL-0[2-5]|FL-0[789]|ER-.*|MP-02|CI-.*|RP-01|HP-01|AE-01|PA-.*|BP-(0[1-5]|0[89]|10))", "avst", "1.0", **AV)
 # RT-CR-10 (credit gating, restarted at every initialisation) and RT-HP-02 (Command Completed), RT-PT-02 / 04 (PTM), RT-BP-06 / 07 (ECRC) have Base text
 rule(r"RT-(FR-(0[1-4789]|1[01])|RD-.*|RX-.*|CR-0[1-9]|ID-01|IN-.*|RC-.*|FL-0[2-5]|FL-0[78]|MP-01|CI-.*|RP-01|HP-01|AE-.*|PA-.*|PM-.*|RS-.*|PT-03|BP-(0[1-5]|0[89]))", "avst", "1.0", **AV)
-rule(r"(?:PT|FT)-FR-07|RT-FR-06", "tl_cmn", "1.0", r"Length", note="the data DW count equals the Length field (Length 0 = 1024 DW) in every revision")
+GV = dict(kind="vendor", note="Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it")
+rule(r"GT-(AX-0[1-3567]|RX-.*|RD-.*|CR-.*|ID-01|FL-0[1245]|CS-.*|ST-.*|RS-.*)", "avst", "1.0", **GV)
+rule(r"(?:PT|FT)-FR-07|RT-FR-06|GT-AX-04", "tl_cmn", "1.0", r"Length", note="the data DW count equals the Length field (Length 0 = 1024 DW) in every revision")
 rule(r"(?:PT|FT)-FR-08|RT-FR-05", "tl_pfx", "3.0", r"TLP Prefix", note="TLP Prefixes are an ECN to 2.1 contained in Base 3.0")
-rule(r"(?:PT|FT)-RX-04|(?:PT|FT)-ID-03|RT-ID-03|(?:PT|FT)-CF-02", "tl_cmn", "1.0", r"Max_Payload_Size")
-rule(r"(?:PT|FT)-ID-02|RT-ID-02", "tl_tag", "1.0", r"Tag",
+rule(r"(?:PT|FT)-RX-04|(?:PT|FT|GT)-ID-03|RT-ID-03|(?:PT|FT)-CF-02", "tl_cmn", "1.0", r"Max_Payload_Size")
+rule(r"(?:PT|FT|GT)-ID-02|RT-ID-02", "tl_tag", "1.0", r"Tag",
      chg=[("4.0", "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", r"10-Bit Tag")])
 rule(r"(?:PT|FT)-ID-0[56]|(?:PT|FT)-MP-01|RT-ID-0[45]", "tl_tag", "4.0", r"10-Bit Tag")
-rule(r"(PT|RT|FT)-TL-01", "tl_be", "1.0", r"1st DW Byte Enables|First DW Byte Enables")
-rule(r"(PT|RT|FT)-TL-02", "tl_addr", "1.0", r"4096|4 KB|4KB")
-rule(r"(PT|RT|FT)-TL-03", "tl_req", "2.0", r"TC\[2:0\] must be 000b", note="Base 1.0 has no such list of restrictions: first written in 2.0")
-rule(r"(PT|RT|FT)-TL-04", "tl_req", "3.0", r"AtomicOp")
-rule(r"(PT|RT|FT)-TL-05", "tl_msg", "1.0", r"Set_Slot_Power_Limit",
+rule(r"(PT|RT|FT|GT)-TL-01", "tl_be", "1.0", r"1st DW Byte Enables|First DW Byte Enables")
+rule(r"(PT|RT|FT|GT)-TL-02", "tl_addr", "1.0", r"4096|4 KB|4KB")
+rule(r"(PT|RT|FT|GT)-TL-03", "tl_req", "2.0", r"TC\[2:0\] must be 000b", note="Base 1.0 has no such list of restrictions: first written in 2.0")
+rule(r"(PT|RT|FT|GT)-TL-04", "tl_req", "3.0", r"AtomicOp")
+rule(r"(PT|RT|FT|GT)-TL-05", "tl_msg", "1.0", r"Set_Slot_Power_Limit",
      chg=[("3.0", "LTR and OBFF messages join the fixed-definition messages", r"OBFF")])
-rule(r"(PT|RT|FT)-TL-06", "tl_cpl", "1.0", r"Configuration Request Retry Status",
+rule(r"(PT|RT|FT|GT)-TL-06", "tl_cpl", "1.0", r"Configuration Request Retry Status",
      chg=[("6.0", "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", r"RRS")])
-rule(r"(PT|RT|FT)-TL-07", "tl_split", "1.0", r"naturally aligned address boundaries|Read Completion Boundary")
-rule(r"(PT|RT|FT)-TL-08", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
-rule(r"(PT|RT|FT)-FL-01", "tl_flr", "2.0", r"Function Level Reset")
+rule(r"(PT|RT|FT|GT)-TL-07", "tl_split", "1.0", r"naturally aligned address boundaries|Read Completion Boundary")
+rule(r"(PT|RT|FT|GT)-TL-08", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
+rule(r"(PT|RT|FT)-FL-01|GT-FL-03", "tl_flr", "2.0", r"Function Level Reset")
 rule(r"(PT|RT|FT)-FL-06|(PT|RT|FT)-VF-0[1-4]", "tl_sriov", "4.0", r"Virtual Function", eff="3.0", note="SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)")
 rule(r"(PT|RT|FT)-RP-0[23]", "tl_rp", "1.0", r"Type 1 Configuration Space Header")
 rule(r"RT-PT-01", "tl_ptm", "4.0", r"Precision Time Measurement")

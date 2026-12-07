@@ -18,6 +18,7 @@ const GROUPS: &[Group] = &[
     ("P-tile Avalon-ST checker", "`crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`", |i| i.starts_with("PT-")),
     ("R-tile Avalon-ST checker", "`crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`", |i| i.starts_with("RT-")),
     ("F-tile Avalon-ST checker", "`crates/ftile-axis/src/check.rs`, `docs/ref/intel_ftile_rules.md`", |i| i.starts_with("FT-")),
+    ("GTS AXI Streaming checker", "`crates/gts-axis/src/check.rs`, `docs/ref/intel_gts_rules.md`", |i| i.starts_with("GT-")),
     ("Configuration space rules", "`crates/pcie4-carc/src/cfgrules.rs`", |i| i.starts_with("CS-")),
 ];
 

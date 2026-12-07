@@ -201,3 +201,40 @@ fn every_negative_fires_exactly_its_rule() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// `spec_rev`: every negative at every Base revision. A rule of the Base Specification that did not exist at the revision (the I/O and Configuration restrictions before 2.0, AtomicOp
+/// before 3.0, FLR before 2.0) is off there and fires from the revision that has it; a rule of the interface guide fires at every revision.
+#[test]
+fn every_negative_follows_the_spec_rev() {
+    let mut bad = Vec::new();
+    let (mut off, mut on) = (0, 0);
+    for (id, f) in negatives() {
+        for rev in pcie_rev::SpecRev::ALL {
+            let (mut s, mut cfg) = baseline();
+            f(&mut s, &mut cfg);
+            cfg.spec_rev = rev;
+            let c = run(&s, cfg);
+            let want = pcie_rev::oracle::applies(id, rev);
+            if fired(&c, id) != want {
+                bad.push(format!("{id} at spec_rev {rev}: fired {} want {want}", fired(&c, id)));
+            }
+            if want {
+                on += 1
+            } else {
+                off += 1
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(off > 0 && on > 0, "the sweep never saw a rule switched off ({off}) or on ({on})");
+    println!("SPEC-REV: {on} negatives fired, {off} correctly silent across 6 revisions");
+}
+
+/// The default revision is 6.0 and every rule of the catalogue applies at it.
+#[test]
+fn the_default_spec_rev_is_6_0() {
+    assert_eq!(CheckCfg::new(A).spec_rev, pcie_rev::SpecRev::V6_0);
+    for (id, _) in RULES {
+        assert!(pcie_rev::applies(id, pcie_rev::SpecRev::V6_0), "{id}");
+    }
+}

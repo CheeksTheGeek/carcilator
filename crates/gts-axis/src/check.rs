@@ -22,7 +22,7 @@ pub const RULES: &[(&str, &str)] = &[
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["GT-AX-06", "GT-AX-07", "GT-CR-03", "GT-CR-04", "GT-FL-05", "GT-ID-03", "GT-ST-01", "GT-RS-02"];
+pub const INFERRED: &[&str] = &["GT-AX-06", "GT-CR-03", "GT-CR-04", "GT-FL-05", "GT-ID-03", "GT-ST-01", "GT-RS-02"];
 
 /// The GT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
 fn tl_rule(c: Class) -> &'static str {
@@ -439,9 +439,9 @@ impl Checker {
             let d = s.flr_cmpl_data;
             let key = ((d & 7) as u8, if d >> 14 & 1 != 0 { (d >> 3 & 0x7ff) as u16 } else { 0 }, d >> 14 & 1 != 0);
             if self.cmpl_prev && s.flr_cmpl_ready {
+                // a pulse held for a second cycle is one violation, not a second completion
                 self.v("GT-FL-02", "flrcmpl_tvalid high for more than one cycle (the guide: valid for one clock cycle)".into());
-            }
-            if let Some(i) = self.flr_pending.iter().position(|p| p.0 == key) {
+            } else if let Some(i) = self.flr_pending.iter().position(|p| p.0 == key) {
                 self.flr_pending.remove(i);
             } else {
                 self.v("GT-FL-04", format!("flrcmpl for PF {} VF {} (VF-active {}): no FLR of that function is pending", key.0, key.1, key.2));

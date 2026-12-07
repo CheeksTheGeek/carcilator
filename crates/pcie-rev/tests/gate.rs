@@ -37,6 +37,9 @@ fn catalogue_ids() -> BTreeSet<String> {
     for r in ftile_axis::check::RULES {
         s.insert(r.0.to_string());
     }
+    for r in gts_axis::check::RULES {
+        s.insert(r.0.to_string());
+    }
     for r in pcie4_axis::check::Rule::ALL {
         s.insert(format!("CHK-TL:{r:?}"));
     }

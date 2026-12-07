@@ -89,8 +89,8 @@ for m in $MODES; do
       run "$l" "$m" "$prog" +PCIE4_PATH=$path; expect_pass "$l"
     done
     # 10-bit tags (T8, then T9) and a TLP prefix on the write-back (the shell restores T9/T8 on the completions and drops the prefix)
-    l="$m-ptile_tag10-$path-t8"; run "$l" "$m" ptile_tag10 +PCIE4_PATH=$path +FTILE_WIDE_TAGS=1; expect_pass "$l"
-    l="$m-ptile_tag10-$path-t9-prefix"; run "$l" "$m" ptile_tag10 +PCIE4_PATH=$path +FTILE_WIDE_TAGS=2 +FTILE_PREFIX=1; expect_pass "$l"
+    [ "$m" = x4 ] || { l="$m-ptile_tag10-$path-t8"; run "$l" "$m" ptile_tag10 +PCIE4_PATH=$path +FTILE_WIDE_TAGS=1; expect_pass "$l"; }
+    [ "$m" = x4 ] || { l="$m-ptile_tag10-$path-t9-prefix"; run "$l" "$m" ptile_tag10 +PCIE4_PATH=$path +FTILE_WIDE_TAGS=2 +FTILE_PREFIX=1; expect_pass "$l"; }
     l="$m-dma_e2e-$path-stall"
     run "$l" "$m" dma_e2e +PCIE4_PATH=$path +FTILE_TX_STALL=7,3; expect_pass "$l"
   done

@@ -280,3 +280,133 @@ fn the_address_map_puts_the_bank_group_in_the_lowest_bits() {
     assert_eq!(m.decode(m.capacity_bursts() + 1), (1, 0, 0, 0));
     assert_eq!(m.decode(m.capacity_bursts() - 1), (bgs as u8 - 1, bpg as u8 - 1, m.rows - 1, 16 * (bpr as u32 - 1)));
 }
+
+#[test]
+fn the_counters_and_the_bookkeeping_match_what_went_on_the_bus() {
+    for refresh in [RefreshMode::AllBank, RefreshMode::SameBank] {
+        let spec = Spec { refresh, ..Spec::default() };
+        let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+        let mut rig = Rig::new(&spec);
+        assert_eq!(rig.mc.now(), 0);
+        let mut tr = Traffic::new(21, spec.width, &cfg);
+        tr.rows = 40;
+        run_traffic(&mut rig, &mut tr, 6000, 6_000_000);
+        let mut c = [0u64; 10];
+        for &(_, w) in &rig.cmd_log {
+            match decode_first(w) {
+                First::Act { .. } => c[0] += 1,
+                First::Rd { .. } => c[1] += 1,
+                First::Wr { .. } => c[2] += 1,
+                First::PrePb { .. } => c[3] += 1,
+                First::PreAb => c[4] += 1,
+                First::PreSb { .. } => c[5] += 1,
+                First::RefAb { .. } => c[6] += 1,
+                First::RefSb { .. } => c[7] += 1,
+                First::RfmAb => c[8] += 1,
+                First::RfmSb { .. } => c[9] += 1,
+                _ => {}
+            }
+        }
+        let s = &rig.mc.stats;
+        assert_eq!(c, [s.acts, s.reads, s.writes, s.pres, s.preabs, s.presbs, s.refabs, s.refsbs, s.rfmabs, s.rfmsbs], "{refresh:?}: stats vs the command words");
+        assert!(c.iter().filter(|&&x| x > 0).count() >= 7, "{refresh:?}: the run exercises the command kinds: {c:?}");
+        assert_eq!(rig.mc.refreshes_issued() as u64, s.refabs + s.refsbs);
+        // reads and writes the user asked for are the ones issued, and every request was answered exactly once
+        assert_eq!(rig.resp_log.len() as u64, s.reads + s.writes);
+        assert_eq!(rig.write_acks, s.writes);
+        assert_eq!((rig.reads_ok, rig.reads_bad), (s.reads, 0));
+        assert!(rig.device_rules().is_empty() && rig.dfi_rules().is_empty());
+    }
+}
+
+#[test]
+fn responses_carry_their_clocks_and_a_write_acknowledge_carries_no_data() {
+    let spec = Spec::default();
+    let mut rig = init_rig(&spec);
+    let w = Request { id: 7, write: true, bg: 3, ba: 2, row: 40, col: 32, data: [0xa5; 16] };
+    let r = Request { id: 8, write: false, bg: 3, ba: 2, row: 40, col: 32, data: [0; 16] };
+    rig.mc.submit(w).unwrap();
+    rig.mc.submit(r).unwrap();
+    rig.expect_read(8, [0xa5; 16]);
+    rig.drain(100_000);
+    assert_eq!(rig.resp_log.len(), 2);
+    let (_, wr) = rig.resp_log.iter().find(|(_, x)| x.write).copied().unwrap();
+    assert_eq!((wr.id, wr.write, wr.data), (7, true, [0; 16]));
+    let (step, rd) = rig.resp_log.iter().find(|(_, x)| !x.write).copied().unwrap();
+    assert_eq!((rd.id, rd.data), (8, [0xa5; 16]));
+    // a write is acknowledged at the memory clock its command goes out; a read at the first memory clock of the DFI clock that delivered its last word
+    let wr_cmd = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::Wr { .. })).unwrap().0;
+    assert_eq!(wr.at, wr_cmd);
+    assert_eq!(rd.at, 2 * (step as i64 - 1));
+}
+
+#[test]
+fn a_row_left_open_is_closed_at_the_open_time_limit() {
+    // the refresh is stopped, so only the open-time guard (max_open_trefi x tREFI1) can close the row of a lone request
+    let spec = Spec { fault: Fault::RefSkip { after: 0 }, ..Spec::default() };
+    let mut rig = init_rig(&spec);
+    let p = params(&spec, &rig);
+    rig.mc.submit(Request { id: 1, write: true, bg: 1, ba: 1, row: 3, col: 0, data: [1; 16] }).unwrap();
+    for _ in 0..(4 * p.trefi1) / 2 {
+        rig.step();
+    }
+    let act = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::Act { .. })).unwrap().0;
+    let pre = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::PrePb { .. })).unwrap().0;
+    assert_eq!(pre - act, 2 * p.trefi1, "the row is closed exactly max_open_trefi x tREFI1 after it was opened");
+    assert!(rig.device_rules().is_empty(), "tRAS(max) is not reached: {:?}", rig.device_rules());
+}
+
+#[test]
+fn is_x4_follows_the_device_width() {
+    for (w, x4) in [(Width::X4, true), (Width::X8, false), (Width::X16, false)] {
+        let cfg = Config::new(w, 16, 4800, 'B').unwrap();
+        let rig = Rig::new(&Spec { width: w, ..Spec::default() });
+        assert_eq!(Ddr5Mc::new(McConfig::new(cfg), &rig.phy.link()).is_x4(), x4, "{w:?}");
+    }
+}
+
+#[test]
+fn a_phy_initiated_update_at_any_moment_of_busy_traffic_is_handled_cleanly() {
+    // 64 runs, the PHY raises its update request one DFI clock later each: every phase of the controller's command and data windows meets one. The acknowledge
+    // must come once the scheduled data enables have gone out (DFI6-UPD-6), and the controller must carry on afterwards.
+    let spec = Spec::default();
+    let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+    let mut worst = 0;
+    let mut p = None;
+    for k in 0..64u64 {
+        let mut rig = init_rig(&spec);
+        p = Some(params(&spec, &rig));
+        let base = rig.steps + 300;
+        rig.phy.phyupd_at = Some(base + k);
+        let mut tr = Traffic::new(0xb0 + k, spec.width, &cfg);
+        tr.write_pct = 50;
+        let mut pending: Option<(Request, Option<[u16; 16]>)> = None;
+        let stop = base + 600;
+        while rig.steps < stop {
+            if pending.is_none() {
+                pending = Some(tr.next());
+            }
+            let (r, e) = pending.take().unwrap();
+            match rig.mc.submit(r) {
+                Ok(()) => {
+                    if let Some(d) = e {
+                        rig.expect_read(r.id, d);
+                    }
+                }
+                Err(r) => pending = Some((r, e)),
+            }
+            rig.step();
+        }
+        rig.drain(100_000);
+        assert_eq!(rig.phyupd_lat.len(), 1, "run {k}: one update, one acknowledge");
+        worst = worst.max(rig.phyupd_lat[0]);
+        assert!(rig.device_rules().is_empty() && rig.dfi_rules().is_empty(), "run {k}: {:?} {:?}", rig.device_rules(), rig.dfi_rules());
+        assert_eq!(rig.reads_bad, 0, "run {k}");
+        assert!(rig.mc.idle() && rig.outstanding_reads() == 0, "run {k}: the controller carried on to the end");
+    }
+    // the acknowledge is always decided by the data windows having drained, never by the response deadline (tphyupd_resp less the two clocks of the registered
+    // round trip): the deadline arm of the controller is a safety net that traffic cannot reach
+    let p = p.unwrap();
+    assert!(worst + 2 < p.tphyupd_resp, "worst drain {worst} DFI clocks, deadline {}", p.tphyupd_resp);
+    assert!(worst > 0, "some update waited for a window to drain");
+}

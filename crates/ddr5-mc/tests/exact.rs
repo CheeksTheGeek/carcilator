@@ -149,10 +149,19 @@ fn gaps(ev: &[Ev], p: &Params, mins: &mut Mins) {
                     _ => unreachable!(),
                 };
                 let closing: Vec<usize> = banks.into_iter().filter(|&b| open_now(&open, b)).collect();
+                let kind = match e.k {
+                    K::Pre => 0,
+                    K::PreAb => 1,
+                    _ => 2,
+                };
                 for b in closing {
+                    let nm = |a: &'static str, c: &'static str, d: &'static str| [a, c, d][kind];
                     upd(mins, "tRAS", m - t_act[b]);
                     upd(mins, "tRTP", m - t_rd[b]);
                     upd(mins, "tWR", m - t_wrend[b]);
+                    upd(mins, nm("tRAS(pre)", "tRAS(preab)", "tRAS(presb)"), m - t_act[b]);
+                    upd(mins, nm("tRTP(pre)", "tRTP(preab)", "tRTP(presb)"), m - t_rd[b]);
+                    upd(mins, nm("tWR(pre)", "tWR(preab)", "tWR(presb)"), m - t_wrend[b]);
                     open[b] = false;
                     t_close[b] = m;
                 }
@@ -228,6 +237,9 @@ fn every_all_bank_limit_is_met_exactly_and_never_exceeded_by_the_trace_minimum()
     expect(&mins, "tWTR_L", p.twtr_l);
     expect(&mins, "tRTP", p.nrtp);
     expect(&mins, "tWR", p.nwr);
+    // the commands that close several banks are exact as well: a PREab one clock late would show here
+    expect(&mins, "tRAS(preab)", p.tras);
+    expect(&mins, "tWR(preab)", p.nwr);
     expect(&mins, "tRFC", p.trfc1);
     expect(&mins, "tRP(refab)", p.trp);
 }
@@ -240,6 +252,59 @@ fn every_same_bank_refresh_limit_is_met_exactly() {
     expect(&mins, "tRFCsb", p.trfcsb);
     expect(&mins, "tREFSBRD", p.trefsbrd);
     expect(&mins, "tRP(refsb)", p.trp);
+    expect(&mins, "tRAS(presb)", p.tras);
+    expect(&mins, "tRTP(presb)", p.nrtp);
+    expect(&mins, "tWR(presb)", p.nwr);
+}
+
+/// The fault knob is exactly one nCK: with `Short(l)` the smallest gap of the limit's own pair is the limit minus one, and the run reports its rule.
+#[test]
+fn a_short_fault_is_exactly_one_nck_short() {
+    use ddr5_mc::{Fault, Lim};
+    for (l, name, pick) in [
+        (Lim::Trcd, "tRCD", (|p: &Params| p.trcd) as fn(&Params) -> i64),
+        (Lim::Trp, "tRP", |p| p.trp),
+        (Lim::Tras, "tRAS", |p| p.tras),
+        (Lim::TrrdS, "tRRD_S", |p| p.trrd_s),
+        (Lim::TrrdL, "tRRD_L", |p| p.trrd_l),
+        (Lim::TccdL, "tCCD_L", |p| p.tccd_l),
+        (Lim::TccdLWr, "tCCD_L_WR", |p| p.tccd_l_wr),
+        (Lim::Trtw, "tRTW", |p| p.trtw()),
+        (Lim::Trtp, "tRTP", |p| p.nrtp),
+        (Lim::Twr, "tWR", |p| p.nwr),
+    ] {
+        let spec = Spec { fault: Fault::Short(l), ..Spec::default() };
+        let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+        let mut rig = Rig::new(&spec);
+        rig.mc.trace = Some(Vec::new());
+        let mut tr = Traffic::new(0x5eed ^ l as u64, spec.width, &cfg);
+        mixed(&mut tr);
+        run_traffic(&mut rig, &mut tr, 3000, 6_000_000);
+        let p = rig.mc.p.clone();
+        let mut mins = Mins::new();
+        gaps(&parse(&rig.mc.trace.take().unwrap()), &p, &mut mins);
+        expect(&mins, name, pick(&p) - 1);
+    }
+}
+
+/// `RefSkip` stops refreshing after `after` of them, `RefBurst` follows the `at`-th refresh with `extra` back to back (counted on an idle controller, where every
+/// tick is served at once).
+#[test]
+fn refresh_fault_knobs_count_exactly() {
+    use ddr5_mc::Fault;
+    for (fault, want) in [(Fault::None, 6u32), (Fault::RefSkip { after: 3 }, 3), (Fault::RefBurst { at: 2, extra: 5 }, 11), (Fault::RefBurst { at: 4, extra: 2 }, 8)] {
+        let spec = Spec { fault, ..Spec::default() };
+        let mut rig = Rig::new(&spec);
+        while rig.init_done_at.is_none() {
+            rig.step();
+        }
+        // six ticks served, the seventh not yet due
+        for _ in 0..(6 * rig.mc.p.trefi1 / 2 + 1000) {
+            rig.step();
+        }
+        assert_eq!(rig.mc.refreshes_issued(), want, "{fault:?}");
+        assert_eq!(rig.mc.stats.refabs as u32, want, "{fault:?}");
+    }
 }
 
 #[test]

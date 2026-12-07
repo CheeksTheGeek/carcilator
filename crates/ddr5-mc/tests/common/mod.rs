@@ -26,6 +26,12 @@ pub struct Rig {
     /// DFI clock (step index) at which the controller first saw `dfi_init_complete`, and at which its initialization sequence finished.
     pub init_seen: Option<u64>,
     pub init_done_at: Option<u64>,
+    /// Every response with the DFI clock (step index) it was popped at.
+    pub resp_log: Vec<(u64, ddr5_mc::Response)>,
+    /// DFI clocks from the first clock the PHY's update request was visible to the controller to the clock the controller's acknowledge was driven.
+    pub phyupd_lat: Vec<u64>,
+    upd_since: Option<u64>,
+    upd_active: bool,
 }
 
 pub struct Spec {
@@ -57,7 +63,7 @@ impl Rig {
         mcfg.rfm = s.rfm;
         let mc = Ddr5Mc::new(mcfg, &link);
         let chk = Checker::new(link, Box::new(classify)).unwrap();
-        Rig { phy, mc, chk, last: DfiOut::default(), steps: 0, reads_ok: 0, reads_bad: 0, expect: HashMap::new(), write_acks: 0, cmd_log: Vec::new(), init_seen: None, init_done_at: None }
+        Rig { phy, mc, chk, last: DfiOut::default(), steps: 0, reads_ok: 0, reads_bad: 0, expect: HashMap::new(), write_acks: 0, cmd_log: Vec::new(), init_seen: None, init_done_at: None, resp_log: Vec::new(), phyupd_lat: Vec::new(), upd_since: None, upd_active: false }
     }
 
     /// One DFI clock of the closed loop.
@@ -74,11 +80,22 @@ impl Rig {
                 self.cmd_log.push((2 * self.steps as i64 + p as i64, c.cmdaddr as u16));
             }
         }
+        if self.last.phy.phyupd_req && !self.upd_active {
+            self.upd_active = true;
+            self.upd_since = Some(self.steps);
+        }
+        if !self.last.phy.phyupd_req {
+            self.upd_active = false;
+        }
+        if d.mc.phyupd_ack && let Some(s0) = self.upd_since.take() {
+            self.phyupd_lat.push(self.steps - s0);
+        }
         let o = self.phy.step(&d);
         self.chk.step(&d.mc, &o.phy);
         self.last = o;
         self.steps += 1;
         while let Some(r) = self.mc.pop_response() {
+            self.resp_log.push((self.steps, r));
             if r.write {
                 self.write_acks += 1;
             } else {

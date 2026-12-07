@@ -641,6 +641,8 @@ fn the_announced_repair_names_exactly_the_failed_lanes_of_each_group_of_32() {
     let g = Geometry::ADV32;
     assert!(lane_apply(g, &[31, 3], trd([3, 31, 0xff, 0xff]), mr).is_empty());
     assert_eq!(lane_apply(g, &[31], trd([0xff; 4]), mr), vec!["UC-LN5"]);
+    assert!(lane_apply(g, &[1, 2, 3], trd([0xff; 4]), mr).is_empty(), "three failed lanes of the only group");
+    assert_eq!(lane_apply(g, &[1, 2], trd([0xff; 4]), mr), vec!["UC-LN5"], "two are repairable");
     // the results of the data test of another state do not count as those of MBINIT.REPAIRMB: with none, an announcement is not judged
     assert!(lane_apply(Geometry::ADV64, &[5], trd([0xff; 4]), 0x30).is_empty(), "results taken in another state");
 }
@@ -669,7 +671,7 @@ fn an_unknown_level_on_any_one_sideband_pin_is_pn1() {
                     }
                 }));
                 r.ticks(100);
-                assert!(r.chk.v.iter().any(|v| v.to_string().contains("sideband pin")), "{g:?}: pin {pin} {lv:?}: {:?}", r.chk.rule_ids());
+                assert!(r.chk.v.iter().any(|v| v.rule.id() == "UC-PN2" && v.to_string().contains("sideband pin ")), "{g:?}: pin {pin} {lv:?}: {:?}", r.chk.rule_ids());
             }
         }
     }
@@ -680,7 +682,7 @@ fn an_unknown_level_on_any_one_sideband_pin_is_pn1() {
         d.sb_ckrd = d.sb_ck;
     }));
     r.ticks(100);
-    assert!(!r.chk.v.iter().any(|v| v.to_string().contains("sideband pin")));
+    assert!(!r.chk.v.iter().any(|v| v.rule.id() == "UC-PN2" && v.to_string().contains("sideband pin ")));
 }
 
 /// Two x64 modules exchange {SBINIT Out of Reset} (module 0 first, module 1 later), module 0 seeing the Result of channel defects `d1`'s combination and module 1 `d0`'s. From tick `from`
@@ -746,6 +748,10 @@ fn the_functional_sideband_takes_hold_two_ui_after_the_later_out_of_reset_messag
                 }
                 let (mut lo, mut hi) = (1000u64, 4400u64);
                 assert!(!sr3_alone(lo), "an unused pin driven from tick {lo} on is SR1 and SR3");
+                // both are reported in one pass: SR1 for the ticks before the apply, SR3 for those after it
+                let both = ids(lo);
+                // (a main pin that is itself the unused one is held high by the test, which garbles the words and keeps the apply from happening)
+                assert!(pin < 2 || both.contains(&"UC-SR1") && both.contains(&"UC-SR3"), "pin {pin} from {lo}: {both:?}");
                 while hi - lo > 1 {
                     let mid = (lo + hi) / 2;
                     if sr3_alone(mid) { hi = mid } else { lo = mid }
@@ -862,6 +868,18 @@ fn the_cxl_parameter_exchange_order_and_values() {
     let (mut c, _, up, _) = cxl_pair();
     idle_to(&mut c, 2000);
     c.inject(1, "AdvCap.Adapter", 0, up);
+    assert_eq!(cxl_ids(&c), vec!["UC-CX1"]);
+    // an Upstream Port advertisement that is not CXL (no CXL format bit, or Streaming / PCIe) has no order to keep
+    for adv in [d2d::ADV_UP | d2d::ADV_RETRY, d2d::ADV_UP | d2d::ADV_CXL256 | d2d::ADV_STREAM, d2d::ADV_UP | d2d::ADV_CXL256 | d2d::ADV_PCIE, d2d::ADV_UP | d2d::ADV_68B | d2d::ADV_PCIE] {
+        let (mut c, ..) = cxl_pair();
+        idle_to(&mut c, 2000);
+        c.inject(1, "AdvCap.Adapter", 0, adv);
+        assert!(cxl_ids(&c).is_empty(), "{adv:#x}: {:?}", cxl_ids(&c));
+    }
+    // ... and one that is CXL with the 68B flit alone is
+    let (mut c, ..) = cxl_pair();
+    idle_to(&mut c, 2000);
+    c.inject(1, "AdvCap.Adapter", 0, d2d::ADV_UP | d2d::ADV_68B);
     assert_eq!(cxl_ids(&c), vec!["UC-CX1"]);
     // {FinCap.Adapter} from the Upstream Port
     let (mut c, dp, up, f) = cxl_pair();
@@ -1016,6 +1034,7 @@ fn cxl_flits_are_counted_per_protocol_and_their_dlp_rules_hold() {
     let mut c = cxl_flit_chk();
     c.feed_flit(0, &cxl_flit(1, 1, 1, 1, d2d::AN_EXPLICIT));
     assert!(!cx3(&c), "the DLP bit is legal in a CXL.io flit");
+    assert!(!c.rule_ids().contains(&"UC-AD2"), "and no reserved bit of the header: {:?}", c.rule_ids());
 }
 
 // ---- a flit error declared at the transmitter (chk.rs 1464) ------------------------------------------------------------------------------------------
@@ -1097,7 +1116,7 @@ fn the_first_ack_of_a_fresh_link_can_only_be_255() {
             c.feed_flit(0, &payload_flit(k));
         }
         c.feed_flit(1, &ack_flit(seq));
-        c.rule_ids().contains(&"UC-AD4")
+        c.v.iter().any(|v| v.rule.id() == "UC-AD4" && v.to_string().contains("for flits"))
     };
     assert!(!bad(255, 0), "255 of nothing");
     assert!(bad(1, 0), "1 of nothing");

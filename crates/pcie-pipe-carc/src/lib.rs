@@ -376,10 +376,8 @@ impl Foreign for PipePhyCore {
             }
         }
         self.last = self.phy.tick(&mac);
-        if self.spec && self.edges % 20000 == 0 {
-            if let Some(n) = self.phy.node() {
-                io.print(&format!("pcie-pipe: spec partner at PCLK {}: {:?} rate {} stats {:?} node {:?}\n", self.edges, n.core.state(), n.core.rate(), n.core.stats, n.stats));
-            }
+        if self.spec && self.edges.is_multiple_of(20000) && let Some(n) = self.phy.node() {
+            io.print(&format!("pcie-pipe: spec partner at PCLK {}: {:?} rate {} stats {:?} node {:?}\n", self.edges, n.core.state(), n.core.rate(), n.core.stats, n.stats));
         }
         if self.spec && self.check {
             // the lane checker on the partner's transmit pins and the checkers on the MAC's block-mode words / line pins

@@ -5,7 +5,7 @@
 # reports a rule it should not, or misses one it should, is a MISMATCH. Seeds: +USB3_SEED=<n> (usb3) and +PIPE_SEED=<n> (pcie, where the build takes it) vary the traffic.
 # Usage: tools/pipe/run_p71.sh [usb3|pcie|all]
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/pipe71/out), CPUS (default 2-3), SKIP_BUILD=1 (run what OUT_ROOT holds), RUN_TIMEOUT (per run, default 900 s),
-#      TARGET_ROOT (default /mnt/bulk/carc-target/pipe71-e2e), TMPDIR, SEEDS (default "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20").
+#      TARGET_ROOT (default /mnt/bulk/carc-target/pipe71-e2e), ONLY=<usb3 build name> (run only that build's runs), TMPDIR, SEEDS (default "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20").
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/pipe71/out}
@@ -66,6 +66,7 @@ if [ "$WHAT" = usb3 ] || [ "$WHAT" = all ]; then
   done
   for r in "${USB3_RUNS[@]}"; do
     IFS='|' read -r name plus want wverdict class seeds <<< "$r"
+    [ -n "${ONLY:-}" ] && [ "$name" != "$ONLY" ] && continue
     d="$OUT_ROOT/usb3-$name"
     [ -x "$d/obj/Vtb" ] || { echo "MISMATCH usb3-$name: no $d/obj/Vtb"; fail=$((fail + 1)); continue; }
     list=$SEEDS; [ "$seeds" = one ] && list=${SEEDS%% *}

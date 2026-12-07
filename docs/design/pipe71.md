@@ -39,3 +39,16 @@ Restore#, 8 RxCLK after RxValid falls, -16 / +0 ns SATA RxElecIdle, 25% / 75% of
 * `DeepPMReq#` "default value out of reset must be 0" while "the MAC is not permitted to assert this signal in P0": consistent only because the reset power state is not P0 (`P71-DPM-01`).
 * Section 8.4.1 cites "Table 8-1" for the PclkChangeOk requirements; the table is Table 8-3. Section 8.3.4 is cited for deep power management that is Section 8.3.6 (Table 6-5 sheet 8).
 * Section 8.2 asks PowerDown "P1 (PCIe) or P2 (USB)" in reset and says nothing for USB4 and DisplayPort; the checker asks only TxElecIdle asserted and TxDetectRx low there.
+
+## End to end (`tools/pipe/run_p71.sh`)
+
+The checker is attached to the two existing foreign modules (`crates/pcie-pipe-carc`, `crates/usb3-pipe-carc`), which print one `P71 RULES` line; the script compares the exact set per run.
+
+* PCIe (original architecture, 8-bit, PCLK as PHY input, up to 5.0 GT/s, SV MAC `rtl/pipe_ref/pipe_mac.sv`, pcieVhost partner): the clean run and 22 fault runs of the existing
+  matrix (14 MAC, 8 PHY), run to the end (`+PIPE_STOP_ON_VIOLATION=0`): 23 runs match their exact set; the faults whose rule is only in `pcie-pipe` (cadence, receive status,
+  message-bus acknowledges, TxCompliance) expect the empty set.
+* USB 3 (original and SerDes architecture, Gen 1, `rtl/usb3_ref/usb3_dev_pipe.sv` behind the 8b/10b codec `pipe_serdes_codec.sv`, usb3 host): clean runs of 20 seeds each (`+USB3_SEED`),
+  `+SERDES` for the SerDes architecture, one SerDes PHY fault (`+USB3_PHYFAULT=9`: an original-PIPE RxStatus, P71-SDS-02); Gen 2: the two KNOWN-GAP runs (the clean run and
+  `+FAULT=28`) whose sets contain the unfixed model gap `P71-DV-01 P71-DV-02` and are counted apart from the passes.
+* What the E2E mapping cannot judge: the usb3 model has no Width, PCLK Rate or RxStandby pin (the mapping derives them from Rate), so `P71-RATE-02` and the RxStandby half of
+  `P71-RATE-01` cannot fail there; there is no RxCLK pin, so `P71-SDS-03` has no E2E; the PCIe testbench has no seed knob.

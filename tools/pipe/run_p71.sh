@@ -76,5 +76,54 @@ if [ "$WHAT" = usb3 ] || [ "$WHAT" = all ]; then
     done
   done
 fi
+
+# PCIe (original architecture, 8-bit, PCLK as PHY input, up to 5.0 GT/s): build | plusargs | expected P71 rule set | class
+#   `pass`: exactly that set. Faults the existing matrix (run_faults.sh) injects; a fault whose rule lives only in pcie-pipe (data-valid cadence, receive status, message-bus
+#   acknowledges, TxCompliance) is outside the P71 catalogue and expects the empty set; a MAC fault that cascades into a second genuine violation lists both (`PIPE_MAC_FAULT=14`:
+#   the SV MAC changes PowerDown before the PhyStatus and then also leaves TxElecIdle low in P1).
+PCIE_RUNS=(
+  "|"
+  "+PIPE_MAC_FAULT=1|P71-CFG-03"
+  "+PIPE_MAC_FAULT=2|P71-RATE-01"
+  "+PIPE_MAC_FAULT=3|P71-RATE-03"
+  "+PIPE_MAC_FAULT=4|P71-RATE-03"
+  "+PIPE_MAC_FAULT=5|P71-PWR-04"
+  "+PIPE_MAC_FAULT=6|P71-PWR-02"
+  "+PIPE_MAC_FAULT=7|P71-PWR-04"
+  "+PIPE_MAC_FAULT=8|P71-DET-02"
+  "+PIPE_MAC_FAULT=9|"
+  "+PIPE_MAC_FAULT=10|"
+  "+PIPE_MAC_FAULT=11|P71-RST-01 P71-RST-02"
+  "+PIPE_MAC_FAULT=12|P71-RST-02"
+  "+PIPE_MAC_FAULT=13|"
+  "+PIPE_MAC_FAULT=14|P71-PWR-03 P71-PWR-04"
+  "+PIPE_PHY_FAULT=no_phystatus_rate|P71-RATE-07"
+  "+PIPE_PHY_FAULT=phystatus_two_cycles|P71-PWR-07"
+  "+PIPE_PHY_FAULT=spurious_phystatus|P71-PWR-07"
+  "+PIPE_PHY_FAULT=detect_bad_rxstatus|P71-DET-01"
+  "+PIPE_PHY_FAULT=rxdv_without_rxvalid|"
+  "+PIPE_PHY_FAULT=rxdv_wrong_rate|"
+  "+PIPE_PHY_FAULT=rxvalid_in_idle|"
+  "+PIPE_PHY_FAULT=standby_status_stuck|"
+)
+
+if [ "$WHAT" = pcie ] || [ "$WHAT" = all ]; then
+  d="$OUT_ROOT/pcie-g2in"
+  if [ -z "${SKIP_BUILD:-}" ]; then
+    PIPE_TARGET_ROOT=$TARGET_ROOT CPUS=$CPUS "$HERE/tools/pipe/build.sh" "$d" 1 in > "$OUT_ROOT/pcie-g2in.build.log" 2>&1 || echo "BUILD FAIL pcie-g2in (see $OUT_ROOT/pcie-g2in.build.log)"
+  fi
+  if [ -x "$d/obj/Vtb" ]; then
+    for r in "${PCIE_RUNS[@]}"; do
+      IFS='|' read -r plus want <<< "$r"
+      out=$(cd "$d" && prlimit --as=$((16 * 1024 * 1024 * 1024)) -- taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" $plus +PIPE_STOP_ON_VIOLATION=0 2>&1)
+      got=$(printf '%s\n' "$out" | grep -E '^P71 RULES' | sed 's/^P71 RULES[^[]*\[//; s/\]//' | tr ' ' '\n' | grep -E '^P71-' | sort -u | tr '\n' ' ' | sed 's/ *$//')
+      has=$(printf '%s\n' "$out" | grep -c -E '^P71 RULES')
+      if [ -z "$plus" ] && ! printf '%s\n' "$out" | grep -q 'PIPE E2E PASS'; then has=0; fi
+      if [ "$has" -ge 1 ] && [ "$got" = "$want" ]; then runs=$((runs + 1)); echo "match     pcie $plus: [$got]"; else fail=$((fail + 1)); echo "MISMATCH  pcie $plus: got [$got] want [$want] P71 lines $has"; fi
+    done
+  else
+    echo "MISMATCH pcie: no $d/obj/Vtb"; fail=$((fail + 1))
+  fi
+fi
 echo "p71 e2e: $runs pass run(s), $gaps known-gap run(s) (not passes), $fail mismatch(es)"
 exit $((fail > 0))

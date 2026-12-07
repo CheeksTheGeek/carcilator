@@ -493,7 +493,9 @@ impl Checker {
         self.rx_ready = true;
         self.tx_ready = true;
         self.pd = m.power_down;
-        self.reset_ref = (m.power_down, m.tx_elec_idle & 1 != 0, m.tx_detect_rx, m.rate);
+        // the PHY holds the reset power state whatever the pins say (PCIe P1, USB P2, section 8.2): a different PowerDown at the release is already a request
+        let ref_pd = if matches!(mode, Mode::Pcie | Mode::Usb) { 2 } else { m.power_down };
+        self.reset_ref = (ref_pd, m.tx_elec_idle & 1 != 0, m.tx_detect_rx, m.rate);
         self.owed_reset_op = false;
         self.owed_status = 0;
         self.owed_ok = 0;

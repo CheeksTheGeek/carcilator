@@ -520,7 +520,7 @@ impl Checker {
         }
     }
 
-    fn reset_wait(&mut self, t: Ps, m: &MacPins, p: &PhyPins, e: &Env, pm: &MacPins) {
+    fn reset_wait(&mut self, t: Ps, m: &MacPins, p: &PhyPins, e: &Env, _pm: &MacPins) {
         if p.phy_status {
             self.reset_status_high = true;
         }
@@ -639,8 +639,12 @@ impl Checker {
             self.flag(Rule::ClkHandshake, t, "MacCLKAck deasserted while MacCLKReq is still asserted".into());
         }
         if p.mac_clk_ack && !pp.mac_clk_ack {
+            // MacCLKAck says MacCLK is valid and running (Table 6-18)
+            if e.mac_clk_hz == 0 {
+                self.flag(Rule::ClkRunning, t, "MacCLKAck asserted while MacCLK is not running".into());
+            }
             self.mclk_hz = e.mac_clk_hz;
-        } else if p.mac_clk_ack && m.mac_clk_req && self.mclk_hz != 0 && e.mac_clk_hz != self.mclk_hz {
+        } else if p.mac_clk_ack && m.mac_clk_req && e.mac_clk_hz != self.mclk_hz {
             self.flag(Rule::ClkRunning, t, format!("MacCLK moved from {} Hz to {} Hz while MacCLKReq is asserted", self.mclk_hz, e.mac_clk_hz));
             self.mclk_hz = e.mac_clk_hz;
         }
@@ -653,8 +657,8 @@ impl Checker {
     fn message_bus(&mut self, t: Ps, m: &MacPins, p: &PhyPins, pm: &MacPins) {
         let _ = pm;
         // a write may start only after the write_ack of the previous write_committed has been seen (in an earlier cycle)
-        let start_m = !self.dec_m2p.busy() && matches!(m.m2p >> 4, 1 | 2) && m.m2p != 0;
-        let start_p = !self.dec_p2m.busy() && matches!(p.p2m >> 4, 1 | 2) && p.p2m != 0;
+        let start_m = !self.dec_m2p.busy() && matches!(m.m2p >> 4, 1 | 2);
+        let start_p = !self.dec_p2m.busy() && matches!(p.p2m >> 4, 1 | 2);
         if start_m && self.awaiting_ack_m2p {
             self.flag(Rule::MbFraming, t, "M2P write started before the write_ack of a write_committed".into());
         }
@@ -1038,9 +1042,6 @@ impl Checker {
             self.ack_after_ok_low = 0;
         }
         // PclkChangeOk deasserts with the PhyStatus pulse (Table 6-7) or at its trailing edge (section 8.4.1): one cycle of slack
-        if p.pclk_change_ok && pp.pclk_change_ok && p.phy_status && pp.phy_status {
-            self.flag(Rule::RatePhyHandshake, t, "PclkChangeOk still high with PhyStatus asserted for a second cycle".into());
-        }
         if let Some(c) = self.rate_status_cycle {
             if self.n == c + 1 && p.pclk_change_ok {
                 self.flag(Rule::RatePhyHandshake, t, "PclkChangeOk still high after the PhyStatus of the rate change".into());
@@ -1111,7 +1112,7 @@ impl Checker {
         } else {
             self.status_run = 0;
         }
-        if p.phy_status && pp.phy_status && self.status_run > 1 {
+        if self.status_run > 1 {
             if let Some((k, off)) = self.status_ctx {
                 match k {
                     Kind::Rate => self.flag(Rule::RateComplete, t, "PhyStatus held for more than one PCLK cycle".into()),
@@ -1393,7 +1394,7 @@ impl Checker {
     // ------------------------------------------------------------------ NELB and lane enables
     fn nelb_and_lanes(&mut self, t: Ps, m: &MacPins, p: &PhyPins, pm: &MacPins) {
         if self.nelb_pend_prev {
-            let ops = (m.tx_detect_rx && !pm.tx_detect_rx) || (m.power_down != pm.power_down && m.power_down == 0) || (m.tx_elec_idle & 1 == 0 && pm.tx_elec_idle & 1 != 0);
+            let ops = (m.tx_detect_rx && !pm.tx_detect_rx) || m.power_down != pm.power_down || (m.tx_elec_idle & 1 == 0 && pm.tx_elec_idle & 1 != 0);
             if ops {
                 self.flag(Rule::NelbHandshake, t, "operation between the NELB Control write and the NELB Status write".into());
             }

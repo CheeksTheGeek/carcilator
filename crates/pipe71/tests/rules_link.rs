@@ -708,6 +708,7 @@ fn mclk02_exact_ack_still_high_after_req_fell() {
     tb.m.mac_clk_req = true;
     tb.step();
     tb.p.mac_clk_ack = true;
+    tb.e.mac_clk_hz = 125_000_000;
     tb.step();
     tb.m.mac_clk_req = false;
     tb.step();
@@ -719,6 +720,7 @@ fn mclk02_exact_ack_still_high_after_req_fell() {
 #[test]
 fn mclk03_negative_ack_without_req() {
     let mut tb = mclk();
+    tb.e.mac_clk_hz = 125_000_000;
     tb.p.mac_clk_ack = true;
     tb.step();
     tb.only("P71-MCLK-03");

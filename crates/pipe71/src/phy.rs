@@ -493,7 +493,10 @@ impl PhyModel {
             return;
         }
         if has(&self.faults, PhyFault::SpuriousMacClkAck) && self.cycle == 60 {
+            // an acknowledge with no request behind it (the clock itself runs, so the only violation is the handshake)
             o.mac_clk_ack = true;
+            self.mclk_on = true;
+            self.mclk_hz = self.p.mac_clk_hz;
             return;
         }
         if m.mac_clk_req {

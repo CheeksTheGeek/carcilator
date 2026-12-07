@@ -140,3 +140,6 @@ crates/cxl-carc/Cargo.lock
 *.profraw
 crates/onfi-carc/Cargo.toml
 crates/onfi-carc/Cargo.lock
+crates/tsn-carc/Cargo.toml
+crates/tsn-carc/Cargo.lock
+tools/tsn/__pycache__/

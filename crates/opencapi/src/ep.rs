@@ -197,7 +197,10 @@ pub struct Ep {
     need_nack: Option<Ps>,
     replay_req: bool,
     pend: Option<TlFrame>,
+    pend_t: Ps,
     out: VecDeque<TlFrame>,
+    /// every TL frame delivered by `poll`, with the start time of its control flit (the first reception; replays are not listed)
+    pub got: Vec<(Ps, TlFrame)>,
     pending_since: Ps,
     // power management / recalibration messages carried in idle and replay flits
     pub pm: u8,
@@ -260,7 +263,9 @@ impl Ep {
             need_nack: None,
             replay_req: false,
             pend: None,
+            pend_t: 0,
             out: VecDeque::new(),
+            got: vec![],
             pending_since: 0,
             pm: 0,
             recal: 0,
@@ -523,12 +528,15 @@ impl Ep {
                     if let Some(mut p) = self.pend.take() {
                         p.data = self.rx_acc.iter().map(|x| x.b).collect();
                         p.bad = d.bad;
+                        self.got.push((self.pend_t, p.clone()));
                         self.out.push_back(p);
                     }
                     let fr = TlFrame { tmpl: d.tmpl, ctl: f.b[..56].to_vec(), bad: 0, data: vec![] };
                     if rl == 0 {
+                        self.got.push((t, fr.clone()));
                         self.out.push_back(fr);
                     } else {
+                        self.pend_t = t;
                         self.pend = Some(fr);
                     }
                 }

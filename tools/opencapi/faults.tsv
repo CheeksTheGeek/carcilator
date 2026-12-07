@@ -1,0 +1,18 @@
+# name	rule	svf	svaf	extra plusargs	revs	(extra plusargs "-" = none; SV device fault knobs: rtl/opencapi_ref/oc_dlx.sv (1..11), oc_afu.sv (12..17); a run passes only when the rules the checkers report are EXACTLY the one listed)
+Crc	OC-DL-1	1	300	-	0 1 2
+RunLen	OC-DL-2	2	300	-	0 1 2
+ReplayMin	OC-DL-7	3	50	+OC_HIT_H=100,400	0 1 2
+ReplayLast	OC-DL-8	4	300	+OC_HIT_D=1300	0 1 2
+ReplayStartSeq	OC-DL-9	5	300	+OC_HIT_D=1300	0 1 2
+AckOver	OC-DL-11	7	300	-	0 1 2
+AckSeq	OC-DL-13	6	0	-	0 1 2
+PatB	OC-DL-21	8	0	-	0 1 2
+TsFormat	OC-DL-24	9	0	-	0 1 2
+Deskew	OC-DL-25	10	0	-	0 1 2
+GoodLane	OC-DL-30	11	0	-	0 1 2
+TlOpcode	OC-TL-1	12	300	-	0 1 2
+TlTemplate	OC-TL-3	13	300	-	0 1 2
+TlReserved	OC-TL-4	14	300	-	0 1 2
+TlCreditPool	OC-TL-9	16	300	-	0 1 2
+TlTagMatch	OC-TL-11	15	300	-	0 1 2
+TlDlength	OC-TL-13	17	300	-	0 1 2

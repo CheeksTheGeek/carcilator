@@ -1166,6 +1166,10 @@ fn software_written_bits_of_the_link_testing_control_read_back_outside_active() 
         let mut r = rig_in(Geometry::STD16, st, None);
         r.write(0, false, 0x30, 1);
         assert_eq!(r.read(0, false, 0x30, written), Vec::<&str>::new(), "state {st:#x}: the value software wrote");
+        // a read that returns the bit clear is a register that lost it (UC-RG1), in ACTIVE too: only bit 9 of this register is the hardware's
+        let mut r = rig_in(Geometry::STD16, st, None);
+        r.write(0, false, 0x30, 1);
+        assert!(r.read(0, false, 0x30, written & !1).contains(&"UC-RG1"), "state {st:#x}: the stored enable bit read as 0");
     }
 }
 

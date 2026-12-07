@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Configuration and reset rules: P71-CFG-01..07, P71-RST-01..05. Per rule: a negative (the fault, only that rule), an at-limit (the nearest legal value) and an exact
 //! test (the boundary to the cycle).
+#![allow(clippy::field_reassign_with_default, clippy::identity_op)]
 mod common;
 use common::Tb;
 use pipe71::{Arch, Mode};

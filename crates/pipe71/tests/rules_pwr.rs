@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Power-state, receiver-detect and rate-change rules: P71-PWR-01..10, P71-DET-01..02, P71-RATE-01..07.
+#![allow(clippy::field_reassign_with_default, clippy::identity_op)]
 mod common;
 use common::Tb;
 use pipe71::time::{ms, us};

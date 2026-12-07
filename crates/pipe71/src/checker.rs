@@ -206,7 +206,7 @@ pub struct Checker {
     nelb_on: bool,
     nelb_ctl_t: Option<Ps>,
     nelb_ctl_en: bool,
-    nelb_status_seen_for_ctl: bool,
+    nelb_pend_prev: bool,
     lane_en_t: [Option<Ps>; 2],
     rx_en: bool,
     tx_en: bool,
@@ -283,7 +283,7 @@ impl Checker {
             nelb_on: false,
             nelb_ctl_t: None,
             nelb_ctl_en: false,
-            nelb_status_seen_for_ctl: true,
+            nelb_pend_prev: false,
             lane_en_t: [None, None],
             rx_en: true,
             tx_en: true,
@@ -441,6 +441,7 @@ impl Checker {
         self.deep_pm(t, m, p, &pm, &pp);
         self.nelb_and_lanes(t, m, p, &pm);
         self.data_valid(t, m, p, &pm);
+        self.nelb_pend_prev = self.nelb_ctl_t.is_some();
         self.prev_t = t;
         self.pm = Some(*m);
         self.pp = Some(*p);
@@ -708,7 +709,6 @@ impl Checker {
                     }
                     self.nelb_ctl_t = Some(t);
                     self.nelb_ctl_en = en;
-                    self.nelb_status_seen_for_ctl = false;
                 }
             }
             reg::PHY_TX_CONTROL10 => {
@@ -754,7 +754,6 @@ impl Checker {
                         if t - c0 > self.cfg.nelb_status_max {
                             self.flag(Rule::NelbStatus, t, format!("NELB Status {} ps after the control write", t - c0));
                         }
-                        self.nelb_status_seen_for_ctl = true;
                         self.nelb_on = state;
                         self.nelb_ctl_t = None;
                     }
@@ -1201,7 +1200,7 @@ impl Checker {
             if oob_req && !(pm.tx_detect_rx && pidle) && m.power_down != 0 {
                 self.flag(Rule::OobControl, t, format!("OOB requested in PowerDown {}", m.power_down));
             }
-            if m.tx_detect_rx && !idle && !pm.tx_detect_rx && m.power_down == 0 && m.serdes_arch == false && !self.bypass() {
+            if m.tx_detect_rx && !idle && !pm.tx_detect_rx && m.power_down == 0 && !m.serdes_arch && !self.bypass() {
                 self.flag(Rule::OobLoopbackBypass, t, "loopback requested with EncodeDecodeBypass 0".into());
             }
             // RxElecIdle against the line idle time
@@ -1350,7 +1349,7 @@ impl Checker {
 
     // ------------------------------------------------------------------ NELB and lane enables
     fn nelb_and_lanes(&mut self, t: Ps, m: &MacPins, p: &PhyPins, pm: &MacPins) {
-        if self.nelb_ctl_t.is_some() && !self.nelb_status_seen_for_ctl {
+        if self.nelb_pend_prev {
             let ops = (m.tx_detect_rx && !pm.tx_detect_rx) || (m.power_down != pm.power_down && m.power_down == 0) || (m.tx_elec_idle & 1 == 0 && pm.tx_elec_idle & 1 != 0);
             if ops {
                 self.flag(Rule::NelbHandshake, t, "operation between the NELB Control write and the NELB Status write".into());

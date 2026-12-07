@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! A pin-level test bench for the checker: a clean, legal start state per mode and helpers to drive one cycle, a PhyStatus pulse, a message-bus write, and to read back the
 //! exact set of rules reported.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::field_reassign_with_default)]
 
 use pipe71::checker::{Cfg, Checker};
 use pipe71::mbus::{encode, Txn};

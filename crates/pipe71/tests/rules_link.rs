@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! LFPS and OOB (P71-LFPS-*, P71-OOB-*), the SerDes architecture (P71-SDS-*), deep power management (P71-DPM-*), MacCLK (P71-MCLK-*).
+#![allow(clippy::field_reassign_with_default, clippy::identity_op)]
 mod common;
 use common::Tb;
 use pipe71::mbus::Txn;

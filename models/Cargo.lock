@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "agilex-emif"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+ "ddr4-dfi",
+ "ddr4-mig",
+ "ddr5",
+ "ddr5-mc",
+ "dfi",
+ "dfi-phy",
+]
+
+[[package]]
 name = "amba"
 version = "0.1.0"
 dependencies = [

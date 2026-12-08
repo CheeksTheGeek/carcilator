@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "agilex-emif"
+description = "Agilex 5 and Agilex 7 M-Series EMIF user-port shell: the AXI4 front end (256-bit), DDR4 and DDR5 word backends, the port monitor (AGX5-* / AGX7M-* rules) and the fault knobs"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ddr4 = { path = "../ddr4" }
+ddr4-dfi = { path = "../ddr4-dfi" }
+ddr4-mig = { path = "../ddr4-mig" }
+ddr5 = { path = "../ddr5" }
+ddr5-mc = { path = "../ddr5-mc" }
+dfi = { path = "../dfi" }
+dfi-phy = { path = "../dfi-phy" }

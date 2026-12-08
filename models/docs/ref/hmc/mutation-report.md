@@ -41,3 +41,10 @@ The earlier text said the lane tallies counted 126 region survivors against 124 
 * The emission-site rows are not a separate population: the region driver visits the emission lines too (all 217 emit mutants are also in the region run), so the "4 emission rows" are the two stale rows plus `chk.rs:496 lit 1->2` and `2->3`, which stay (and are among the 126 region rows). The emit driver, re-run on the final tree: `mutants 217, killed 215, survived 2, compile-fail 0, timeout 0, unexplained: 0`.
 * Whole-crate totals after the fix: hooks 84 / 84 killed; emit 217 = 215 killed + 2 equivalent; region 2 594 = 2 419 killed + 49 compile-fail + 126 equivalent (argued), 0 unexplained.
 * Debug check (Lane rule "Mutation false-kill trap"): `cargo test -p hmc` in DEBUG (no --release) passes in every binary (14 binaries, 264 tests, 0 failed, 0 panics), so no mutant was falsely killed by a debug-only panic; no mutation re-run was needed for that.
+
+## Final record after lane hmc6 (2026-12-08), on the final tree
+
+* hooks: `hooks: limits 21, rules 47, test binaries 10; mutants 89, killed 89, survived 0, not reached 0` (the PS1 .. PS3 rules and the `tQUIESCE` hook added; `tools/hmc/mutation-results.tsv`).
+* emit: `mutants 235, killed 233, survived 2, compile-fail 0, timeout 0, unexplained: 0` (`tools/hmc/mutation-source-emit.tsv`; the 2 survivors are the equivalents `chk.rs:496 1->2`, `2->3`).
+* region, files chk.rs and host.rs re-run in full (`docs/ref/hmc/mutation-region-e.md`, `tools/hmc/mutation-region-e-chk-host.tsv`): 776 mutants = 696 killed + 15 compile-fail + 65 argued (chk 20, host 45), 0 unexplained. The other region groups are unchanged from the run of their lanes (1 889 mutants, 62 argued: link 8, pkt 13, phy 24, cube + addr + atomic + mem + crc 17). Whole-crate region: 2 665 mutants, 127 argued rows (`tools/hmc/mutation-explained.tsv` has exactly 127 rows), the rest killed or compile-fail, 0 timeouts, 0 unexplained.
+* `tools/hmc/mutation-source-region.tsv` stays the record of the FIRST region run (it still lists the survivors that later lanes killed); the final per-file records are in the `mutation-region-[a-e].md` documents.

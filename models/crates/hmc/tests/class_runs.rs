@@ -75,3 +75,76 @@ fn the_default_mixed_stream_of_revision_1_1_runs_clean_with_a_retry() {
     assert!(s.host.done());
     assert!(s.chk.stats.retries >= 1, "the flipped packet must be retried");
 }
+
+// ---- the stimulus of the class generator (Host `only`) and the quiesce control (`hold` / `allow`), from the mutation triage of hmc6
+
+fn requests(s: &Sim) -> Vec<hmc::pkt::Packet> {
+    s.packets(hmc::chk::H2C).into_iter().map(|(_, _, p)| p).filter(|p| p.kind() == Some(hmc::cmd::Kind::Request)).collect()
+}
+
+fn class_sim(names: &[&'static str]) -> Sim {
+    run_class(Rev::V2_1, names)
+}
+
+#[test]
+fn a_new_host_has_issued_nothing_and_holds_no_allowance() {
+    let h = hmc::host::Host::new(hmc::host::HostCfg::new(Rev::V2_1));
+    assert_eq!((h.issued_codes, h.allow, h.hold, h.issued), (0, 0, false, 0));
+}
+
+#[test]
+fn hold_stops_new_requests_and_allow_lets_exactly_that_many_through() {
+    let mut s = Sim::with_cfg(Rev::V2_1, 5, 400, |_, _| {});
+    s.train();
+    s.run(300);
+    assert!(s.host.issued > 0);
+    s.host.hold = true;
+    s.run(300);
+    let held = s.host.issued;
+    s.run(400);
+    assert_eq!(s.host.issued, held, "no request is issued while held");
+    s.host.allow = 2;
+    s.run(400);
+    assert_eq!(s.host.issued, held + 2, "exactly the allowance goes out");
+    assert_eq!(s.host.allow, 0);
+    s.host.hold = false;
+    s.run_until_done(400_000);
+    assert!(s.host.done() && s.chk.violations.is_empty(), "{:?}", s.chk.violations);
+}
+
+#[test]
+fn class_streams_carry_the_stimulus_the_generator_promises() {
+    // MODE: every MD packet addresses the scratch register (mem.rs REG_SCRATCH, MODE address layout)
+    let s = class_sim(&["MD_WR", "MD_RD"]);
+    let r = requests(&s);
+    let md: Vec<_> = r.iter().filter(|p| hmc::cmd::by_code(p.cmd()).is_some_and(|c| c.name.starts_with("MD_"))).collect();
+    assert!(md.len() > 50);
+    assert!(md.iter().all(|p| p.adrs() & 0x3F_FFFF == u64::from(hmc::mem::REG_SCRATCH)), "MODE register field");
+    assert!(md.iter().any(|p| (p.adrs() >> 27) & 31 > 0) && md.iter().any(|p| (p.adrs() >> 22) & 31 > 0), "start and size vary");
+    // WRITE: payload is random (not zero), including bytes 8..16
+    let r = requests(&class_sim(&["WR32", "WR64"]));
+    let w: Vec<_> = r.iter().filter(|p| !p.data.is_empty()).collect();
+    assert!(w.len() > 100 && w.iter().all(|p| p.data.iter().any(|b| *b != 0) && p.data[8..16].iter().any(|b| *b != 0)));
+    // READ: no payload, an address
+    let r = requests(&class_sim(&["RD16", "RD32"]));
+    assert!(r.iter().all(|p| p.data.is_empty()) && r.iter().any(|p| p.adrs() != 0));
+    // arithmetic atomics: both operand halves are random, never zeroed (only BWR masks are)
+    let r = requests(&class_sim(&["2ADD8", "ADD16"]));
+    assert!(r.len() > 100 && r.iter().all(|p| p.data[8..16].iter().any(|b| *b != 0)));
+    // BWR: the mask half is zero for about half of the packets, random otherwise
+    let r = requests(&class_sim(&["BWR", "P_BWR"]));
+    let zero = r.iter().filter(|p| p.data[8..16].iter().all(|b| *b == 0)).count();
+    assert!(r.len() > 100 && zero > r.len() / 4 && zero < 3 * r.len() / 4, "{zero} of {}", r.len());
+    assert!(r.iter().all(|p| p.data[..8].iter().any(|b| *b != 0)), "the data half is random");
+}
+
+#[test]
+fn the_response_and_request_code_sets_are_exact() {
+    let rd = hmc::cmd::RD_RS;
+    let wr = hmc::cmd::WR_RS;
+    let s = class_sim(&["2ADD8", "ADD16", "2ADDS8R", "INC8"]);
+    assert_eq!(s.chk.stats.rsp_codes, 1u128 << rd | 1u128 << wr);
+    assert_eq!(s.chk.stats.req_codes, ["2ADD8", "ADD16", "2ADDS8R", "INC8"].iter().fold(0u128, |a, n| a | 1u128 << hmc::cmd::by_name(n).code));
+    let s = class_sim(&["MD_WR", "MD_RD"]);
+    assert_eq!(s.chk.stats.rsp_codes, 1u128 << hmc::cmd::MD_RD_RS | 1u128 << hmc::cmd::MD_WR_RS | 1u128 << rd);
+}

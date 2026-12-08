@@ -212,6 +212,10 @@ pub struct Device {
     last_pre_any: i64,
     last_rd: Option<ColCmd>,
     last_wr: Option<ColCmd>,
+    /// Last write per bank group: Tables 256 and 257 and the tWTR_L window relate every two commands of a bank group, not only neighbours (WR BG0, WR BG1,
+    /// WR BG0 at tCCD_S spacing violates tCCD_L_WR between the first and the third; a read of BG0 after both can be inside tWTR_L of the first write).
+    /// Reads need no such state: tCCD_L <= 2 x tCCD_S in every bin, so an intervening read at tCCD_S spacing cannot hide a tCCD_L violation.
+    bg_wr: Vec<Option<ColCmd>>,
     last_col_bl32: Option<i64>,
     // refresh
     last_refab: i64,
@@ -357,6 +361,7 @@ impl Device {
             last_pre_any: NONE,
             last_rd: None,
             last_wr: None,
+            bg_wr: vec![None; geo.bank_groups as usize],
             last_col_bl32: None,
             last_refab: NONE,
             refab_busy: NONE,
@@ -1255,6 +1260,12 @@ impl Device {
             };
             bad |= !self.need(r, p.data_end, n, "WR to RD");
         }
+        if let Some(q) = self.bg_wr[bg as usize]
+            && self.last_wr.is_some_and(|p| p.bg != bg)
+        {
+            let n = self.nck("tWTR_L");
+            bad |= !self.need(Rule::tWTR_L, q.data_end, n, "WR to RD (same bank group, not adjacent)");
+        }
         if self.dll_reset != NONE {
             let n = self.tdllk_nck;
             let s0 = self.dll_reset;
@@ -1365,6 +1376,12 @@ impl Device {
                 bad |= !self.need(Rule::tCCD_BL32, p.t, 16, "write after BL32");
             }
         }
+        if let Some(q) = self.bg_wr[bg as usize]
+            && self.last_wr.is_some_and(|p| p.bg != bg)
+        {
+            let (r, n) = if self.cfg.width == Width::X4 || rmw { (Rule::tCCD_L_WR, nl_wr) } else { (Rule::tCCD_L_WR2, nl_wr2) };
+            bad |= !self.need(r, q.t, n, "WR to WR (same bank group, not adjacent)");
+        }
         if let Some(p) = self.last_rd {
             // read to write (Table 252): CL - CWL + RBL/2 + 2 + (tRPST - 0.5) + tWPRE
             let post = if self.mr.rd_post_15() { 1 } else { 0 };
@@ -1381,6 +1398,7 @@ impl Device {
         let data_clocks_n = (n_ui as i64 + if crc_on { 2 } else { 0 } + 1) / 2;
         let data_end = t + (wl + data_clocks_n) * self.tck;
         self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, data_end: t + (wl + wbl2(n_ui, bc8)) * self.tck });
+        self.bg_wr[bg as usize] = self.last_wr;
         if n_ui == 32 {
             self.last_col_bl32 = Some(t);
         }
@@ -2718,6 +2736,10 @@ impl Device {
             // pattern bit j (earliest first) occupies [t - (len-j)*ui, t - (len-j-1)*ui)
             for (j, &bit) in pat.iter().enumerate() {
                 let tj = t - (pat.len() - j) as i64 * ui + ui / 2;
+                // 4.5.2: where the preamble overlaps the toggling of the previous write burst, the toggles take precedence over the static preamble
+                if self.wr_end_edge != NONE && tj < self.wr_end_edge + ui {
+                    continue;
+                }
                 if self.dqs_level_at(0, tj) != Some(bit) {
                     // the first low bit may precede any history (DQS was Hi-Z/low)
                     if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_at(0, tj).is_none()) {

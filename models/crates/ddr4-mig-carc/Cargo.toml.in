@@ -18,6 +18,9 @@ carcilator-rt = { path = "@CARC_RT@" }
 ddr4 = { path = "../ddr4" }
 ddr4-dfi = { path = "../ddr4-dfi" }
 ddr4-mig = { path = "../ddr4-mig" }
+# the Versal Soft DDR4 shell core; the fault feature enables the model faults of the fault isolation runs (+V4_FAULT=<n>)
+versal-ddr4 = { path = "../versal-ddr4", features = ["fault"] }
+versal-ddr4-ecc = { path = "../versal-ddr4-ecc", features = ["fault"] }
 
 [profile.release]
 debug = 1

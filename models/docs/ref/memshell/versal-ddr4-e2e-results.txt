@@ -1,0 +1,35 @@
+check_ports versal_x72_axi: 76 ports compared, 0 differences
+test_check_ports: OK (5 damages detected)
+ran 51 jobs
+== clean runs: the SV reference and the Rust port monitor must both pass, the register compares must have been made
+clean fast: V4REF: PASS (1191 checks, 16301 ui cycles); V4 STATS [tb.dut.mc]: reads 1352 writes 535 ecc corrected 307 uncorrectable 3 register compares 53 skipped 0 (settle 300)
+clean composed: V4REF: PASS (1191 checks, 16301 ui cycles); V4 STATS [tb.dut.mc]: reads 1352 writes 535 ecc corrected 307 uncorrectable 3 register compares 53 skipped 0 (settle 300)
+== fault runs (+V4_FAULT=n, fast path): the Rust monitor must name exactly the fault's rule, the SV reference must fail
+fault 1 FixedKept: Rust monitor V4-AXI-1 ; SV reference failed (13 lines)
+fault 2 ReservedAsFixed: Rust monitor V4-AXI-1 ; SV reference failed (13 lines)
+fault 3 CeAsSlverr: Rust monitor V4-AXI-2 ; SV reference failed (13 lines)
+fault 4 UeOkay: Rust monitor V4-AXI-2 ; SV reference failed (3 lines)
+fault 5 DataFlip: Rust monitor V4-DATA-1 ; SV reference failed (13 lines)
+fault 6 DecodeIgnoresOnOff: Rust monitor V4-DEC-1 ; SV reference failed (2 lines)
+fault 7 FiBeat1: Rust monitor V4-INJ-1 ; SV reference failed (13 lines)
+fault 8 FiBeforeEncode: Rust monitor V4-INJ-2 ; SV reference failed (13 lines)
+fault 9 FiRepeats: Rust monitor V4-INJ-3 ; SV reference failed (6 lines)
+fault 10 CapAddrWords: Rust monitor V4-CAP-1 ; SV reference failed (6 lines)
+fault 11 CapMaskDropped: Rust monitor V4-CAP-2 ; SV reference failed (6 lines)
+fault 12 CapDataZero: Rust monitor V4-CAP-4 ; SV reference failed (6 lines)
+fault 13 RmwErrorDropped: Rust monitor V4-CAP-3 ; SV reference failed (4 lines)
+fault 14 LiteSlverrReserved: Rust monitor V4-LITE-1 ; SV reference failed (5 lines)
+fault 15 LiteBDrops: Rust monitor V4-LITE-2 ; SV reference failed (13 lines)
+fault 16 LiteWriteOnAw: Rust monitor V4-LITE-3 ; SV reference failed (2 lines)
+fault 17 Ecc(ReservedReadsZero): Rust monitor V4-ECC-1 ; SV reference failed (5 lines)
+fault 18 Ecc(StatusWritesZeroClear): Rust monitor V4-ECC-2 ; SV reference failed (7 lines)
+fault 19 Ecc(IrqIgnoresEnable): Rust monitor V4-ECC-3 ; SV reference failed (2 lines)
+fault 20 Ecc(OnOffResetWrong): Rust monitor V4-ECC-4 ; SV reference failed (13 lines)
+fault 21 Ecc(OffStillRecords): Rust monitor V4-ECC-4 ; SV reference failed (3 lines)
+fault 22 Ecc(CntWraps): Rust monitor V4-ECC-5 ; SV reference failed (2 lines)
+fault 23 Ecc(CeFirstOverwritten): Rust monitor V4-ECC-6 ; SV reference failed (3 lines)
+fault 24 Ecc(CeNotRearmed): Rust monitor V4-ECC-6 ; SV reference failed (3 lines)
+fault 25 Ecc(UeFirstOverwritten): Rust monitor V4-ECC-7 ; SV reference failed (2 lines)
+== seed sweep: 20 seeds fast, 4 seeds composed
+sweep: 24 runs, 0 failed
+ALL PASS

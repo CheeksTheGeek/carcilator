@@ -123,6 +123,9 @@ impl Ddr5Phy {
         c.timing.trddata_en = (self.rl - 1) as u32;
         c.timing.tphy_rdlat = 3;
         c.timing.dfirw_length = 8;
+        // the PHY waits for `dfi_phyupd_ack` as long as the controller needs: the controller has to let every data enable already scheduled go out
+        // first (DFI6-UPD-6), which takes up to one command-to-enable latency plus one burst (defined here)
+        c.timing.tphyupd_resp = ((self.wl.max(self.rl) + 8) / 2) as u32 + 8;
         c.timing.tinit_start = 8;
         c.timing.tinit_complete = 8;
         c.rolling_read = true;

@@ -149,3 +149,5 @@ crates/hdmi2-carc/Cargo.toml
 crates/*-carc/Cargo.lock
 rustc-ice-*.txt
 *.profraw
+crates/ddr5-mc-carc/Cargo.toml
+crates/ddr5-mc-carc/Cargo.lock

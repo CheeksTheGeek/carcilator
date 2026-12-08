@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ddr5-mc"
+description = "DDR5 (JESD79-5) memory controller core on DFI 6.0.1: command scheduler, refresh manager, initialization, data paths and a native user front end, with controller-side fault knobs"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+dfi = { path = "../dfi" }
+dfi-phy = { path = "../dfi-phy" }
+ddr5 = { path = "../ddr5" }

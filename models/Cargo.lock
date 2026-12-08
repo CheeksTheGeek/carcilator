@@ -72,6 +72,15 @@ name = "ddr5"
 version = "0.1.0"
 
 [[package]]
+name = "ddr5-mc"
+version = "0.1.0"
+dependencies = [
+ "ddr5",
+ "dfi",
+ "dfi-phy",
+]
+
+[[package]]
 name = "ddr5mod"
 version = "0.1.0"
 dependencies = [
@@ -454,6 +463,17 @@ name = "usbpd"
 version = "0.1.0"
 dependencies = [
  "periph",
+]
+
+[[package]]
+name = "versal-ddr4"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+ "ddr4-dfi",
+ "ddr4-mig",
+ "versal-ddr4",
+ "versal-ddr4-ecc",
 ]
 
 [[package]]

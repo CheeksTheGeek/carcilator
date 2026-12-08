@@ -12,6 +12,8 @@
 //! Every violation prints `DFI VIOLATION ...` / `MIG VIOLATION ...`; the last instance to finish prints the totals.
 
 pub mod dfi_io;
+pub mod versal;
+pub use versal::VersalMc;
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ddr4::{Density, Uninit, Width};

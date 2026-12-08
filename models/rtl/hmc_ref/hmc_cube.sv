@@ -10,6 +10,7 @@
 //    7 first atomic response has the atomic flag flipped (TX4)   8 first write response carries ERRSTAT 0x7F (TX6)
 //    9 the vault reported for the first request is wrong (TX7)  13 LxTXPS follows LxRXPS 4 us late (PW1)
 //   14 the cube keeps sending 1200 clocks after LxTXPS fell (PW6) 15 PRBS 100 us after LxTXPS rose (PW8)
+//   16 the cube sends PRBS in down mode, while LxRXPS is low after P_RST_N rose (PS3)
 // parameter LFAULT: link-layer fault (hmc_link.sv FAULT).
 `timescale 1ps/1ps
 
@@ -96,7 +97,7 @@ module hmc_cube #(
         else begin st <= 0; cnt <= (fault == 8'd15) ? 156250 : 0; end
       end
       case (st)
-        0: begin o_k <= 2'd0; if (cnt > 0) cnt <= cnt - 1; else if (rxps && txps_r && rx_k != 2'd0) begin st <= 1; cnt <= PRBSN; end end
+        0: begin o_k <= 2'd0; if (cnt > 0) cnt <= cnt - 1; else if ((rxps && txps_r && rx_k != 2'd0) || (fault == 8'd16 && !rxps)) begin st <= 1; cnt <= PRBSN; end end
         1: begin o_k <= 2'd1; if (cnt > 0) cnt <= cnt - 1; else st <= 2; end
         2: begin o_k <= 2'd1; if (rx_k == 2'd3) begin st <= 3; cnt <= LAG_NULL; end end
         3: begin o_k <= (cnt > 0) ? 2'd1 : 2'd3; if (cnt > 0) cnt <= cnt - 1; else st <= 4; end

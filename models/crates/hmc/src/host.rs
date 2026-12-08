@@ -28,6 +28,8 @@ pub struct HostCfg {
     pub atomics: bool,
     pub mode: bool,
     pub posted: bool,
+    /// when not empty, the stream uses exactly these commands (by Table 23 symbol), each in turn at random: one E2E run per command class
+    pub only: Vec<&'static str>,
     /// source link ID put in the request tails
     pub slid: u8,
 }
@@ -48,6 +50,7 @@ impl HostCfg {
             atomics: true,
             mode: true,
             posted: true,
+            only: Vec::new(),
             slid: 0,
         }
     }
@@ -81,6 +84,11 @@ pub struct Host {
     pub completed: usize,
     pub errors: usize,
     pub mode_out: bool,
+    /// no new request is issued (quiescing before a sleep); `allow` requests are issued although `hold` is set
+    pub hold: bool,
+    pub allow: u32,
+    /// bit n set: a request with CMD n has been issued
+    pub issued_codes: u128,
     pool: Vec<u64>,
     gap: u32,
     started: bool,
@@ -105,7 +113,7 @@ impl Host {
         };
         let pool = (0..cfg.pool).map(|_| (rng.next() & ((1u64 << bits) - 1)) & !15).collect();
         let link = LinkEnd::new(cfg.link.clone());
-        Host { phy: crate::phy::Tx::new(cfg.rev), cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, pool, gap: 0, started: false }
+        Host { phy: crate::phy::Tx::new(cfg.rev), cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, hold: false, allow: 0, issued_codes: 0, pool, gap: 0, started: false }
     }
 
     fn tag(&mut self) -> u16 {
@@ -134,7 +142,32 @@ impl Host {
         let r = self.rng.below(100);
         let sizes: Vec<usize> = self.cfg.sizes.iter().copied().filter(|s| rev2 || *s <= 128).collect();
         let mut p;
-        if self.cfg.mode && !self.mode_out && r < 4 {
+        if !self.cfg.only.is_empty() {
+            let mut name = self.cfg.only[self.rng.below(self.cfg.only.len())];
+            // one MODE access at a time (a second one is answered with an input-overrun error): a RD16 stands in while one is out
+            if name.starts_with("MD_") && self.mode_out {
+                name = "RD16";
+            }
+            let info = cmd::by_name(name);
+            p = Packet::new(self.cfg.rev, info.code);
+            if name.starts_with("MD_") {
+                let start = self.rng.below(24) as u32;
+                let size = 1 + self.rng.below((32 - start) as usize) as u32;
+                p.set_adrs(mode_adrs(REG_SCRATCH, start, size));
+                if name == "MD_WR" {
+                    let v = self.rng.next() as u32;
+                    p.data[..4].copy_from_slice(&v.to_le_bytes());
+                }
+            } else {
+                p.set_adrs(self.addr());
+                if !p.data.is_empty() {
+                    p.data = self.payload(p.data.len());
+                    if info.atomic && name.contains("BWR") && self.rng.below(2) == 0 {
+                        p.data[8..16].copy_from_slice(&0u64.to_le_bytes());
+                    }
+                }
+            }
+        } else if self.cfg.mode && !self.mode_out && r < 4 {
             let wr = self.rng.below(2) == 0;
             p = Packet::new(self.cfg.rev, cmd::by_name(if wr { "MD_WR" } else { "MD_RD" }).code);
             let start = self.rng.below(24) as u32;
@@ -213,7 +246,10 @@ impl Host {
         if !self.started {
         } else if self.gap > 0 {
             self.gap -= 1;
-        } else if self.issued < self.cfg.total && self.outstanding.len() < self.cfg.window && self.link.queued() < 3 && self.link.tokens > 0 {
+        } else if self.issued < self.cfg.total && (!self.hold || self.allow > 0) && self.outstanding.len() < self.cfg.window && self.link.queued() < 3 && self.link.tokens > 0 {
+            if self.hold {
+                self.allow -= 1;
+            }
             let p = self.make_request();
             let info = cmd::by_code(p.cmd()).unwrap();
             debug_assert_eq!(info.kind, Kind::Request);
@@ -224,6 +260,7 @@ impl Host {
                 self.outstanding.insert(p.tag(), p.clone());
             }
             self.issued += 1;
+            self.issued_codes |= 1u128 << (p.cmd() & 127);
             self.link.send(p);
             self.gap = self.rng.below(4) as u32;
         }

@@ -42,6 +42,8 @@ module hmc_link #(
   output logic [31:0]  n_retry
 );
   localparam [31:0] POLY = 32'h741B8CD7;
+  // HMC 2.1 Table 101 (flow commands, CMD[5:0]): NULL 000000, PRET 000001, TRET 000010, IRTRY 000011
+  localparam [6:0] CMD_PRET = 7'h01, CMD_TRET = 7'h02, CMD_IRTRY = 7'h03;
 
   function automatic [31:0] crc_step(input [31:0] c0, input [127:0] f);
     reg [31:0] c;
@@ -224,7 +226,7 @@ module hmc_link #(
           cmd = ra[0][6:0];
           if (f[127:96] != crc_calc && f[127:96] != ~crc_calc) begin
             abort_err(); cnt_start = 0; cnt_clear = 0;
-          end else if (cmd == 7'h07) begin
+          end else if (cmd == CMD_IRTRY) begin
             if (f[64+9] && !f[64+10]) begin
               cnt_clear = 0; cnt_start = cnt_start + 1;
               if (cnt_start == IRRX) begin
@@ -239,7 +241,7 @@ module hmc_link #(
           end else begin
             cnt_start = 0; cnt_clear = 0;
             if (!eabort) begin
-              if (cmd == 7'h03) begin
+              if (cmd == CMD_PRET) begin
                 retire(f[64+8:64]);
               end else if (f[64+20:64+18] != ((rx_seq + 1) & 7)) begin
                 abort_err();
@@ -248,7 +250,7 @@ module hmc_link #(
                 retire(f[64+8:64]);
                 rrp_val = f[64+17:64+9]; rrp_pend = 1'b1;
                 tokens = tokens + rtc_val(f[64+31:64+29]);
-                if (cmd != 7'h05 && f[127:96] == crc_calc) deliver = 1'b1;
+                if (cmd != CMD_TRET && f[127:96] == crc_calc) deliver = 1'b1;
               end
             end
           end
@@ -278,12 +280,12 @@ module hmc_link #(
           else if (pend_link) begin pend_link = 1'b0; mode = 2; mode_n = (FAULT == 4) ? IRTX - 1 : IRTX; end
         end
         if (mode == 1) begin
-          flow_pkt(7'h07, 0, 1, rrp_val, 0);
+          flow_pkt(CMD_IRTRY, 0, 1, rrp_val, 0);
           rrp_pend = 1'b0;
           txf = pk[0]; mode_n = mode_n - 1;
           if (mode_n <= 0) begin if (pend_link) begin pend_link = 1'b0; mode = 2; mode_n = IRTX; end else mode = 0; end
         end else if (mode == 2) begin
-          flow_pkt(7'h07, 0, 2, rrp_val, 0);
+          flow_pkt(CMD_IRTRY, 0, 2, rrp_val, 0);
           rrp_pend = 1'b0;
           txf = pk[0]; mode_n = mode_n - 1;
           if (mode_n <= 0) begin if (sp_n == 0) mode = 0; else begin mode = 3; rep_i = 0; end end
@@ -316,12 +318,12 @@ module hmc_link #(
           if (!got_pkt && ret_tok > 0 && sp_n < 400) begin
             tk = rtc_code(ret_tok > 64 ? 64 : ret_tok);
             ret_tok = ret_tok - rtc_val(tk);
-            flow_pkt(7'h05, seq, (wpos + 1) % 512, rrp_val, tk);
+            flow_pkt(CMD_TRET, seq, (wpos + 1) % 512, rrp_val, tk);
             seq = (seq + 1) & 7;
             save_and_send(1); txf = cur[0]; rrp_pend = 1'b0; got_pkt = 1'b1;
           end
           if (!got_pkt && rrp_pend) begin
-            flow_pkt(7'h03, 0, 0, rrp_val, 0);
+            flow_pkt(CMD_PRET, 0, 0, rrp_val, 0);
             txf = pk[0]; rrp_pend = 1'b0;
           end
         end

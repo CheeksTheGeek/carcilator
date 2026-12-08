@@ -48,6 +48,10 @@ enum Ph {
     Quiet(u32),
     /// LxRXPS low pulse
     Low(u32),
+    /// down mode at initialization: LxRXPS is held LOW through the release of P_RST_N for this many clocks (HMC 2.1 Power State Management, Table 8)
+    Down(u32),
+    /// SLEEPQ: LxRXPS low, the host still runs until its open requests are answered and LxTXPS has fallen, then the sleep proper
+    Drain,
     /// LxRXPS high, a few idle clocks, then retraining
     Wake(u32),
     /// LxRXPS high for this many clocks (tOP) before the next low (link running)
@@ -64,6 +68,13 @@ pub struct HmcHostMon {
     host: Host,
     ph: Ph,
     pwr: u32,
+    /// +RESUME=1: half of the requests before the sleep, the host quiesces first, the other half after the wake (SEQ, tokens and the retry pointers continue across the sleep)
+    resume: bool,
+    /// +SLEEPQ=n (a host defect): 1 sleep entered with requests outstanding (PS1), 2 a request sent after LxRXPS fell (PS2)
+    sleepq: u32,
+    split: usize,
+    down_clks: u32,
+    down_pin: bool,
     pulse_done: bool,
     op_done: bool,
     sleep_done: bool,
@@ -137,6 +148,8 @@ impl Foreign for HmcHostMon {
         hc.seed = seed.wrapping_add(1);
         hc.total = pp(init, "TOTAL", 300) as usize;
         hc.window = param(init, "WINDOW", 16) as usize;
+        hc.only = command_class(plus(init, "CLASS=").unwrap_or(0) as u32);
+        let class256 = hc.only.iter().any(|n| n.contains("256"));
         hc.cub = cc.cube_id;
         hc.density = cc.density;
         hc.block = cc.block;
@@ -147,7 +160,9 @@ impl Foreign for HmcHostMon {
         k.irtry_tx = [hc.link.irtry_tx, cc.link.irtry_tx];
         k.rx_cap = [cc.link.rx_tokens, hc.link.rx_tokens];
         k.clk_ps = clk;
-        k.max_resp_flits = 9;
+        k.max_resp_flits = if class256 { 17 } else { 9 };
+        let clocks = |ns: i64| ((ns as u64 * 1000) / clk) as u32;
+        let hc_total = hc.total;
         let mut host = Host::new(hc);
         match plus(init, "HQ=").unwrap_or(0) {
             1 => host.link.quirks.no_start_retry = true,
@@ -170,7 +185,6 @@ impl Foreign for HmcHostMon {
             9 => host.phy.quirks.flip_reversal_on_retrain = true,
             _ => {}
         }
-        let clocks = |ns: i64| ((ns as u64 * 1000) / clk) as u32;
         let mut flip = [None, None];
         if let Some(c) = plus(init, "FLIPH=") {
             flip[H2C] = Some((c, 1u128 << 70));
@@ -185,6 +199,11 @@ impl Foreign for HmcHostMon {
             host,
             ph: Ph::Reset,
             pwr: pp(init, "PWR", 0) as u32,
+            resume: plus(init, "RESUME=") == Some(1) || plus(init, "SLEEPQ=").unwrap_or(0) != 0,
+            sleepq: plus(init, "SLEEPQ=").unwrap_or(0) as u32,
+            split: hc_total / 2,
+            down_pin: false,
+            down_clks: if plus(init, "DOWN=") == Some(1) { clocks(pp(init, "DOWN_NS", 1_100_000)) } else { 0 },
             pulse_done: false,
             op_done: false,
             sleep_done: false,
@@ -203,7 +222,7 @@ impl Foreign for HmcHostMon {
             hits: 0,
             seen_cube_null: false,
             seen_cube_ts1: false,
-            rxps: true,
+            rxps: plus(init, "DOWN=") != Some(1),
             txps_prev: true,
             rst_prev: false,
             rst_seen_low: false,
@@ -229,6 +248,11 @@ impl Foreign for HmcHostMon {
             return;
         }
         let t = io.time();
+        if self.down_clks > 0 && !self.down_pin {
+            // down mode at initialization: LxRXPS is LOW from the start, before P_RST_N rises (tIS)
+            self.down_pin = true;
+            self.chk.pin(t, Pin::Rxps, false);
+        }
         let rst_x = io.input_has_x(self.i[0]);
         let rst = !rst_x && io.input_u64(self.i[0]) & 1 == 1;
         // P_RST_N of the testbench, observed at clock granularity
@@ -238,7 +262,12 @@ impl Foreign for HmcHostMon {
         }
         if rst && !self.rst_prev && self.rst_seen_low {
             self.chk.pin(t, Pin::Rst, true);
-            self.ph = Ph::Pre(20);
+            if self.down_clks > 0 {
+                self.txps_wait = Some(false);
+                self.ph = Ph::Down(self.down_clks);
+            } else {
+                self.ph = Ph::Pre(20);
+            }
         }
         self.rst_prev = rst;
         if !rst {
@@ -334,14 +363,53 @@ impl Foreign for HmcHostMon {
                     // the cube's link layer is active: this host's link starts
                     self.trains += 1;
                     self.host.link.restart();
+                    self.host.hold = false;
                     self.ph = Ph::Run;
                 }
             }
             Ph::Run => {
                 hk = 3;
+                if self.resume && !self.sleep_done && self.host.issued >= self.split {
+                    self.host.hold = true;
+                }
                 hf = self.host.step(rx);
                 if self.host.done() && self.host.link.idle() {
                     self.ph = Ph::Quiet(400);
+                } else if self.resume && !self.sleep_done && self.host.hold {
+                    let busy = !self.host.outstanding.is_empty();
+                    if self.sleepq == 1 && busy {
+                        // PS1 defect: LxRXPS falls with requests outstanding
+                        self.ph = Ph::Drain;
+                    } else if self.sleepq != 1 && !busy && self.host.link.idle() {
+                        if self.sleepq == 2 {
+                            // PS2 defect: LxRXPS falls, then one more request goes out
+                            self.host.allow = 1;
+                            self.ph = Ph::Drain;
+                        } else {
+                            self.ph = Ph::Quiet(400);
+                        }
+                    }
+                }
+            }
+            Ph::Drain => {
+                rxps = false;
+                hk = 3;
+                if self.txps_wait.is_none() {
+                    self.txps_wait = Some(false);
+                }
+                hf = self.host.step(rx);
+                if self.host.outstanding.is_empty() && self.host.allow == 0 && self.host.link.idle() && self.txps_wait == Some(true) {
+                    self.sleep_done = true;
+                    self.ph = Ph::Sleep(self.sleep);
+                }
+            }
+            Ph::Down(n) => {
+                rxps = false;
+                if n > 0 {
+                    self.ph = Ph::Down(n - 1);
+                } else {
+                    rxps = true;
+                    self.ph = Ph::Wake(4);
                 }
             }
             Ph::Quiet(n) => {
@@ -500,8 +568,8 @@ impl HmcHostMon {
         let ids = self.chk.ids();
         let st = &self.chk.stats;
         let counters = format!(
-            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={} phy_trainings={} ts1_chars={} inverted_lanes={} sv_rx_rev={} sv_rx_inv={}",
-            self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc,
+            "cmds_issued={} cmds_done={} rsp_kinds={} seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={} phy_trainings={} ts1_chars={} inverted_lanes={} sv_rx_rev={} sv_rx_inv={}",
+            self.host.issued_codes.count_ones(), st.req_codes.count_ones(), st.rsp_codes.count_ones(), self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc,
             self.chk.phy[H2C].trainings, self.chk.phy[H2C].ts1_chars + self.chk.phy[C2H].ts1_chars, self.chk.phy[H2C].inverted_lanes + self.chk.phy[C2H].inverted_lanes, sv_rev, sv_inv.count_ones()
         );
         if why.is_empty() && !self.host.done() {
@@ -516,5 +584,23 @@ impl HmcHostMon {
         }
         io.print(&format!("HMC RULES [{}] {}\n", self.name, ids.join(" ")));
         io.finish();
+    }
+}
+
+/// `+CLASS=n`: the request stream uses only the commands of one HMC 2.1 Table 23 class (0 = the default mixed stream).
+/// 1 WRITE (WR16..WR128), 2 POSTED WRITE (P_WR16..P_WR128), 3 READ (RD16..RD128), 4 MODE (MD_WR, MD_RD), 5 ARITHMETIC ATOMICS, 6 BOOLEAN ATOMICS,
+/// 7 COMPARISON ATOMICS, 8 BITWISE ATOMICS, 9 the 256-byte commands (WR256, P_WR256, RD256; needs a BLOCK=3 build).
+fn command_class(n: u32) -> Vec<&'static str> {
+    match n {
+        1 => vec!["WR16", "WR32", "WR48", "WR64", "WR80", "WR96", "WR112", "WR128"],
+        2 => vec!["P_WR16", "P_WR32", "P_WR48", "P_WR64", "P_WR80", "P_WR96", "P_WR112", "P_WR128"],
+        3 => vec!["RD16", "RD32", "RD48", "RD64", "RD80", "RD96", "RD112", "RD128"],
+        4 => vec!["MD_WR", "MD_RD"],
+        5 => vec!["2ADD8", "ADD16", "P_2ADD8", "P_ADD16", "2ADDS8R", "ADDS16R", "INC8", "P_INC8"],
+        6 => vec!["XOR16", "OR16", "NOR16", "AND16", "NAND16"],
+        7 => vec!["CASGT8", "CASLT8", "CASGT16", "CASLT16", "CASEQ8", "CASZERO16", "EQ16", "EQ8"],
+        8 => vec!["BWR", "P_BWR", "BWR8R", "SWAP16"],
+        9 => vec!["WR256", "P_WR256", "RD256"],
+        _ => Vec::new(),
     }
 }

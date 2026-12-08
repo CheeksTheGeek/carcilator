@@ -30,6 +30,7 @@ CONFIGS=(
   "lf3|-G PWR=0 -G LFAULT=3"
   "lf4|-G PWR=0 -G LFAULT=4"
   "lag|-G PWR=0 -G LAG_NULL=2000000"
+  "b256|-G PWR=0 -G BLOCK=3"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated)
@@ -41,6 +42,15 @@ RUNS=(
   "base|PASS|+PWR=2|trains>=2"
   "base|PASS|+PWR=0 +TOTAL=1000|requests>=1000,trains>=1"
   "g8|PASS||requests>=300,reads_checked>=100,atomics>=20"
+  "base|PASS|+CLASS=1|cmds_issued>=8,cmds_done>=8,rsp_kinds>=1,requests>=300"
+  "base|PASS|+CLASS=2|cmds_issued>=8,requests>=300"
+  "base|PASS|+CLASS=3|cmds_issued>=8,cmds_done>=8,rsp_kinds>=1,reads_checked>=250"
+  "base|PASS|+CLASS=4|cmds_issued>=3,cmds_done>=3,rsp_kinds>=3"
+  "base|PASS|+CLASS=5|cmds_issued>=8,cmds_done>=5,rsp_kinds>=2,atomics>=100"
+  "base|PASS|+CLASS=6|cmds_issued>=5,cmds_done>=5,rsp_kinds>=1,atomics>=250"
+  "base|PASS|+CLASS=7|cmds_issued>=8,cmds_done>=8,rsp_kinds>=2,atomics>=250"
+  "base|PASS|+CLASS=8|cmds_issued>=4,cmds_done>=3,rsp_kinds>=2,atomics>=150"
+  "b256|PASS|+CLASS=9|cmds_issued>=3,cmds_done>=2,rsp_kinds>=2,requests>=300"
   "base|FAIL:HMC-PK6|+FAULT=1"
   "base|FAIL:HMC-PK7|+FAULT=2"
   "base|FAIL:HMC-PK8|+FAULT=3"

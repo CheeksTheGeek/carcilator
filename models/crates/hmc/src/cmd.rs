@@ -107,15 +107,15 @@ pub const CMDS: &[CmdInfo] = &[
     c!("MD_WR_RS", 0x3B, Response, 1, None, 0, false, false, 1),
     c!("ERROR", 0x3E, Response, 1, None, 0, false, false, 1),
     c!("NULL", 0x00, Flow, 1, None, 0, false, false, 1),
-    c!("PRET", 0x03, Flow, 1, None, 0, false, false, 1),
-    c!("TRET", 0x05, Flow, 1, None, 0, false, false, 1),
-    c!("IRTRY", 0x07, Flow, 1, None, 0, false, false, 1),
+    c!("PRET", 0x01, Flow, 1, None, 0, false, false, 1),
+    c!("TRET", 0x02, Flow, 1, None, 0, false, false, 1),
+    c!("IRTRY", 0x03, Flow, 1, None, 0, false, false, 1),
 ];
 
 pub const NULL: u8 = 0x00;
-pub const PRET: u8 = 0x03;
-pub const TRET: u8 = 0x05;
-pub const IRTRY: u8 = 0x07;
+pub const PRET: u8 = 0x01;
+pub const TRET: u8 = 0x02;
+pub const IRTRY: u8 = 0x03;
 pub const RD_RS: u8 = 0x38;
 pub const WR_RS: u8 = 0x39;
 pub const MD_RD_RS: u8 = 0x3A;
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(by_name("RD256").code, 0b1110111);
         assert_eq!(by_name("MD_RD").code, 0b0101000);
         assert_eq!(by_name("SWAP16").code, 0b1101010);
-        assert_eq!(by_name("TRET").code, 0b000101);
+        assert_eq!(by_name("TRET").code, 0b000010);
         // every write request carries 16 * (LNG - 1) data bytes
         for c in CMDS.iter().filter(|c| c.kind == Kind::Request && c.name.contains("WR") && !c.atomic) {
             assert_eq!(c.data, 16 * (c.lng as u16 - 1), "{}", c.name);

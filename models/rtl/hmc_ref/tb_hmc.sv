@@ -3,7 +3,7 @@
 // E2E-HMC testbench: the reference cube (hmc_cube.sv: training responder, link layer, vault execution) against the Carcilator foreign host
 // hmc_host_mon (crates/hmc-carc): it trains the link, drives seeded traffic (Rust host model), retrains, sleeps, and judges both directions with the rule checker.
 //
-//   +FAULT=n   cube-side fault (hmc_cube.sv header): 1 PK6  2 PK7  3 PK8  4 TX1  5 TX2  6 TX3  7 TX4  8 TX6  9 TX7  13 PW1  14 PW6  15 PW8
+//   +FAULT=n   cube-side fault (hmc_cube.sv header): 1 PK6  2 PK7  3 PK8  4 TX1  5 TX2  6 TX3  7 TX4  8 TX6  9 TX7  13 PW1  14 PW6  15 PW8  16 PS3
 //   -G LFAULT=n  link-layer fault of the cube's link end (hmc_link.sv: 1 LK5  2 LK8  3 LK6  4 LK4)
 //   +RST_PS=n  width of P_RST_N low;  +PWR / +TOTAL / +LRP_NS / +SLEEP_NS / +OP_NS: see crates/hmc-carc/src/lib.rs
 //   +SEED=n, +FLIPH=n, +FLIPC=n, +HQ=n: see crates/hmc-carc/src/lib.rs

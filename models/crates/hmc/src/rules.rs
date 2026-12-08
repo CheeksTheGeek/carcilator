@@ -45,6 +45,10 @@ rule_enum! {
         PwTsme => ("HMC-PW6", "HMC 2.1 Table 113 (tSME), Figure 11", "after LxTXPS fell the cube stops transmitting (beats idle) within tSME (400 ns)"),
         PwTop => ("HMC-PW7", "HMC 2.1 Table 113 (tOP)", "LxRXPS stays high for at least tOP (1 ms) between low pulses"),
         PwTtxd => ("HMC-PW8", "HMC 2.1 Table 113 (tTXD), Figure 11", "after LxTXPS rose the cube sends PRBS within tTXD (50 us)"),
+        // ---- PS: link power state sequencing (entry and exit of sleep and down mode) ----------------------------------------
+        PsQuiesce => ("HMC-PS1", "HMC 2.1 Power State Management (sleep or down mode entry), Table 8", "a link enters sleep (LxRXPS low longer than tLRP max) only when its traffic is quiesced: every request has received a response, or tQUIESCE (defined here: 10 us) has passed since the last request"),
+        PsNoRequest => ("HMC-PS2", "HMC 2.1 Power State Management, Figure 11 note 4, Table 8", "the host sends no request packet while LxRXPS is low (sleep or down mode, retraining): the downstream link carries NULL FLITs or is pulled high or low"),
+        PsDownQuiet => ("HMC-PS3", "HMC 2.1 Power State Management (down mode, first way), Table 8", "a link whose LxRXPS is LOW when P_RST_N rises is in down mode: its cube transmits nothing (Tx lanes pulled high or low) until LxRXPS rises"),
         // ---- TX: transaction layer -------------------------------------------------------------------------------------------------
         TxRespType => ("HMC-TX1", "HMC 2.1 Table 23, Table 100", "the response of a request is the response command Table 23 lists for it (RD_RS, WR_RS, MD_RD_RS, MD_WR_RS) with the length it lists"),
         TxOnce => ("HMC-TX2", "HMC 2.1 Transaction Layer, Tagging", "every non-posted request is answered within the watchdog time (defined here)"),

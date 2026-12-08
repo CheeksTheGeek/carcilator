@@ -37,6 +37,9 @@ Generated from the `hmc::rules::Rule` enum by `crates/hmc/tests/catalogue.rs` (`
 | HMC-PW6 | PwTsme | 1.x | HMC 2.1 Table 113 (tSME), Figure 11 | after LxTXPS fell the cube stops transmitting (beats idle) within tSME (400 ns) |
 | HMC-PW7 | PwTop | 1.x | HMC 2.1 Table 113 (tOP) | LxRXPS stays high for at least tOP (1 ms) between low pulses |
 | HMC-PW8 | PwTtxd | 2.0 | HMC 2.1 Table 113 (tTXD), Figure 11 | after LxTXPS rose the cube sends PRBS within tTXD (50 us) |
+| HMC-PS1 | PsQuiesce | 1.x | HMC 2.1 Power State Management (sleep or down mode entry), Table 8 | a link enters sleep (LxRXPS low longer than tLRP max) only when its traffic is quiesced: every request has received a response, or tQUIESCE (defined here: 10 us) has passed since the last request |
+| HMC-PS2 | PsNoRequest | 1.x | HMC 2.1 Power State Management, Figure 11 note 4, Table 8 | the host sends no request packet while LxRXPS is low (sleep or down mode, retraining): the downstream link carries NULL FLITs or is pulled high or low |
+| HMC-PS3 | PsDownQuiet | 1.x | HMC 2.1 Power State Management (down mode, first way), Table 8 | a link whose LxRXPS is LOW when P_RST_N rises is in down mode: its cube transmits nothing (Tx lanes pulled high or low) until LxRXPS rises |
 | HMC-TX1 | TxRespType | 1.x | HMC 2.1 Table 23, Table 100 | the response of a request is the response command Table 23 lists for it (RD_RS, WR_RS, MD_RD_RS, MD_WR_RS) with the length it lists |
 | HMC-TX2 | TxOnce | 1.x | HMC 2.1 Transaction Layer, Tagging | every non-posted request is answered within the watchdog time (defined here) |
 | HMC-TX3 | TxReadData | 1.x | HMC 2.1 READ and WRITE Request Commands | a read response returns the data last written to the (wrapping) address range, zero where nothing was written |

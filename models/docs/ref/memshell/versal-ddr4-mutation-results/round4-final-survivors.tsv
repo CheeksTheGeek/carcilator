@@ -1,0 +1,42 @@
+crates/versal-ddr4/src/chk.rs:296:lit:0->1@296:59	crates/versal-ddr4/src/chk.rs	296	lit	chk	let e = self.alt[k].entry(ad >> 6).or_insert(([0; 64], 0));	0->1@296:59	SURVIVED	
+crates/versal-ddr4/src/chk.rs:343:lit:0->1@343:19	crates/versal-ddr4/src/chk.rs	343	lit	chk	if hold != 0 || self.fi_hold.2 != 0 {	0->1@343:19	SURVIVED	
+crates/versal-ddr4/src/chk.rs:296:lit:0->1@296:67	crates/versal-ddr4/src/chk.rs	296	lit	chk	let e = self.alt[k].entry(ad >> 6).or_insert(([0; 64], 0));	0->1@296:67	SURVIVED	
+crates/versal-ddr4/src/chk.rs:343:lit:0->1@343:42	crates/versal-ddr4/src/chk.rs	343	lit	chk	if hold != 0 || self.fi_hold.2 != 0 {	0->1@343:42	SURVIVED	
+crates/versal-ddr4/src/chk.rs:364:lit:1->2@364:35	crates/versal-ddr4/src/chk.rs	364	lit	chk	if rmw { s.rmws += 1 } else { s.reads += 1 }	1->2@364:35	SURVIVED	
+crates/versal-ddr4/src/chk.rs:364:lit:1->2@364:57	crates/versal-ddr4/src/chk.rs	364	lit	chk	if rmw { s.rmws += 1 } else { s.reads += 1 }	1->2@364:57	SURVIVED	
+crates/versal-ddr4/src/chk.rs:374:lit:1->2@374:35	crates/versal-ddr4/src/chk.rs	374	lit	chk	if rmw { s.rmws += 1 } else { s.reads += 1 }	1->2@374:35	SURVIVED	
+crates/versal-ddr4/src/chk.rs:374:lit:1->2@374:57	crates/versal-ddr4/src/chk.rs	374	lit	chk	if rmw { s.rmws += 1 } else { s.reads += 1 }	1->2@374:57	SURVIVED	
+crates/versal-ddr4/src/chk.rs:420:cmp:==->!=@420:33	crates/versal-ddr4/src/chk.rs	420	cmp	chk	} else if p.kind == Kind::Ce && !on && fits(&w.data, 0) {	==->!=@420:33	SURVIVED	
+crates/versal-ddr4/src/chk.rs:443:lit:0->1@443:85	crates/versal-ddr4/src/chk.rs	443	lit	chk	let (d, kn) = self.alt[k].get(&alt_addr[k]).copied().unwrap_or(([0; 64], 0));	0->1@443:85	SURVIVED	
+crates/versal-ddr4/src/chk.rs:443:lit:0->1@443:93	crates/versal-ddr4/src/chk.rs	443	lit	chk	let (d, kn) = self.alt[k].get(&alt_addr[k]).copied().unwrap_or(([0; 64], 0));	0->1@443:93	SURVIVED	
+crates/versal-ddr4/src/chk.rs:463:cmp:!=->==@463:68	crates/versal-ddr4/src/chk.rs	463	cmp	chk	let i = (st..hi).find(|&i| known(i) && rdata[i] != w.data[i]).unwrap_or(st);	!=->==@463:68	SURVIVED	
+crates/versal-ddr4/src/chk.rs:571:lit:3->4@571:25	crates/versal-ddr4/src/chk.rs	571	lit	chk	if matches!(a & !3, 0x300 | 0x304 | 0x380) && self.ecc_test {	3->4@571:25	KILLED	fi_registers_written_at_any_byte_of_the_word_inject_once the_never_cleared_hypothesis_follows_the_registers_at_any_byte_offset
+crates/versal-ddr4/src/chk.rs:571:lit:3->2@571:25	crates/versal-ddr4/src/chk.rs	571	lit	chk	if matches!(a & !3, 0x300 | 0x304 | 0x380) && self.ecc_test {	3->2@571:25	KILLED	fi_registers_written_at_any_byte_of_the_word_inject_once the_never_cleared_hypothesis_follows_the_registers_at_any_byte_offset
+crates/versal-ddr4/src/chk.rs:467:lit:8->7@467:55	crates/versal-ddr4/src/chk.rs	467	lit	chk	let bytes = |d: &[u8]| d[st..(st + 8).min(hi)].iter().map(|b| format!("{b:02x}")	8->7@467:55	SURVIVED	
+crates/versal-ddr4/src/chk.rs:575:lit:3->2@575:23	crates/versal-ddr4/src/chk.rs	575	lit	chk	match a & !3 {	3->2@575:23	KILLED	the_never_cleared_hypothesis_follows_the_registers_at_any_byte_offset
+crates/versal-ddr4/src/chk.rs:476:lit:1->2@476:34	crates/versal-ddr4/src/chk.rs	476	lit	chk	self.off_reads += 1;	1->2@476:34	SURVIVED	
+crates/versal-ddr4/src/chk.rs:518:lit:0->1@518:55	crates/versal-ddr4/src/chk.rs	518	lit	V4-LITE-1,chk	let addr = self.l_ar.pop_front().unwrap_or(0);	0->1@518:55	SURVIVED	
+crates/versal-ddr4/src/chk.rs:611:lit:0->1@611:35	crates/versal-ddr4/src/chk.rs	611	lit	chk	self.cnt = 0;	0->1@611:35	KILLED	a_lost_error_leaves_no_count
+crates/versal-ddr4/src/chk.rs:534:lit:1->0@534:41	crates/versal-ddr4/src/chk.rs	534	lit	chk	if self.ue.status && v & 1 == 0 {	1->0@534:41	SURVIVED	
+crates/versal-ddr4/src/chk.rs:550:lit:0->1@550:35	crates/versal-ddr4/src/chk.rs	550	lit	chk	self.ue.rmws = 0;	0->1@550:35	SURVIVED	
+crates/versal-ddr4/src/chk.rs:571:logic:&&->||@571:51	crates/versal-ddr4/src/chk.rs	571	logic	chk	if matches!(a & !3, 0x300 | 0x304 | 0x380) && self.ecc_test {	&&->||@571:51	SURVIVED	
+crates/versal-ddr4/src/chk.rs:463:logic:&&->||@463:56	crates/versal-ddr4/src/chk.rs	463	logic	chk	let i = (st..hi).find(|&i| known(i) && rdata[i] != w.data[i]).unwrap_or(st);	&&->||@463:56	SURVIVED	
+crates/versal-ddr4/src/chk.rs:609:lit:0->1@609:41	crates/versal-ddr4/src/chk.rs	609	lit	chk	self.sup[if ce { 0 } else { 1 }] = true;	0->1@609:41	SURVIVED	
+crates/versal-ddr4/src/chk.rs:467:lit:8->9@467:55	crates/versal-ddr4/src/chk.rs	467	lit	chk	let bytes = |d: &[u8]| d[st..(st + 8).min(hi)].iter().map(|b| format!("{b:02x}")	8->9@467:55	SURVIVED	
+crates/versal-ddr4/src/chk.rs:609:lit:1->0@609:52	crates/versal-ddr4/src/chk.rs	609	lit	chk	self.sup[if ce { 0 } else { 1 }] = true;	1->0@609:52	SURVIVED	
+crates/versal-ddr4/src/chk.rs:615:lit:0->1@615:39	crates/versal-ddr4/src/chk.rs	615	lit	chk	sd.reads = 0;	0->1@615:39	SURVIVED	
+crates/versal-ddr4/src/chk.rs:719:lit:32->31@719:38	crates/versal-ddr4/src/chk.rs	719	lit	chk	let hi = |c: &Cap| (c.addr >> 32) as u32 & 0x00ff_ffff | (c.mask as u32) << 24;	32->31@719:38	KILLED	address_high_word_and_mask_attribution_at_the_edges
+crates/versal-ddr4/src/chk.rs:616:lit:0->1@616:38	crates/versal-ddr4/src/chk.rs	616	lit	chk	sd.rmws = 0;	0->1@616:38	SURVIVED	
+crates/versal-ddr4/src/chk.rs:730:lit:0x00ff_ffff->16777216@730:30	crates/versal-ddr4/src/chk.rs	730	lit	V4-CAP-2,chk	if off == 0xc4 && v & 0x00ff_ffff == want & 0x00ff_ffff {	0x00ff_ffff->16777216@730:30	KILLED	address_high_word_and_mask_attribution_at_the_edges
+crates/versal-ddr4/src/chk.rs:652:cmp:<-><=@652:33	crates/versal-ddr4/src/chk.rs	652	cmp	chk	let id = if v < want {	<-><=@652:33	SURVIVED	
+crates/versal-ddr4/src/chk.rs:688:logic:&&->||@688:26	crates/versal-ddr4/src/chk.rs	688	logic	chk	let id = if w && !g {	&&->||@688:26	SURVIVED	
+crates/versal-ddr4/src/chk.rs:719:lit:0x00ff_ffff->16777216@719:51	crates/versal-ddr4/src/chk.rs	719	lit	chk	let hi = |c: &Cap| (c.addr >> 32) as u32 & 0x00ff_ffff | (c.mask as u32) << 24;	0x00ff_ffff->16777216@719:51	SURVIVED	
+crates/versal-ddr4/src/chk.rs:718:lit:0xff->254@718:22	crates/versal-ddr4/src/chk.rs	718	lit	chk	let off = a & 0xff;	0xff->254@718:22	SURVIVED	
+crates/versal-ddr4/src/chk.rs:719:lit:0x00ff_ffff->16777214@719:51	crates/versal-ddr4/src/chk.rs	719	lit	chk	let hi = |c: &Cap| (c.addr >> 32) as u32 & 0x00ff_ffff | (c.mask as u32) << 24;	0x00ff_ffff->16777214@719:51	SURVIVED	
+crates/versal-ddr4/src/chk.rs:730:lit:0x00ff_ffff->16777214@730:52	crates/versal-ddr4/src/chk.rs	730	lit	V4-CAP-2,chk	if off == 0xc4 && v & 0x00ff_ffff == want & 0x00ff_ffff {	0x00ff_ffff->16777214@730:52	SURVIVED	
+crates/versal-ddr4/src/chk.rs:731:lit:24->25@731:26	crates/versal-ddr4/src/chk.rs	731	lit	chk	let gm = v >> 24;	24->25@731:26	SURVIVED	
+crates/versal-ddr4/src/chk.rs:731:lit:24->23@731:26	crates/versal-ddr4/src/chk.rs	731	lit	chk	let gm = v >> 24;	24->23@731:26	SURVIVED	
+crates/versal-ddr4/src/chk.rs:689:cmp:>->>=@689:41	crates/versal-ddr4/src/chk.rs	689	cmp	chk	if s.reads == 0 && s.rmws > 0 && !self.lost_seen {	>->>=@689:41	SURVIVED	
+crates/versal-ddr4/src/chk.rs:732:lit:24->25@732:127	crates/versal-ddr4/src/chk.rs	732	lit	chk	self.flag(if gm == 0 { "V4-CAP-2" } else { "V4-INJ-1" }, format!("{a:#x}: burst 	24->25@732:127	SURVIVED	
+crates/versal-ddr4/src/chk.rs:732:lit:24->23@732:127	crates/versal-ddr4/src/chk.rs	732	lit	chk	self.flag(if gm == 0 { "V4-CAP-2" } else { "V4-INJ-1" }, format!("{a:#x}: burst 	24->23@732:127	SURVIVED	
+crates/versal-ddr4/src/chk.rs:719:lit:32->33@719:38	crates/versal-ddr4/src/chk.rs	719	lit	chk	let hi = |c: &Cap| (c.addr >> 32) as u32 & 0x00ff_ffff | (c.mask as u32) << 24;	32->33@719:38	SURVIVED	

@@ -53,15 +53,15 @@ impl Ps {
             r.ref_en = [true; MAXCH];
             w = true;
         }
-        if f != Fault::LongChangeover {
-            if let Some(a) = self.first_ack {
-                if c == a + 2 {
-                    r.ref_en = [false; MAXCH];
-                    w = true;
-                } else if c == a + 102 {
-                    r.ref_en = [true; MAXCH];
-                    w = true;
-                }
+        if f != Fault::LongChangeover
+            && let Some(a) = self.first_ack
+        {
+            if c == a + 2 {
+                r.ref_en = [false; MAXCH];
+                w = true;
+            } else if c == a + 102 {
+                r.ref_en = [true; MAXCH];
+                w = true;
             }
         }
         let _ = n;

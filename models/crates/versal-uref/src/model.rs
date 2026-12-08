@@ -109,6 +109,7 @@ impl Model {
         self.rk[ch][r].cnt
     }
 
+    #[allow(clippy::needless_range_loop)]
     pub fn step(&mut self, i: &In) -> Out {
         let f = self.cfg.fault;
         self.cycle += 1;
@@ -148,15 +149,16 @@ impl Model {
             }
             // one REF per channel per tRFC, only while the port is available and ref_en of the channel is 1
             let ok = (i.reg.ref_en[ch] && self.avail) || f == Fault::RefDisabled;
-            if ok && c >= self.ch_free[ch] {
-                if let Some(r) = (0..RANKS).find(|&r| self.rk[ch][r].cnt > 0 && c >= self.rk[ch][r].ready_at) {
-                    self.rk[ch][r].cnt -= 1;
-                    self.ch_free[ch] = c + self.cfg.trfc_cycles;
-                    if f == Fault::RefLost && !self.lost_done {
-                        self.lost_done = true;
-                    } else {
-                        refs[ch] |= 1 << r;
-                    }
+            if ok
+                && c >= self.ch_free[ch]
+                && let Some(r) = (0..RANKS).find(|&r| self.rk[ch][r].cnt > 0 && c >= self.rk[ch][r].ready_at)
+            {
+                self.rk[ch][r].cnt -= 1;
+                self.ch_free[ch] = c + self.cfg.trfc_cycles;
+                if f == Fault::RefLost && !self.lost_done {
+                    self.lost_done = true;
+                } else {
+                    refs[ch] |= 1 << r;
                 }
             }
         }

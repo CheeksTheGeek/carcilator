@@ -58,3 +58,28 @@ Version history: UG-817467 (Agilex 5) and UG-772538 (M-Series, 2024.04.01) are t
 | AGX7M-HSK-1 | M | AXI4 A3.2.1 (handshake) | valid held until ready | once awvalid / wvalid / arvalid is asserted it stays asserted with stable payload until its ready (defined here: the guides give no handshake text) |
 
 21 rules.
+
+## Agilex 7 F-Series / I-Series (UG-683216), DDR4, Avalon-MM `ctrl_amm` (generated from crates/agilex-emif/src/avl_rules.rs)
+
+Kind D = the shell must behave so; M = an obligation on the Avalon-MM master (what the shell does then is "defined here", see avl_front.rs). AVL = Avalon Interface Specifications MNL-AVABUSREF-683091 (2025.09.03).
+Version history: UG-683216 revision 2025.01.30 is the only revision on disk; its revision history dates the change of the `amm_ready` description to 2024.11.28 (the `since` column).
+
+| id | kind | since | clause | limit | rule |
+|---|---|---|---|---|---|
+| AGX7FI-CAL-1 | D | 2024.11.28 | Table 28 (amm_ready: "asserted when the controller can accept commands"), Table 21 (local_cal_success), section 3.5 'User-requested Reset' ("user logic must check ... local_cal_success, local_cal_fail, and amm_ready"); defined here: not ready before calibration | local_cal_success low | amm_ready is low while local_cal_success is low |
+| AGX7FI-CAL-2 | D | 2025.01.30 | Table 21 (local_cal_success: calibration was successful; local_cal_fail: calibration failed); defined here: the two are exclusive | success and fail | local_cal_success and local_cal_fail are never both high |
+| AGX7FI-EARLY-1 | D | 2025.01.30 | Table 29 (amm_early_ready: "1-cycle early version of Wait-request"); polarity follows the port name (a ready, not a wait-request: guide inconsistency), defined here | one cycle | amm_early_ready in cycle t equals amm_ready in cycle t+1 |
+| AGX7FI-RVAL-1 | D | 2025.01.30 | Table 28 (amm_readdatavalid); AVL 3.2 and 3.5.5.2 (a read burst of burstcount n gets readdatavalid n times, at least one cycle after acceptance) | n pulses, latency >= 1 | readdatavalid is high exactly burstcount times per accepted read, never in the cycle the read is accepted nor before one is accepted, and every accepted read is answered |
+| AGX7FI-ORD-1 | D | 2025.01.30 | AVL 3.5.4.1 (the agent must return readdata in the order the read commands are accepted); Table 'Enable Reordering' (CTRL_DDR4_REORDER_EN) (the controller reorders internally: the user port does not show it) | accept order | read data comes back in the order the read commands were accepted |
+| AGX7FI-BE-1 | D | 2025.01.30 | Table 28 (amm_byteenable: byte-enable for write data); AVL 3.2 (byteenable: bytes not enabled are not written) | byteenable 0 | a byte lane whose byteenable is 0 leaves the memory byte unchanged; a write with byteenable 0 changes nothing (AVL 3.5.5.1) |
+| AGX7FI-DATA-1 | D | 2025.01.30 | Table 28 (amm_readdata, amm_writedata) | none | read data is what the last write left at the (word) address |
+| AGX7FI-HOLD-1 | M | 2024.11.28 | AVL 3.2 (waitrequest: while it is asserted the host's control signals stay constant except beginbursttransfer), 3.5.1; amm_ready = not waitrequest (Table 28) | ready low | while a read / write is presented and amm_ready is low, read, write, address, burstcount, byteenable and (for a write) writedata are unchanged in the next cycle |
+| AGX7FI-BCNT-1 | M | 2025.01.30 | Table 9 (3.4.1.1) 'Burst adapter' (burst lengths of 1-127 on the local interface); AVL 3.2 and 3.5.5 (the minimum burstcount is 1) | burstcount 1..127 | the burstcount of a command is at least 1 (the 7-bit port cannot show more than 127) |
+| AGX7FI-RW-1 | M | 2025.01.30 | Table 28 (amm_read: read request, amm_write: write request); defined here: one command per cycle | one of the two | amm_read and amm_write are not both high when a command is accepted |
+| AGX7FI-WRB-1 | M | 2025.01.30 | AVL 3.5.5.1 (arbitration stays locked to the host until the write burst completes); defined here: no read command inside a write burst | burst in progress | no read is accepted between the first and the last beat of a write burst |
+| AGX7FI-ALIGN-1 | M | 2025.01.30 | Section 11.9.5.2.3 'Address Generator Effective Width' (wordAddrDivBy: "the smallest value by which the address on the ctrl_amm interface is divisible ... For a half rate (HR) EMIF IP instance without data masking enabled, wordAddrDivBy is 2. In all other cases it is 1") | address multiple of 2 | without data masking the word address of a command is even |
+| AGX7FI-DM-1 | M | 2025.01.30 | Section 11.9.5.2.3 'Address Generator Effective Width' (data masking enabled or not); Table 28 (amm_byteenable); defined here: without data masking every write lane is enabled | byteenable all ones | without data masking every accepted write beat has all byteenable bits set |
+| AGX7FI-BEADJ-1 | M | 2025.01.30 | AVL 3.2 (byteenable: "When more than one bit of the byteenable signal is asserted, all asserted lanes are adjacent"); checked on writes (defined here) | contiguous lanes | the enabled lanes of an accepted write beat are contiguous |
+| AGX7FI-BBT-1 | M | 2025.01.30 | Table 28 (amm_beginbursttransfer: indicates when a burst is starting); AVL 3.2 (asserted for the first cycle of a burst, deasserted after one cycle regardless of waitrequest) | first cycle | amm_beginbursttransfer is only high in the first cycle in which a new burst command is presented |
+
+Not rules: burstcount above 64 (the guide allows 1-127, "for applications that must strictly adhere to the Avalon memory-mapped interface specification, the maximum burst length is 64", Table 9); `ctrl_auto_precharge_req` / `ctrl_user_priority_hi` (accepted, no effect); read-data back-pressure (the port has none).

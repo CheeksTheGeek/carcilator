@@ -1,18 +1,18 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4, DDR5, LPDDR5 and LPDDR4) under Carcilator.
+# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4, DDR5, LPDDR5 and LPDDR4) and of the Agilex 7 F/I-Series Avalon-MM shell (agx7fi_ddr4) under Carcilator.
 #   1. each generated shell's ports against the guide's port table, both directions (check_ports.py)
 #   2. build (tools/agilexemif/build.sh): shell + controller foreign core + DRAM models (DDR4) + tb_agilex.sv (the SV reference)
 #   3. clean runs (`AGXREF: PASS`, `AGX: PASS (0 violations)`, 0 MIG / DFI / device violations); a reserved-burst directed run
 #   4. fault runs (tools/agilexemif/faults.txt): the Rust port monitor must report EXACTLY the fault's rule id; a shell fault must also fail the SV reference
 #      (AGXREF: FAIL), a master fault must leave it passing (the shell does what it is defined to do on the illegal request)
 #   5. seed sweep: SEEDS seeds (default 20) of the clean run per configuration
-# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all seven)
+# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all eight)
 # Env: POOL (taskset cpus, default 3-10), JOBS (default 6), SEEDS, NOPS (default 150), SKIP_BUILD=1 (reuse <scratch>/<config>: give the SAME scratch dir), CARC_TAG
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$(mkdir -p "$1" && cd "$1" && pwd); shift
-CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx5_lpddr5 agx5_lpddr4 agx7m_ddr4 agx7m_ddr5 agx7m_lpddr5"}
+CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx5_lpddr5 agx5_lpddr4 agx7m_ddr4 agx7m_ddr5 agx7m_lpddr5 agx7fi_ddr4"}
 POOL=${POOL:-3-10}
 JOBS=${JOBS:-6}
 SEEDS=${SEEDS:-20}
@@ -24,11 +24,13 @@ tot_runs=0
 
 for cfg in $CONFIGS; do
   say "=================== $cfg"
-  case $cfg in agx5_*) fam=5; pre=AGX5;; *) fam=7; pre=AGX7M;; esac
+  # fam: the token of faults.txt's family column (F: Agilex 7 F/I-Series, never a substring of the AXI families' 5 / 7 / 57); DF: the index of the DataFlip shell fault
+  case $cfg in agx5_*) fam=5; pre=AGX5; DF=13;; agx7fi_*) fam=F; pre=AGX7FI; DF=7;; *) fam=7; pre=AGX7M; DF=13;; esac
   case $cfg in *_ddr4) mem=4;; *) mem=5;; esac
   D=$S/$cfg; mkdir -p "$D"
   python3 -I "$HERE/tools/agilexemif/gen_shell.py" "$cfg" -o "$D/ports_check.sv" && python3 -I "$HERE/tools/agilexemif/check_ports.py" "$D/ports_check.sv" "$cfg" || fail=1
   [ "$cfg" = agx5_lpddr4 ] && { python3 -I "$HERE/tools/agilexemif/check_guide.py" LPDDR4 "$D/ports_check.sv" || fail=1; }
+  [ "$cfg" = agx7fi_ddr4 ] && { python3 -I "$HERE/tools/agilexemif/check_guide.py" FI "$D/ports_check.sv" || fail=1; }
   if [ "${SKIP_BUILD:-0}" != 1 ] || [ ! -x "$D/obj/Vtb" ]; then
     CARC_TAG=${CARC_TAG:-agilexemif} CPUS=${POOL%%-*} timeout 5400 "$HERE/tools/agilexemif/build.sh" "$cfg" "$D" > "$D.build.log" 2>&1 || { say "BUILD FAILED (see $D.build.log)"; fail=1; continue; }
   fi
@@ -37,7 +39,8 @@ for cfg in $CONFIGS; do
   J=$D/jobs.txt; : > "$J"
   echo "clean +NOPS=$NOPS +SEED=1 $extra" >> "$J"
   [ $mem = 4 ] && echo "clean_composed +NOPS=$((NOPS / 2)) +SEED=2 +DDR4_UNINIT=zero" >> "$J"
-  echo "resv +NOPS=$NOPS +SEED=3 +RESV=1 +AGX_ALLOW=BTYPE-1 $extra" >> "$J"
+  # resv: the directed reserved-burst run of the AXI families; on the F/I-Series the data masking disabled configuration (even addresses, full byteenables)
+  if [ $fam = F ]; then echo "resv +NOPS=$NOPS +SEED=3 +NODM=1 +AGX_DM=0 $extra" >> "$J"; else echo "resv +NOPS=$NOPS +SEED=3 +RESV=1 +AGX_ALLOW=BTYPE-1 $extra" >> "$J"; fi
   while read -r kind n rule name fams args; do
     case $kind in '#'*|'') continue;; esac
     case $fams in *$fam*) ;; *) continue;; esac
@@ -48,7 +51,7 @@ for cfg in $CONFIGS; do
     if [ $kind = D ]; then echo "fD$n +NOPS=$NOPS $a +SEED=1 +AGX_FAULT=$n $extra" >> "$J"; else echo "fM$n +NOPS=$NOPS $a +SEED=1 +MFAULT=$n $extra" >> "$J"; fi
   done < "$HERE/tools/agilexemif/faults.txt"
   # DataFlip (D13) at every seed: the monitor attributes a mismatch only to a strobe violation it can prove (chk.rs), whatever the stimulus
-  for seed in $(seq 1 "$SEEDS"); do echo "fD13s$seed +NOPS=$NOPS +SEED=$seed +AGX_FAULT=13 $extra" >> "$J"; done
+  for seed in $(seq 1 "$SEEDS"); do echo "fD13s$seed +NOPS=$NOPS +SEED=$seed +AGX_FAULT=$DF $extra" >> "$J"; done
   for seed in $(seq 1 "$SEEDS"); do echo "sweep$seed +NOPS=$NOPS +SEED=$seed $extra" >> "$J"; done
   sed -i "s/ *\$//" "$J"
   cat > "$D/run_job.sh" <<EOF

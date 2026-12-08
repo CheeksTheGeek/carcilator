@@ -39,6 +39,23 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 6. Mutation testing (tools/mutate/mutate.py over `chk.rs` and `front.rs`), an independent SV reference *controller*, a compliance-spec map: not done.
 7. Guide inconsistencies to confirm against a newer revision: M-Series `s0_axi4_aruser` printed `inout`; `arlen` text "0 and 128 255"; `awlock` "2-bit" with 'b0 / 'b1 values.
 
+## Agilex 7 F-Series / I-Series, DDR4 (lane agx7fi): item 1 DONE, item 2 (mutation) see below
+
+* Config `agx7fi_ddr4`: port-exact shell from the guide's DDR4 table (96 ports, UG-683216 Tables 14-38, `docs/ref/memshell/agilex7fi-emif-ports.json`), widths in `tools/agilexemif/agx_widths.py` `FI_W` (STRICT: an unlisted port is an error; the 256-bit word,
+  27-bit word address, 7-bit burstcount are "defined here" from the guide's 64-bit DQ / "burst lengths 1-127" text). `check_ports.py` 96 ports 0 differences; `check_guide.py FI [shell]` re-reads the 96 ports (name + direction) from the guide TEXT (section 4.1.1 only,
+  QDR-IV repeats the `amm_*` names), requires exactly 96, exit 1 on any difference (checked once by deleting `afi_rdata` from a shell copy).
+* Rust (own files, the AXI path is untouched): `crates/agilex-emif/src/avl_{rules,front,chk,bench}.rs`; 15 rules `AGX7FI-*` (7 D: CAL-1, CAL-2, EARLY-1, RVAL-1, ORD-1, BE-1, DATA-1; 8 M: HOLD-1, BCNT-1, RW-1, WRB-1, ALIGN-1, DM-1, BEADJ-1, BBT-1), rule table + version
+  history `docs/ref/agilexemif/rules.md` (appended section; `since` column: the guide's revision history dates the `amm_ready` text 2024.11.28). 8 shell faults + 8 master faults, each caught by exactly its rule (DataFlip, BeIgnored, AddrRelatch at all 20 seeds).
+  Semantics (cited in avl_front.rs): amm_ready = ready (Table 28); command = (read|write)&ready; address+burstcount captured with the first beat; readdatavalid n times, >= 1 clock later, command order, no back-pressure; amm_early_ready(t) = amm_ready(t+1)
+  (Table 29, polarity follows the port name: the description says "Wait-request": guide inconsistency); wordAddrDivBy 2 without data masking (section 11.9.5.2.3); burstcount 0 executes as 1, read+write together = write only, read inside a write burst runs in order
+  (all "defined here"; monitor, Rust front and SV reference agree).
+* Backend: `back::Ddr4Back` (x64 DDR4 on `ddr4-mig`, 32-byte word = half of the 64-byte word), unchanged.
+* E2E: `tools/agilexemif/run_all.sh <scratch> agx7fi_ddr4` (family token `F` in faults.txt, DataFlip index per config `DF`): foreign module `crates/ddr4-mig-carc/src/agilex_fi.rs` (`AgxFiDdr4Mc`, pins/monitor `crates/agilex-emif/carc_pins_avl.rs.inc`), `rtl/agilex_emif/agilex_fi_core.sv`,
+  independent SV reference `rtl/agilex_emif/tb_agx7fi.sv`. 59 runs ALL PASS (clean fast + composed + no-data-mask, 16 fault runs each caught by exactly its rule, SV reference fails every shell fault and passes every master fault, DataFlip 20 seeds, 20-seed sweep):
+  `docs/ref/agilexemif/e2e-results-agx7fi.txt`. Command: `SKIP_BUILD=1 CARC_TAG=<tag> POOL=2-9 JOBS=6 tools/agilexemif/run_all.sh <scratch> agx7fi_ddr4` after `CARC_TAG=<tag> CPUS=2-9 AGX_CARGO_TARGET=<dir> tools/agilexemif/build.sh agx7fi_ddr4 <scratch>/agx7fi_ddr4`.
+* Not modelled on F/I (out of scope, listed so nobody assumes): QDR-IV (64-port table, Table 53 `ctrl_amm`: separate item), ECC (`ctrl_ecc_*` outputs tied 0; `amm_ready`... no ECC data path), `ctrl_mmr_slave` (outputs tied 0), AFI, calbus, HPS EMIF, `local_reset_req` only
+  resets the controller (the guide's reset-sequence timing is not modelled), `ctrl_auto_precharge_req` / `ctrl_user_priority_hi` accepted with no effect, hard-controller reordering (the port shows command order), DDR4 channel is x64 as in the other shells.
+
 ## Decisions "defined here" (each is a rule text in rules.md)
 
 Reserved burst: not executed, SLVERR; exclusive monitor granularity = the burst's byte range, a failed exclusive write does not update memory (AXI4 A7.2.4); reads are answered in accept order;

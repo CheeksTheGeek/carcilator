@@ -27,3 +27,20 @@ M 7 SIZE-1 BadSize 57 -
 M 8 QOS-1 QosHigh 7 -
 M 9 USER-1 UserBit 7 -
 M 10 HSK-1 ValidDrop 57 -
+# Agilex 7 F/I-Series (family token F; numbering = agilex_emif::avl_rules::AvlFault::ALL / AvlMFault::ALL; +NODM=1,+AGX_DM=0 = the data masking disabled configuration)
+D 1 CAL-1 CalEarly F -
+D 2 CAL-2 CalBoth F -
+D 3 EARLY-1 EarlyLate F -
+D 4 RVAL-1 ExtraValid F -
+D 5 ORD-1 OrdSwap F -
+D 6 BE-1 BeIgnored F -
+D 7 DATA-1 DataFlip F -
+D 8 DATA-1 AddrRelatch F -
+M 1 HOLD-1 HoldDrop F -
+M 2 BCNT-1 BcntZero F -
+M 3 RW-1 BothRw F -
+M 4 WRB-1 ReadInWrite F -
+M 5 ALIGN-1 OddAddr F +NODM=1,+AGX_DM=0
+M 6 DM-1 PartialNoDm F +NODM=1,+AGX_DM=0
+M 7 BEADJ-1 BeGap F -
+M 8 BBT-1 BbtLong F -

@@ -545,6 +545,20 @@ impl Lpddr4Mc {
                 return Some(c);
             }
         }
+        // Short(Tras) stimulus: tRAS only binds when a PRE follows an ACT with no column command in between (a column pushes the PRE out by tRTP / tWR past
+        // tRAS), which depends on the row sequence at the slower rates. So the first few ACTs are followed by a forced PRE at the earliest instant the shortened
+        // tRAS allows (tRAS - 1 clock after the ACT): everything else waits for it, so nothing else can delay the PRE past the violation.
+        if self.fault == Fault::Short(Lim::Tras)
+            && self.tras_probes < 4
+            && let Some(b) = (0..8).find(|&b| self.banks[b].open.is_some() && self.banks[b].pre_ok_rd == NONE && self.banks[b].pre_ok_wr == NONE)
+        {
+            let c = Cmd::Pre(b);
+            if self.legal(&c, now) {
+                self.tras_probes += 1;
+                return Some(c);
+            }
+            return None;
+        }
         if let Some(c) = self.refresh_cmd(now) {
             return Some(c);
         }

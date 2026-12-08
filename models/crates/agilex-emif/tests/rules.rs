@@ -15,7 +15,7 @@ struct P {
 fn d(seed: u8) -> [u8; BEAT] {
     let mut x = [0u8; BEAT];
     for (l, b) in x.iter_mut().enumerate() {
-        *b = seed.wrapping_mul(37).wrapping_add(l as u8 * 11).wrapping_add(1);
+        *b = seed.wrapping_mul(37).wrapping_add((l as u8).wrapping_mul(11)).wrapping_add(1);
     }
     x
 }

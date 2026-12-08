@@ -188,3 +188,32 @@ fn protocol_faults() {
     assert!(bad.is_empty(), "{bad:#?}");
     let _ = expect_only;
 }
+
+/// A `Short` fault is a property of the controller's stimulus, not of the traffic: every limit must fire on EVERY seed (no retry over seeds), caught by exactly its
+/// own rule. tRAS gets 20 seeds (it used to bind only on rare row sequences at 533 Mbps), the others 3.
+#[test]
+fn short_limits_fire_on_every_seed() {
+    let mut missed = vec![];
+    for base in configs() {
+        for l in Lim::ALL {
+            let s = spec_for(base, l);
+            let tp = lpddr4_mc::Params::new(&s.mc_config().cfg);
+            let want: Vec<&str> = match l {
+                Lim::Tccd => continue,
+                _ if implied(l) => continue,
+                Lim::Trrd if tp.ck(tp.trrd_ps) <= 4 => continue,
+                Lim::Tmrd if tp.tmrd_ps == tp.tmrw_ps => vec!["tMRD", "tMRW"],
+                _ => vec![l.rule().name()],
+            };
+            let n = if l == Lim::Tras { 20 } else { 3 };
+            for seed in 1..=n {
+                let (got, _) = run_both(&s, seed, 1500, 0);
+                let names: Vec<_> = got.iter().map(|r| r.name()).collect();
+                if names != want {
+                    missed.push(format!("{}Gb {}ps {l:?} seed {seed}: want {want:?} got {names:?}", base.density, base.tck));
+                }
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}

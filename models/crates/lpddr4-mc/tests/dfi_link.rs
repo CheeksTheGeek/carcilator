@@ -94,7 +94,7 @@ fn phy_update_clock_tracks_real_time() {
             for _ in 0..10 {
                 rig.step();
             }
-            if updates % 8 == 0 {
+            if updates.is_multiple_of(8) {
                 run_traffic(&mut rig, &mut tr, 2, 100_000);
             }
         }

@@ -10,12 +10,13 @@
 #  3. Fault isolation: one run per controller fault knob (+MCFAULT=..., the table below): the device checker must report EXACTLY the rule of the table, the DFI
 #     checker nothing, and the run must finish (a timeout is never a catch). A clean control per fault configuration must report nothing: the gate can fail.
 # Usage: tools/lpddr4mc/run_all.sh <scratch dir>        (run again with SKIP_BUILD=1 and the SAME scratch dir to reuse the builds)
-# Env: SEEDS (default 20), NOPS (default 3000), FNOPS (fault runs, default 4000), RUN_TIMEOUT (s, default 900), CPUS, JOBS (parallel runs, default 6), BUILD_JOBS (default 4),
+# Env: SEEDS (default 20), FSEEDS (seeds per Short fault, default 3; tRAS uses SEEDS), NOPS (default 3000), FNOPS (fault runs, default 4000), RUN_TIMEOUT (s, default 900), CPUS, JOBS (parallel runs, default 6), BUILD_JOBS (default 4),
 #      SKIP_FAULTS=1, SKIP_SWEEP=1, SKIP_RUN=1.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$(mkdir -p "$1" && cd "$1" && pwd)
 SEEDS=${SEEDS:-20}
+FSEEDS=${FSEEDS:-3}
 NOPS=${NOPS:-3000}
 FNOPS=${FNOPS:-4000}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
@@ -39,8 +40,6 @@ for cfg in $A $B $C; do
   for l in $LIMS; do
     IFS=: read -r knob rule extra <<< "$l"
     [ "$cfg" = $C ] && [ "$knob" = trrd ] && continue
-    # at 533 Mbps tRAS binds only on rare row sequences (12 nCK against a 5 nCK tRCD + ...): this seed hits it (the knob's own plusargs come first, the first one wins)
-    [ "$cfg" = $C ] && [ "$knob" = tras ] && extra="${extra}+SEED=3"
     r=$rule; [ "$cfg" = $C ] && [ "$knob" = tmrd ] && r="tMRD,tMRW"
     FAULTS="$FAULTS
 short:$knob|$r|$cfg|$(echo "$extra" | tr '_' ' ')"
@@ -115,6 +114,15 @@ if [ "${SKIP_FAULTS:-0}" != 1 ]; then
     # the knob's own plusargs first: the first occurrence of a plusarg wins; low locality (6 rows) so that the row-miss limits bind
     echo "$d.f_$(fkey "$knob" "$extra") $d $extra +SEED=$((0x5eed % 1000 + nf)) +NOPS=$FNOPS +PHYUPD=0 +ROWS=6 +COLS=8 +MCFAULT=$knob" >> "$JL"
     nf=$((nf+1))
+  done <<< "$FAULTS"
+  # a Short fault must fire on EVERY seed (it is a property of the controller stimulus, not of the traffic): FSEEDS more seeds each, SEEDS for tRAS
+  while IFS='|' read -r knob rule cfg extra; do
+    case "$knob" in short:tccd) continue;; short:*) ;; *) continue;; esac
+    n=$FSEEDS; [ "$knob" = short:tras ] && n=$SEEDS
+    d=$(dir_of "$cfg")
+    for s in $(seq 1 "$n"); do
+      echo "$d.fs_$(fkey "$knob" "$extra")_s$s $d $extra +SEED=$s +NOPS=$FNOPS +PHYUPD=0 +ROWS=$((2 + s % 5)) +COLS=$((2 + s % 6)) +MCFAULT=$knob" >> "$JL"
+    done
   done <<< "$FAULTS"
   for cfg in $CASCADE_CFGS; do d=$(dir_of "$cfg"); echo "$d.f_cascade $d +SEED=77 +NOPS=$FNOPS +PHYUPD=0 +MCFAULT=short:tccd" >> "$JL"; done
   for cfg in $A $B $C; do
@@ -193,6 +201,21 @@ if [ "${SKIP_FAULTS:-0}" != 1 ]; then
       echo "fault $knob ($cfg $extra): FAILED: device rules [$got] want [$rule]; '$dv'; finished=$fin timeouts=$to (see $log)"; fail=1
     fi
   done <<< "$FAULTS"
+  # the multi-seed Short runs: every one caught by exactly its own rule
+  nfs=0; nfsok=0
+  while IFS='|' read -r knob rule cfg extra; do
+    case "$knob" in short:tccd) continue;; short:*) ;; *) continue;; esac
+    n=$FSEEDS; [ "$knob" = short:tras ] && n=$SEEDS
+    d=$(dir_of "$cfg")
+    for s in $(seq 1 "$n"); do
+      log=$d.fs_$(fkey "$knob" "$extra")_s$s.log; nfs=$((nfs+1))
+      got=$(dev_rules "$log"); dv=$(grep -m1 '^DFI VIOLATIONS:' "$log")
+      fin=$(grep -c '^LPDDR4MC-E2E:' "$log"); to=$(grep -c 'TIMEOUT' "$log")
+      if [ "$got" = "$rule" ] && [ "$dv" = "DFI VIOLATIONS: 0" ] && [ "$fin" = 1 ] && [ "$to" = 0 ]; then nfsok=$((nfsok+1))
+      else echo "fault $knob seed $s ($cfg $extra): FAILED: device rules [$got] want [$rule]; '$dv'; finished=$fin timeouts=$to (see $log)"; fail=1; fi
+    done
+  done <<< "$FAULTS"
+  echo "Short faults over seeds ($FSEEDS seeds each, tRAS $SEEDS): $nfsok/$nfs runs caught by exactly their own rule"
   # tCCD: one clock short overlaps two bursts on the data bus, so the strobe / data path rules fire too; pinned as the cascade it is
   for cfg in $CASCADE_CFGS; do
     d=$(dir_of "$cfg"); log=$d.f_cascade.log; got=$(dev_rules "$log"); nf=$((nf+1))

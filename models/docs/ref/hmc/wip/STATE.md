@@ -86,3 +86,11 @@ Env for this lane: HMC_TARGET_PREFIX=hmc3 OUT_ROOT=/mnt/bulk/carc-scratch-models
 - RESUME: the 118 rows left in tools/hmc/mutation-survivors.tsv (cube, addr, atomic, mem, crc). Same command: `ONLY="cube addr atomic mem crc" OUT_DIR=<scratch> WORKERS=8 tools/hmc/mutate.sh region` after copying tools/hmc/mutation-explained.tsv into OUT_DIR; add a new test binary to the stage-1 list in mutate.sh. Stage-1-only over-reports (a row killed only by the full suite shows as SURVIVED1): kill it by a test or give it a full-suite run before arguing it.
 - Harness for chk.rs tests: `Ck` in mut_region_c.rs drives Checker::beat directly with hand-built packets (train, link, tret, irtry); `Lb` drives beat_line with phy::Tx.
 - Trap: a command containing the letters "git" inside a word (e.g. "digit") is refused by the worktree guard; avoid such words in shell text.
+
+## hmcsurvD (2026-12-07): region survivors of cube, addr, atomic, mem, crc DONE; tools/hmc/mutation-survivors.tsv is EMPTY
+- crates/hmc/tests/mut_region_d.rs (34 tests; Tables 10/11 per address bit, CRC by GF(2) division, atomic known answers, cube timing / ERRSTAT / registers) + docs/ref/hmc/mutation-region-d.md (D1-D6) + 17 rows in mutation-explained.tsv. Full-suite re-run of the five files: 439 mutants, 395 killed, 27 compile-fail, 17 equivalent, 0 unexplained.
+- Whole-crate totals are in docs/ref/hmc/mutation-report.md section 3 (hooks 84, emit 217, region 2594 = 2419 killed + 49 compile-fail + 126 argued).
+- Trap: mutate.py builds DEBUG; a test that passes in --release can panic on overflow there (shift >= 32) and falsely kill every mutant of the file. Run a new test binary in debug once first.
+- Trap: the worktree guard refuses long shell commands containing certain words; write big files with the Write tool, not a heredoc.
+- RESUME / remaining from the bar list: items 4/7/8 of "Missing against the LANE-RULES bar" (link power states beyond pin timing, SV reference audit vs cmd tables, rev 1.1 E2E config). Nothing mutation-related is open.
+- hmcsurvD final-tree gates: cargo test --release -p hmc 264 passed (14 result lines, 0 failed); clippy -D warnings clean (hmc --all-targets, hmc-carc via --manifest-path); tools/hmc/run_all.sh 47 matched, 0 mismatched (seed 0); tools/hmc/sweep.sh 1 20 = 940 runs matched, 0 seeds with a mismatch.

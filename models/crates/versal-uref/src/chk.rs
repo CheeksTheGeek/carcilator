@@ -48,6 +48,8 @@ struct Rk {
     rep_held: bool,
     rep_int: bool,
     suppress_fall: bool,
+    /// A dropped request (UR-2, reported) may still be answered: that ack is not a UR-9 report.
+    excuse_ack: bool,
     cnt: u32,
     /// REFs owed for counts already reported missing (a late REF is the same fault, not UR-10).
     credit: u32,
@@ -197,6 +199,7 @@ impl Monitor {
                         k.suppress_fall = true;
                     }
                     k.rep_late = false;
+                    k.excuse_ack = false;
                     k.acked = k.ack && ack_n;
                     k.last_req = Some(t);
                     k.rep_int = false;
@@ -204,6 +207,7 @@ impl Monitor {
                 if !en_n && k.en {
                     if !k.acked && !ack_n {
                         self.report(Rule::DropEarly, t, ch, r);
+                        k.excuse_ack = true;
                     }
                     k.fall_t = Some(t);
                     k.rep_held = false;
@@ -211,7 +215,8 @@ impl Monitor {
                     k.await_avail = false;
                 }
                 if ack_n && !k.ack {
-                    if k.en || en_n {
+                    if k.en || en_n || k.excuse_ack {
+                        k.excuse_ack = false;
                         k.acked = true;
                         k.cnt += 1;
                         k.pend.push_back(t);

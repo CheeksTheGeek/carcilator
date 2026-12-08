@@ -110,3 +110,20 @@ crates/hmc/src/phy.rs:385:cmp:>->>=@385:29	P7 `run_len > 0` -> `>= 0`: a fresh l
 crates/hmc/src/phy.rs:405:lit:0->1@405:29	P8 for i in 0..n -> 1..n: bit i = 0 lands in hist bit n-1, which the left shift and mask(n) on line 411 drop at once.
 crates/hmc/src/phy.rs:409:lit:1->2@409:31	P9 `seen += 1` after the polarity is fixed: `seen < n` is never true again once seen >= n, so 0, 1 or 2 all behave the same.
 crates/hmc/src/phy.rs:409:lit:1->0@409:31	P9 `seen += 1` after the polarity is fixed: `seen < n` is never true again once seen >= n, so 0, 1 or 2 all behave the same.
+crates/hmc/src/cube.rs:67:lit:0->1@67:121	equivalent (D1): Cube::new initial cycle. cycle is read only in queue() (ready time = cycle + latency + vault%4) and in step() (ready when t <= cycle), both against the same counter, so an offset of the origin cancels; every response keeps its latency (cube_response_leaves_latency_plus_vault_mod_4_clocks_after_the_request measures it from the executed counter).
+crates/hmc/src/cube.rs:112:lit:1->2@112:121	equivalent (D5): the revision 1.1 ceiling of the command table. A revision 1.1 CMD is 6 bits (pkt.rs cmd()) and every command of since = 2 has a code of 0x40 or more (cube_command_table_invariants_behind_the_equivalence_arguments), so a ceiling of 2 admits no code a 1.1 packet can carry.
+crates/hmc/src/cube.rs:112:lit:2->3@112:132	equivalent (D5): the revision 2 ceiling; no command has since > 2 (same invariant test).
+crates/hmc/src/cube.rs:112:logic:&&->||@112:76	equivalent (D6): handle() is only reached from step() and execute_golden(), which both divert a response or a flow packet first; is_response / is_flow are exactly the other two Kinds (invariant test), so c.kind == Request holds for every packet that arrives.
+crates/hmc/src/cube.rs:170:lit:15->14@170:45	equivalent (D2): map.blocks(adrs & !15, 16)[0]; blocks() clears ADRS[3:0] again (base = adrs & !(b-1), off = adrs & (b-1) & !15), so !14 (which keeps ADRS[0]) gives the same block address. The neighbour mutant !16 is killed (cube_atomic_block_is_selected_by_adrs_4_and_up).
+crates/hmc/src/cube.rs:170:lit:16->17@170:49	equivalent (D2): blocks(.., 17) yields bytes / 16 = 1 block, the same as 16.
+crates/hmc/src/cube.rs:239:lit:16->17@239:37	equivalent (D3): the fallback of finish_atomic for an empty response data is never taken: every atomic with a read response sets 16 bytes (cube_every_read_response_atomic_returns_a_full_data_flit) and the poisoned path gives vec![0; 16] through unwrap_or_else.
+crates/hmc/src/cube.rs:239:lit:16->15@239:37	equivalent (D3): same unreachable fallback.
+crates/hmc/src/cube.rs:239:lit:0->1@239:34	equivalent (D3): same unreachable fallback.
+crates/hmc/src/addr.rs:125:lit:1->2@125:34	equivalent (D2): off = adrs & (b-1) & !15; (b-1) and (b-2) differ only in bit 0, which !15 clears.
+crates/hmc/src/addr.rs:126:lit:16->15@126:47	equivalent (D2): Vec::with_capacity hint (bytes / 16), no value.
+crates/hmc/src/addr.rs:126:lit:16->17@126:47	equivalent (D2): Vec::with_capacity hint, no value.
+crates/hmc/src/addr.rs:129:lit:1->2@129:36	equivalent (D2): off + 16 is a multiple of 16, so bit 0 is clear and (b-1) versus (b-2) mask the same value.
+crates/hmc/src/atomic.rs:29:lit:16->17@29:27	equivalent (D4): a payload buffer of 17 zero bytes; every reader uses bytes 0..16 only (u64_at at 0 and 8, u128_at of 16, pay[..16]), and the copy is cut at 16.
+crates/hmc/src/mem.rs:72:lit:0->1@72:47	equivalent (D4): checked_shl(start).unwrap_or(..) matters only for start >= 32, which cannot be encoded (the START field of Table 97 is 5 bits, mode_fields) and which already overflows the shift of the value in a debug build.
+crates/hmc/src/crc.rs:10:lit:0->1@10:17	equivalent (D4): the table array is fully overwritten by the loop (all 256 entries) before use; the initial value is never read.
+crates/hmc/src/crc.rs:11:lit:0->1@11:16	equivalent (D4): the loop would start at byte 1 and leave entry 0 at its initial 0, which is the CRC of byte 0 (c = 0 stays 0), so the table is the same.

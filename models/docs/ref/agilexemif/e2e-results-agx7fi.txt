@@ -1,0 +1,29 @@
+=================== agx7fi_ddr4
+check_ports agx7fi_ddr4: 96 ports compared, 0 differences
+check_guide FI DDR4: 96 ports read from the guide text, 0 differences (JSON and shell)
+ran 59 jobs
+clean: AGXREF: PASS (3025 checks, seed 1, 150 ops); AGX STATS: reads 141 writes 73 read beats checked 3025 allowed (directed) 0 cycles 8464
+resv: AGXREF: PASS (3675 checks, seed 3, 150 ops); AGX STATS: reads 156 writes 83 read beats checked 3675 allowed (directed) 0 cycles 9293
+clean_composed: AGXREF: PASS (2406 checks, seed 2, 75 ops)
+-- fault runs: the monitor must report exactly the rule
+fault D1 CalEarly: monitor AGX7FI-CAL-1; SV reference failed
+fault D2 CalBoth: monitor AGX7FI-CAL-2; SV reference failed
+fault D3 EarlyLate: monitor AGX7FI-EARLY-1; SV reference failed
+fault D4 ExtraValid: monitor AGX7FI-RVAL-1; SV reference failed
+fault D5 OrdSwap: monitor AGX7FI-ORD-1; SV reference failed
+fault D6 BeIgnored: monitor AGX7FI-BE-1; SV reference failed
+fault D7 DataFlip: monitor AGX7FI-DATA-1; SV reference failed
+fault D8 AddrRelatch: monitor AGX7FI-DATA-1; SV reference failed
+fault M1 HoldDrop: monitor AGX7FI-HOLD-1; SV reference passed
+fault M2 BcntZero: monitor AGX7FI-BCNT-1; SV reference passed
+fault M3 BothRw: monitor AGX7FI-RW-1; SV reference passed
+fault M4 ReadInWrite: monitor AGX7FI-WRB-1; SV reference passed
+fault M5 OddAddr: monitor AGX7FI-ALIGN-1; SV reference passed
+fault M6 PartialNoDm: monitor AGX7FI-DM-1; SV reference passed
+fault M7 BeGap: monitor AGX7FI-BEADJ-1; SV reference passed
+fault M8 BbtLong: monitor AGX7FI-BBT-1; SV reference passed
+fault runs: 16
+DataFlip sweep: 20 seeds, 0 wrong
+sweep: 20 seeds, 0 failed
+total runs: 59
+ALL PASS

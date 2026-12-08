@@ -1,0 +1,8 @@
+crates/agilex-emif/src/avl_front.rs:113:lit:0->1@113:147	crates/agilex-emif/src/avl_front.rs	113	lit	front	AvlFront { cfg, ops: VecDeque::new(), wcur: None, pend: VecDeque::new(), rq: Vec	0->1@113:147	SURVIVED1	
+crates/agilex-emif/src/avl_front.rs:113:lit:0->1@113:171	crates/agilex-emif/src/avl_front.rs	113	lit	front	AvlFront { cfg, ops: VecDeque::new(), wcur: None, pend: VecDeque::new(), rq: Vec	0->1@113:171	SURVIVED1	
+crates/agilex-emif/src/avl_chk.rs:251:lit:1->0@251:43	crates/agilex-emif/src/avl_chk.rs	251	lit	chk	for b in self.pend.iter().skip(1).filter(|b| b.cells.len() == n) {	1->0@251:43	SURVIVED1	
+crates/agilex-emif/src/avl_chk.rs:272:cmp:>->>=@272:24	crates/agilex-emif/src/avl_chk.rs	272	cmp	chk	if fits && d > 0 {	>->>=@272:24	SURVIVED1	
+crates/agilex-emif/src/avl_front.rs:131:lit:1->2@131:30	crates/agilex-emif/src/avl_front.rs	131	lit	front	self.reads += 1;	1->2@131:30	SURVIVED1	
+crates/agilex-emif/src/avl_front.rs:204:lit:0->1@204:25	crates/agilex-emif/src/avl_front.rs	204	lit	front	if self.nohold > 0 {	0->1@204:25	SURVIVED1	
+crates/agilex-emif/src/avl_front.rs:208:lit:1->2@208:72	crates/agilex-emif/src/avl_front.rs	208	lit	front	let complete = |n: usize, p: &VecDeque<Pend>| p.iter().take(n + 1).all(|x| x.dat	1->2@208:72	KILLED	ord_swap_counts_its_hold_from_the_clock_the_first_burst_is_whole
+crates/agilex-emif/src/avl_front.rs:208:lit:1->0@208:72	crates/agilex-emif/src/avl_front.rs	208	lit	front	let complete = |n: usize, p: &VecDeque<Pend>| p.iter().take(n + 1).all(|x| x.dat	1->0@208:72	KILLED	ord_swap_counts_its_hold_from_the_clock_the_first_burst_is_whole ord_swap_needs_both_bursts_whole_before_it_swaps

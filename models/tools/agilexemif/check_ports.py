@@ -17,19 +17,23 @@ sys.path.insert(0, HERE)
 import agx_widths as W  # noqa: E402
 
 CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5'),
-           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5'), 'agx5_lpddr4': ('agilex5', 'LPDDR4')}
-JSON = {'agilex5': 'agilex5-emif-ports.json', 'agilex7m': 'agilex7m-emif-ports.json'}
+           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5'), 'agx5_lpddr4': ('agilex5', 'LPDDR4'),
+           'agx7fi_ddr4': ('agilex7fi', 'DDR4')}
+JSON = {'agilex5': 'agilex5-emif-ports.json', 'agilex7m': 'agilex7m-emif-ports.json', 'agilex7fi': 'agilex7fi-emif-ports.json'}
 
 
 def expected(config):
     fam, mem = CONFIGS[config]
     J = json.load(open(os.path.join(HERE, '..', '..', 'docs', 'ref', 'memshell', JSON[fam])))['ports']
-    axi = W.axi(fam)
+    axi = W.axi(fam) if fam != 'agilex7fi' else {}
     e = {}
     for r in J:
         if r['memory'] != mem:
             continue
         n = r['port']
+        if fam == 'agilex7fi':
+            e[n] = (r['dir'], W.fi_width(n))
+            continue
         m = re.fullmatch(r's\d_axi4_(\w+)', n)
         w = None
         if m and m.group(1) in axi:
@@ -73,7 +77,7 @@ def check(path, config):
 
 if __name__ == '__main__':
     bad, n = check(sys.argv[1], sys.argv[2])
-    if n < 55:
+    if n < (96 if sys.argv[2] == 'agx7fi_ddr4' else 55):
         bad.append(f'only {n} ports compared')
     print(f'check_ports {sys.argv[2]}: {n} ports compared, {len(bad)} differences')
     for b in bad:

@@ -40,7 +40,54 @@ def guide_ports(mem):
     return rows
 
 
+FI_GUIDE = os.environ.get('AGX7FI_GUIDE', '/mnt/ssd/carc-models-specs/vendor-new/Agilex7-FI-Series-EMIF-IP-UG-683216.txt')
+FI_EXPECT = 96
+
+
+def guide_ports_fi():
+    """The Agilex 7 F/I-Series DDR4 ports from the text of UG-683216 section 4.1.1 ('Interfaces for DDR4', up to '4.1.2 ... QDR-IV', which repeats the amm_* names)."""
+    lines = open(FI_GUIDE).read().split('\n')
+    start = next(i for i, l in enumerate(lines) if re.match(r'^4\.1\.1\.\s+Intel Agilex 7 EMIF IP Interfaces for DDR4', l))
+    end = next(i for i, l in enumerate(lines) if i > start and re.match(r'^4\.1\.2\.\s', l))
+    rows = {}
+    for l in lines[start:end]:
+        m = re.match(r'^\s+([a-z][a-z0-9_]*)\s+(Input|Output|Inout|Bidir|Bidirectional)\b', l)
+        if m:
+            rows[m.group(1)] = 'inout' if m.group(2) in ("Bidir", "Bidirectional") else m.group(2).lower()
+    return rows
+
+
+def fi_main():
+    g = guide_ports_fi()
+    J = {r['port']: r['dir'] for r in json.load(open(os.path.join(HERE, '..', '..', 'docs', 'ref', 'memshell', 'agilex7fi-emif-ports.json')))['ports'] if r['memory'] == 'DDR4'}
+    bad = []
+    for n in sorted(set(g) | set(J)):
+        if n not in g:
+            bad.append(f'in the JSON, not in the guide text: {n}')
+        elif n not in J:
+            bad.append(f'in the guide text, not in the JSON: {n}')
+        elif g[n] != J[n]:
+            bad.append(f'{n}: guide {g[n]}, JSON {J[n]}')
+    if len(sys.argv) > 2:
+        sh = C.parse(sys.argv[2])
+        for p in sorted(set(g) | set(sh)):
+            if p not in sh:
+                bad.append(f'shell lacks {p}')
+            elif p not in g:
+                bad.append(f'shell has {p}, the guide text has not')
+            elif sh[p][0] != g[p]:
+                bad.append(f'{p}: shell {sh[p][0]}, guide {g[p]}')
+    if len(g) != FI_EXPECT:
+        bad.append(f'{len(g)} ports in the guide section, expected exactly {FI_EXPECT}')
+    print(f'check_guide FI DDR4: {len(g)} ports read from the guide text, {len(bad)} differences' + (' (JSON and shell)' if len(sys.argv) > 2 else ' (JSON)'))
+    for b in bad:
+        print('  ' + b)
+    sys.exit(1 if bad else 0)
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'FI':
+        fi_main()
     mem = sys.argv[1]
     g = guide_ports(mem)
     J = {r['port']: r['dir'] for r in json.load(open(os.path.join(HERE, '..', '..', 'docs', 'ref', 'memshell', 'agilex5-emif-ports.json')))['ports'] if r['memory'] == mem}

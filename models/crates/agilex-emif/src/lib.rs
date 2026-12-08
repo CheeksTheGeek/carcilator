@@ -7,6 +7,10 @@
 //! 8 or 9 byte lanes only, so the DDR4 channel here is x64 with a 64-byte word, and a 32-byte beat is one half of it (byte mask for the other half).
 //! DDR5 is x16: one BL16 burst is exactly one beat; the LPDDR5 backend (`back::Lpddr5Back`, `lpddr5-mc`, BG / 16B architectures) likewise (the LPDDR5 port-exact shells are not generated yet). ECC (the guides' mailbox ECC error buffer, x32+ECC) is not modelled.
 
+pub mod avl_bench;
+pub mod avl_chk;
+pub mod avl_front;
+pub mod avl_rules;
 pub mod back;
 pub mod bench;
 pub mod chk;

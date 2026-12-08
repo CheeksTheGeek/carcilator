@@ -34,3 +34,33 @@ MEM_W = {'DDR4': DDR4_MEM, 'DDR5': DDR5_MEM, 'LPDDR5': LPDDR5_MEM, 'LPDDR4': LPD
 # Ports the shell has that the guide's table does not list (name, dir, width): the DDR4 data mask / DBI pin, which the Agilex 5 table lacks, is needed to reach
 # the DRAM component models on the composed path.
 EXTRA = {('agilex5', 'DDR4'): [('mem_0_dm_dbi_n', 'inout', 8)]}
+
+# ---- Agilex 7 F-Series / I-Series (UG-683216, DDR4 section, Tables 14-38). The guide's tables give names and directions only. Widths here are "defined here" unless a
+# note cites the guide: the Avalon-MM user port is a 256-bit word port (x64 DQ = 64 x 4 bits per half-rate user clock; the guide supports 16/32/64-bit data widths, 'Data
+# width (without ECC)'), word addresses of 27 bits (4 GiB of 4 Gb x8 components / 32 bytes), amm_burstcount 7 bits (Table 9 'Burst adapter': burst lengths of 1-127),
+# amm_byteenable 32 (one per byte lane). Every other port: the width an interface of that kind has at half rate with two phases (AFI) or a minimal register interface
+# (MMR, calbus, HPS). FI_W is STRICT: gen_shell.py / check_ports.py fail on a port that has no entry here (no silent width 1).
+FI_W = {
+    'local_reset_req': 1, 'local_reset_done': 1, 'pll_ref_clk': 1, 'pll_locked': 1, 'ac_parity_err': 1, 'oct_rzqin': 1,
+    'mem_ck': 1, 'mem_ck_n': 1, 'mem_a': 17, 'mem_ba': 2, 'mem_bg': 2, 'mem_cke': 1, 'mem_cs_n': 1, 'mem_odt': 1, 'mem_reset_n': 1, 'mem_act_n': 1, 'mem_par': 1,
+    'mem_dq': 64, 'mem_dbi_n': 8, 'mem_dqs': 8, 'mem_dqs_n': 8, 'mem_alert_n': 1,
+    'local_cal_success': 1, 'local_cal_fail': 1, 'afi_reset_n': 1, 'afi_clk': 1, 'afi_half_clk': 1, 'afi_cal_success': 1, 'afi_cal_fail': 1, 'afi_cal_req': 1,
+    'afi_rlat': 6, 'afi_wlat': 6, 'afi_addr': 34, 'afi_ba': 4, 'afi_bg': 4, 'afi_cke': 2, 'afi_cs_n': 2, 'afi_odt': 2, 'afi_rst_n': 2, 'afi_act_n': 2, 'afi_par': 2,
+    'afi_dm_n': 32, 'afi_dqs_burst': 8, 'afi_wdata_valid': 8, 'afi_wdata': 256, 'afi_rdata_en_full': 4, 'afi_rdata': 256, 'afi_rdata_valid': 4, 'afi_rrank': 1, 'afi_wrank': 1,
+    'emif_usr_reset_n': 1, 'emif_usr_clk': 1,
+    'amm_ready': 1, 'amm_read': 1, 'amm_write': 1, 'amm_address': 27, 'amm_readdata': 256, 'amm_writedata': 256, 'amm_burstcount': 7, 'amm_byteenable': 32,
+    'amm_beginbursttransfer': 1, 'amm_readdatavalid': 1, 'amm_early_ready': 1,
+    'ctrl_auto_precharge_req': 1, 'ctrl_user_priority_hi': 1, 'ctrl_ecc_user_interrupt': 1, 'ctrl_ecc_readdataerror': 1, 'ctrl_ecc_sts_intr': 1, 'ctrl_ecc_sts_sbe_error': 1,
+    'ctrl_ecc_sts_dbe_error': 1, 'ctrl_ecc_sts_corr_dropped': 1, 'ctrl_ecc_sts_sbe_count': 8, 'ctrl_ecc_sts_dbe_count': 8, 'ctrl_ecc_sts_corr_dropped_count': 8,
+    'ctrl_ecc_sts_err_addr': 27, 'ctrl_ecc_sts_corr_dropped_addr': 27,
+    'mmr_slave_waitrequest': 1, 'mmr_slave_read': 1, 'mmr_slave_write': 1, 'mmr_slave_address': 10, 'mmr_slave_readdata': 32, 'mmr_slave_writedata': 32,
+    'mmr_slave_burstcount': 4, 'mmr_slave_beginbursttransfer': 1, 'mmr_slave_readdatavalid': 1,
+    'hps_to_emif': 1, 'emif_to_hps': 1, 'hps_to_emif_gp': 2, 'emif_to_hps_gp': 1,
+    'calbus_read': 1, 'calbus_write': 1, 'calbus_address': 20, 'calbus_wdata': 32, 'calbus_rdata': 32, 'calbus_seq_param_tbl': 32, 'calbus_clk': 1,
+}
+
+
+def fi_width(name):
+    if name not in FI_W:
+        raise SystemExit(f'agx_widths.FI_W has no width for Agilex 7 F/I-Series port `{name}`')
+    return FI_W[name]

@@ -39,7 +39,7 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 6. Mutation testing (tools/mutate/mutate.py over `chk.rs` and `front.rs`), an independent SV reference *controller*, a compliance-spec map: not done.
 7. Guide inconsistencies to confirm against a newer revision: M-Series `s0_axi4_aruser` printed `inout`; `arlen` text "0 and 128 255"; `awlock` "2-bit" with 'b0 / 'b1 values.
 
-## Agilex 7 F-Series / I-Series, DDR4 (lane agx7fi): item 1 DONE, item 2 (mutation) see below
+## Agilex 7 F-Series / I-Series, DDR4 (lane agx7fi): DONE (items 1 and 2)
 
 * Config `agx7fi_ddr4`: port-exact shell from the guide's DDR4 table (96 ports, UG-683216 Tables 14-38, `docs/ref/memshell/agilex7fi-emif-ports.json`), widths in `tools/agilexemif/agx_widths.py` `FI_W` (STRICT: an unlisted port is an error; the 256-bit word,
   27-bit word address, 7-bit burstcount are "defined here" from the guide's 64-bit DQ / "burst lengths 1-127" text). `check_ports.py` 96 ports 0 differences; `check_guide.py FI [shell]` re-reads the 96 ports (name + direction) from the guide TEXT (section 4.1.1 only,
@@ -53,6 +53,11 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 * E2E: `tools/agilexemif/run_all.sh <scratch> agx7fi_ddr4` (family token `F` in faults.txt, DataFlip index per config `DF`): foreign module `crates/ddr4-mig-carc/src/agilex_fi.rs` (`AgxFiDdr4Mc`, pins/monitor `crates/agilex-emif/carc_pins_avl.rs.inc`), `rtl/agilex_emif/agilex_fi_core.sv`,
   independent SV reference `rtl/agilex_emif/tb_agx7fi.sv`. 59 runs ALL PASS (clean fast + composed + no-data-mask, 16 fault runs each caught by exactly its rule, SV reference fails every shell fault and passes every master fault, DataFlip 20 seeds, 20-seed sweep):
   `docs/ref/agilexemif/e2e-results-agx7fi.txt`. Command: `SKIP_BUILD=1 CARC_TAG=<tag> POOL=2-9 JOBS=6 tools/agilexemif/run_all.sh <scratch> agx7fi_ddr4` after `CARC_TAG=<tag> CPUS=2-9 AGX_CARGO_TARGET=<dir> tools/agilexemif/build.sh agx7fi_ddr4 <scratch>/agx7fi_ddr4`.
+* Item 2, mutation of `avl_front.rs` + `avl_chk.rs` (8 workers, debug test passed first): 289 mutants, 275 killed, 8 compile failures, 6 survivors all with written equivalence arguments; report `docs/ref/agilexemif/mutation-report-agx7fi.md`,
+  rows `mutation-agx7fi-results/`. Tests added by it: `tests/fi_front.rs` (recording backend), bookkeeping / attribution tests in `tests/fi_rules.rs`.
+* Final gates (this tree): `cargo test --release -p agilex-emif` 115 passed / 0 failed (fi_rules 73 + fi_front 11 + fi_faults 5 + fi_clean 4 + the AXI / LPDDR suites), `cargo test -p agilex-emif` (debug) 115 / 0, `cargo clippy --release -p agilex-emif --all-targets -- -D warnings` clean
+  (ddr4-mig-carc is outside the workspace: it is compiled by the Carcilator builds, no clippy gate), `tools/agilexemif/run_all.sh` ALL EIGHT configs: 512 runs ALL PASS (`docs/ref/agilexemif/e2e-results-all8-agx7fi-lane.txt`).
+* RESUME (nothing is required; open items): QDR-IV on the F/I-Series (64-port table, Table 53 `ctrl_amm`, a separate memory: OUT OF SCOPE of this lane), ECC (`ctrl_ecc_*` Tables 32-34), `ctrl_mmr_slave` (Table 35), the AFI interface, a SystemVerilog reference *controller* (the SV reference is a checker TB), a compliance-spec map.
 * Not modelled on F/I (out of scope, listed so nobody assumes): QDR-IV (64-port table, Table 53 `ctrl_amm`: separate item), ECC (`ctrl_ecc_*` outputs tied 0; `amm_ready`... no ECC data path), `ctrl_mmr_slave` (outputs tied 0), AFI, calbus, HPS EMIF, `local_reset_req` only
   resets the controller (the guide's reset-sequence timing is not modelled), `ctrl_auto_precharge_req` / `ctrl_user_priority_hi` accepted with no effect, hard-controller reordering (the port shows command order), DDR4 channel is x64 as in the other shells.
 

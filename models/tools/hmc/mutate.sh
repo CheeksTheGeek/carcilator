@@ -115,7 +115,7 @@ region() {
     files+=("crates/hmc/src/$f.rs")
     regs+=(--region "crates/hmc/src/$f.rs:1-$n:$f")
   done
-  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=rules_phy,clean;link.rs=link_flit,rules_lk,rules_lk2;host.rs=mut_region_a;cmd.rs=mut_region_a;timing_gen.rs=mut_region_a"
+  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=mut_region_c,rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=mut_region_c,rules_phy,clean;pkt.rs=mut_region_c;link.rs=link_flit,rules_lk,rules_lk2;host.rs=mut_region_a;cmd.rs=mut_region_a;timing_gen.rs=mut_region_a"
 }
 
 case "$WHAT" in

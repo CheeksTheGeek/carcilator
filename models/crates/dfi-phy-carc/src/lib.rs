@@ -9,7 +9,7 @@
 //! PHY outputs that were on the wire during the same clock (the ones the previous evaluation set). The link it is configured with therefore carries
 //! `tphy_rdlat` plus one DFI clock (defined here: the registered output stage; docs/design/dfi.md).
 //!
-//! Parameters: `MEM` (0 DDR5, 1 LPDDR5, 2 LPDDR6; `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `TCK_PS` / `ORG` (LPDDR5: CK period, 0 = the PHY default of 1250 ps and the ratio's bank architecture; `GRADE` 5500 / 6400; `ORG` 1 BG, 2 16B, 3 8B), `DW` (bits of one data phase of
+//! Parameters: `MEM` (0 DDR5, 1 LPDDR5, 2 LPDDR6, 3 LPDDR4 (`RC` the ratio 1 / 2, `GRADE` the rate in Mbps, `DENSITY_GB`, `TCK_PS`; DFI 4.0 / 5.2); `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `TCK_PS` / `ORG` (LPDDR5: CK period, 0 = the PHY default of 1250 ps and the ratio's bank architecture; `GRADE` 5500 / 6400; `ORG` 1 BG, 2 16B, 3 8B), `DW` (bits of one data phase of
 //! `dfi_wrdata` / `dfi_rddata`: two beats of 16 bits for DDR5 = 32). Plusargs: `+DFIPHY_QUIET`, `+DFIPHY_STRICT` (the first DFI violation is fatal).
 //! Output lines: `DFIPHY VIOLATION [inst] <rule> ...`, `DFIPHY RULE-COUNT [inst] <rule>: n`, `DFIPHY DEVICE-VIOLATION [inst] ...`,
 //! `DFIPHY DEVICE-RULE-COUNT [inst] <rule>: n`, `DFIPHY STATS [inst] commands N writes N reads N`, `DFIPHY MR [inst] <n> = 0x..`, and from the last instance
@@ -19,6 +19,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use ddr5::{Config, Width};
 use dfi::{Checker, MAXP, McCycle};
 use dfi_phy::ddr5::Ddr5Phy;
+use dfi_phy::lpddr4::Lpddr4Phy;
 use dfi_phy::lpddr5::Lpddr5Phy;
 use dfi_phy::lpddr6::Lpddr6Phy;
 use dfi_phy::{DfiIn, DfiOut, DfiPhyModel};
@@ -35,6 +36,8 @@ const NP: usize = 4;
 /// Port indices of the DFI side.
 struct Ports {
     init_start: usize,
+    reset_n: usize,
+    cke: usize,
     cmd_ratio: usize,
     data_ratio: usize,
     cs: usize,
@@ -143,6 +146,13 @@ impl Foreign for DfiPhy {
                     Box::new(Lpddr5Phy::with_cfg(rc, rd, tck as u64, init.param_int("GRADE").unwrap_or(6400) as u32, org))
                 }
             }
+            3 => {
+                // LPDDR4 (DFI 4.0 / 5.2): `RC` is the frequency ratio (1 or 2, data = command), `GRADE` the data rate (Mbps), `DENSITY_GB`, `TCK_PS`
+                let (rate, den, tck) = (init.param_int("GRADE").unwrap_or(3200) as u32, init.param_int("DENSITY_GB").unwrap_or(8) as u32, init.param_int("TCK_PS").unwrap_or(625));
+                let mut cfg = lpddr4::Config::new(rate, den, 1, tck as i64).unwrap_or_else(|e| panic!("dfi_phy: {inst}: {e:?}"));
+                cfg.opts = lpddr4::Options { t_init1_ps: 50_000, t_init3_ps: 100_000, ..lpddr4::Options::default() };
+                Box::new(Lpddr4Phy::new(cfg, init.param_int("RC").unwrap_or(2) as usize))
+            }
             2 => Box::new(Lpddr6Phy::new(init.param_int("RC").unwrap_or(2) as usize, init.param_int("RD").unwrap_or(4) as usize)),
             m => panic!("dfi_phy: {inst}: MEM {m} unknown"),
         };
@@ -156,6 +166,8 @@ impl Foreign for DfiPhy {
             chk,
             p: Ports {
                 init_start: idx_in(init, "dfi_init_start"),
+                reset_n: idx_in(init, "dfi_reset_n"),
+                cke: idx_in(init, "dfi_cke"),
                 cmd_ratio: idx_in(init, "dfi_cmd_freq_ratio"),
                 data_ratio: idx_in(init, "dfi_data_freq_ratio"),
                 cs: idx_in(init, "dfi_cs"),
@@ -210,6 +222,8 @@ impl Foreign for DfiPhy {
         mc.cmd_freq_ratio = bits(io, p.cmd_ratio, 0, 3) as u8;
         mc.data_freq_ratio = bits(io, p.data_ratio, 0, 3) as u8;
         for q in 0..NP.min(MAXP) {
+            mc.reset_n[q] = bits(io, p.reset_n, q, 1) == 1;
+            mc.cke[q] = bits(io, p.cke, q, 1) == 1;
             mc.cmd[q].cs = bits(io, p.cs, 2 * q, 2) as u32;
             mc.cmd[q].cmdaddr = bits(io, p.cmdaddr, q * 14, 14) as u32;
             let d = &mut mc.data[q];

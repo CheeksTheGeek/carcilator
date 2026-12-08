@@ -1,18 +1,18 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4, DDR5 and LPDDR5) under Carcilator.
+# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4, DDR5, LPDDR5 and LPDDR4) under Carcilator.
 #   1. each generated shell's ports against the guide's port table, both directions (check_ports.py)
 #   2. build (tools/agilexemif/build.sh): shell + controller foreign core + DRAM models (DDR4) + tb_agilex.sv (the SV reference)
 #   3. clean runs (`AGXREF: PASS`, `AGX: PASS (0 violations)`, 0 MIG / DFI / device violations); a reserved-burst directed run
 #   4. fault runs (tools/agilexemif/faults.txt): the Rust port monitor must report EXACTLY the fault's rule id; a shell fault must also fail the SV reference
 #      (AGXREF: FAIL), a master fault must leave it passing (the shell does what it is defined to do on the illegal request)
 #   5. seed sweep: SEEDS seeds (default 20) of the clean run per configuration
-# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all six)
+# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all seven)
 # Env: POOL (taskset cpus, default 3-10), JOBS (default 6), SEEDS, NOPS (default 150), SKIP_BUILD=1 (reuse <scratch>/<config>: give the SAME scratch dir), CARC_TAG
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$(mkdir -p "$1" && cd "$1" && pwd); shift
-CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx5_lpddr5 agx7m_ddr4 agx7m_ddr5 agx7m_lpddr5"}
+CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx5_lpddr5 agx5_lpddr4 agx7m_ddr4 agx7m_ddr5 agx7m_lpddr5"}
 POOL=${POOL:-3-10}
 JOBS=${JOBS:-6}
 SEEDS=${SEEDS:-20}
@@ -28,6 +28,7 @@ for cfg in $CONFIGS; do
   case $cfg in *_ddr4) mem=4;; *) mem=5;; esac
   D=$S/$cfg; mkdir -p "$D"
   python3 -I "$HERE/tools/agilexemif/gen_shell.py" "$cfg" -o "$D/ports_check.sv" && python3 -I "$HERE/tools/agilexemif/check_ports.py" "$D/ports_check.sv" "$cfg" || fail=1
+  [ "$cfg" = agx5_lpddr4 ] && { python3 -I "$HERE/tools/agilexemif/check_guide.py" LPDDR4 "$D/ports_check.sv" || fail=1; }
   if [ "${SKIP_BUILD:-0}" != 1 ] || [ ! -x "$D/obj/Vtb" ]; then
     CARC_TAG=${CARC_TAG:-agilexemif} CPUS=${POOL%%-*} timeout 5400 "$HERE/tools/agilexemif/build.sh" "$cfg" "$D" > "$D.build.log" 2>&1 || { say "BUILD FAILED (see $D.build.log)"; fail=1; continue; }
   fi

@@ -157,3 +157,7 @@ crates/pcie-pipe-rev-carc/Cargo.toml
 crates/pcie-pipe-rev-carc/Cargo.lock
 crates/lpddr5-mc-carc/Cargo.toml
 crates/lpddr5-mc-carc/Cargo.lock
+crates/lpddr4-mc-carc/Cargo.toml
+crates/lpddr4-mc-carc/Cargo.lock
+crates/dfi-phy-carc/Cargo.toml
+crates/dfi-phy-carc/Cargo.lock

@@ -14,6 +14,8 @@ module dfi_phy #(
 ) (
   input clk,
   input dfi_init_start,
+  input [3:0] dfi_reset_n,   // LPDDR4 (MEM 3) only: dfi_reset_n_pN / dfi_cke_pN of DFI 4.0 / 5.2; left unconnected by the other memories
+  input [3:0] dfi_cke,
   input [2:0] dfi_cmd_freq_ratio,
   input [2:0] dfi_data_freq_ratio,
   input [7:0] dfi_cs,

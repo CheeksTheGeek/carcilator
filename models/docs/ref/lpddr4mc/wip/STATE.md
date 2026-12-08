@@ -32,17 +32,23 @@ Tests: `tests/traffic.rs` (device AND DFI clean, DFI command counts = controller
   one gate violation is both rules.
 * Controller model bug count: none found in `crates/lpddr4` (the checker flagged only my own shadow mistakes: chained write bursts must keep DQS driven, see `Link::drive_write`).
 
+* Carcilator E2E (lane lp4phy): `crates/lpddr4-mc-carc` (`Lpddr4McCore`, `AgxLpddr4Core`; Cargo.toml generated from Cargo.toml.in by build.sh, git-ignored), `rtl/lpddr4_mc/{lpddr4_mc_core,tb_lpddr4_mc}.sv` (independent xorshift generator + associative-array scoreboard),
+  `tools/lpddr4mc/{build.sh,run_all.sh}`; `dfi-phy-carc` / `dfi_phy.sv` gained MEM 3 (LPDDR4: `RC` ratio, `GRADE` = rate, `DENSITY_GB`, `TCK_PS`) and the `dfi_reset_n` / `dfi_cke` ports (unconnected, hence 0, for the other memories), `dfi_params lpddr4 <ratio> <tCK> <rate> <Gb>`.
+  Result (docs/ref/lpddr4mc/e2e-results.txt, `tools/lpddr4mc/run_all.sh <scratch>`, ~15 min): 9 configurations (the 7 speed classes at DFI 1:2, two at 1:1) x (REFab clean + REFpb clean + 20-seed sweep) = 18 clean + 180 sweep runs, all `LPDDR4MC-E2E: PASS`, 0 DFI / 0 device violations, bench writes / reads = the DFI checker's;
+  76 fault runs (53 `Short` runs: 18 limits on 3200 Mbps 8 Gb and on 4267 Mbps 8 Gb, 17 on 533 Mbps 1 Gb (no tRRD); 20 protocol runs: the 12 knobs on 3200 Mbps 8 Gb and actgap / refopen / rdclosed / refskip on the other two (chosen, the other eight were not run there); tCCD cascade on three) each reported by exactly its own device rule, DFI checker clean (tCCD: the data bus overlap rules too), 15 no-fault controls silent.
+  Not separable (as in the unit tests): tRC, tFAW (implied), tRRD at 533 (= the four cycles of an ACT). tRAS at 533 binds only on rare row sequences: its fault run uses +SEED=3 (seeds 1, 2, 4, 5, 6 report nothing, seed 3 and, at ROWS=3, seed 5 hit).
+* Agilex 5 LPDDR4 shell (lane lp4phy): `agx5_lpddr4` (238 ports, four AXI channels, one controller + `dfi_phy` MEM 3 per channel, only s0 driven; LPDDR4-3200 8 Gb at DFI 1:2). `check_ports.py` 0 differences, and `tools/agilexemif/check_guide.py LPDDR4 [shell.sv]` re-derives the 238 ports (names, directions) straight from the guide's text
+  (Tables 70 to 100 of UG-817467), independent of docs/ref/memshell/*.json and of the generator: 0 differences against the JSON and the shell. `Lpddr4DfiBack` (agilex-emif) is the DFI-port form of `Lpddr4Back` (shared request queue `L4Queue`).
+  E2E (docs/ref/agilexemif/e2e-results-lp4phy.txt): see the agilexemif STATE.
+
 ## Remaining (resume here)
 
-1. Carcilator E2E for the controller and the Agilex 5 LPDDR4 shell: `crates/lpddr4-mc-carc` (foreign module, `Send`), `rtl/lpddr4_mc/{lpddr4_mc_core,tb_lpddr4_mc}.sv` (an independent
-   xorshift generator + associative-array scoreboard; the pins of `Link` become module ports and the device model a second foreign module), `tools/lpddr4mc/{build.sh,run_all.sh}`,
-   mirroring `tools/lpddr5mc` (see docs/ref/lpddr5mc/wip/STATE.md). Then the port-exact Agilex 5 LPDDR4 shell (the LPDDR4 section of the Agilex 5 EMIF guide: 238 ports) in
-   `tools/agilexemif/gen_shell.py` + `agx_widths.py` + `check_ports.py` (new config `agx5_lpddr4`, `crates/lpddr4-mc-carc/src/agilex.rs` `AgxLpddr4Core`, build.sh LPDDR4 branch), as for
-   `agx5_lpddr5` (docs/ref/agilexemif/wip/STATE.md).
-2. Controller features not implemented: BL32, MWR / partial writes (the Agilex backend does read-modify-write), MRR / MR4 temperature refresh multiplier, periodic ZQ calibration, self refresh,
+0. KNOWN DEFECT of `Lpddr4Mc::step_dfi` (PHY initiated update): while `dfi_phyupd_req` / the acknowledge is up the scheduler is not stepped, so its clock (refresh debt, tREFI) falls behind real time by the length of every update; the device counts real time. Bounded per update by `tphyupd_resp`, unbounded over many updates, and no run is long enough to show it (the update tests request 6 updates, the E2E 3000 clocks apart at most). Fix: keep stepping the controller's clock (a no-issue step) while blocked. Do it with a rerun of both gates.
+
+1. Controller features not implemented: BL32, MWR / partial writes (the Agilex backend does read-modify-write), MRR / MR4 temperature refresh multiplier, periodic ZQ calibration, self refresh,
    power down, CKE low, frequency set point switching, command bus / write leveling / read training, RFM, DQS oscillator, two channels (the device crate supports two), byte mode (x8),
    read / write DBI, ODT, data bus inversion, PPR, tRAS(max) forced close (the idle close at `close_after` cycles keeps rows far below it).
-3. Mutation testing of `ctrl.rs` (tools/mutate/mutate.py), an SV reference controller (`rtl/lpddr4mc_ref*`), a rule-ID table per scheduler constraint with clause citations, version
+2. Mutation testing of `ctrl.rs` (tools/mutate/mutate.py), an SV reference controller (`rtl/lpddr4mc_ref*`), a rule-ID table per scheduler constraint with clause citations, version
    history, `docs/design/lpddr4-mc.md`.
 
 Commands (from `models/`): `export CARGO_TARGET_DIR=/mnt/bulk/carc-target/agx-lp4 TMPDIR=/mnt/bulk/carc-scratch-models/agx-lp4/tmp; taskset -c 1-15,17-31 prlimit --as=$((16*1024*1024*1024)) -- timeout 1500 cargo test --release -p lpddr4-mc -p agilex-emif`;

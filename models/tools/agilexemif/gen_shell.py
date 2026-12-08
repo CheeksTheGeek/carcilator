@@ -3,7 +3,7 @@
 (docs/ref/memshell/agilex5-emif-ports.json, agilex7m-emif-ports.json: Tables 37-46 of UG-817467, Tables 26-35 of UG-772538).
 
 Usage: gen_shell.py <config> [--name agilex_emif_0] [-o out.sv]
-  agx5_ddr4  agx5_ddr5  agx7m_ddr4  agx7m_ddr5
+  agx5_ddr4  agx5_ddr5  agx5_lpddr5  agx5_lpddr4  agx7m_ddr4  agx7m_ddr5  agx7m_lpddr5
 Every port of the guide's DDR4 / DDR5 section of the family is a port of the shell (names, directions); widths: agx_widths.py (the guide's text where it has one, else defined
 here). The shell has, beyond the guide: `mem_0_dm_dbi_n` on agx5_ddr4 (agx_widths.EXTRA). An unknown config is an error.
 Inside: crates/agilex-emif through rtl/agilex_emif/agilex_cores.sv. DDR4: DFI 4.0 at 1:4 and the PHY shell ddr4_dfi_phy of rtl/ddr4_mig (the DRAM pins go to ddr4_comp
@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 import agx_widths as W  # noqa: E402
 
 CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5'),
-           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5')}
+           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5'), 'agx5_lpddr4': ('agilex5', 'LPDDR4')}
 JSON = {'agilex5': 'agilex5-emif-ports.json', 'agilex7m': 'agilex7m-emif-ports.json'}
 DFI = ('.dfi_address, .dfi_bank, .dfi_bg, .dfi_act_n, .dfi_cs_n, .dfi_cke, .dfi_odt, .dfi_reset_n, .dfi_cid, .dfi_parity_in,\n'
        '    .dfi_dram_clk_disable, .dfi_wrdata_en, .dfi_wrdata_cs_n, .dfi_wrdata, .dfi_wrdata_mask, .dfi_rddata_en, .dfi_rddata_cs_n,\n'
@@ -152,7 +152,8 @@ def gen(cfg, name):
         P(f'    .ddr4_act_n({pre}act_n), .ddr4_adr({pre}a), .ddr4_bg(bg_w), .ddr4_ba({pre}ba), .ddr4_odt({pre}odt),')
         P(f'    .ddr4_dq({pre}dq), .ddr4_dqs_t({pre}dqs_t), .ddr4_dqs_c({pre}dqs_c), .ddr4_dm_dbi_n({dm}));')
     else:
-        lp = mem == 'LPDDR5'
+        l4 = mem == 'LPDDR4'
+        lp = mem in ('LPDDR5', 'LPDDR4')
         nch = (4 if lp else 2) if fam == 'agilex5' else 1
         P('`include "dfi_params.svh"')
         P('  logic clk = 0;')
@@ -161,6 +162,23 @@ def gen(cfg, name):
         P('  wire rst_w = ~core_init_n;')
         for ch in range(nch):
             decls(ch)
+            if l4:
+                P(f'  wire init_start{ch}, phyupd_ack{ch}, init_complete{ch}, phyupd_req{ch};')
+                P(f'  wire [2:0] cmd_ratio{ch}, data_ratio{ch}; wire [3:0] reset_n{ch}, cke{ch};')
+                P(f'  wire [7:0] cs{ch}, wrdata_cs{ch}, rddata_cs{ch}; wire [55:0] cmdaddr{ch}; wire [3:0] wrdata_en{ch}, rddata_en{ch}, rddata_valid{ch};')
+                P(f'  wire [127:0] wrdata{ch}, rddata{ch};')
+                sfx = str(ch)
+                dfi = ', '.join(f'.{p}({q}{sfx})' for p, q in [('dfi_init_start', 'init_start'), ('dfi_reset_n', 'reset_n'), ('dfi_cke', 'cke'), ('dfi_cmd_freq_ratio', 'cmd_ratio'),
+                                                                  ('dfi_data_freq_ratio', 'data_ratio'), ('dfi_cs', 'cs'), ('dfi_cmdaddr', 'cmdaddr'), ('dfi_wrdata_en', 'wrdata_en'),
+                                                                  ('dfi_wrdata_cs', 'wrdata_cs'), ('dfi_rddata_en', 'rddata_en'), ('dfi_rddata_cs', 'rddata_cs'), ('dfi_wrdata', 'wrdata'),
+                                                                  ('dfi_phyupd_ack', 'phyupd_ack'), ('dfi_init_complete', 'init_complete'), ('dfi_rddata_valid', 'rddata_valid'),
+                                                                  ('dfi_rddata', 'rddata'), ('dfi_phyupd_req', 'phyupd_req')])
+                P(f'  agilex_lpddr4_mc #(.RATE(P_GRADE), .DENSITY(P_DENSITY), .TCK_PS(P_TCK_PS), .R(P_CMD_PH), .DW(32), .FAMILY({fnum}), .NARROW(NARROW), .DFI_PS(P_TCK_PS * P_CMD_PH)) mc{ch} (')
+                P(f'    .clk(clk), .cal(cal_w[{ch}]), .mc_init_done(),')
+                P('    ' + axi_conn(ch) + ',')
+                P('    ' + dfi + ');')
+                P(f'  dfi_phy #(.MEM(3), .RC(P_CMD_PH), .RD(P_DATA_PH), .TCK_PS(P_TCK_PS), .GRADE(P_GRADE), .DENSITY_GB(P_DENSITY), .DW(32)) phy{ch} (.clk(clk), {dfi}, .x_phyupd_go(1\'b0));')
+                continue
             P(f'  wire init_start{ch}, ctrlupd_req{ch}, phyupd_ack{ch}, lp_ctrl_req{ch}, lp_data_req{ch}, init_complete{ch}, ctrlupd_ack{ch}, phyupd_req{ch}, lp_ctrl_ack{ch}, lp_data_ack{ch};')
             P(f'  wire [2:0] cmd_ratio{ch}, data_ratio{ch}; wire [4:0] lp_ctrl_wakeup{ch}, lp_data_wakeup{ch};')
             P(f'  wire [7:0] cs{ch}, wrdata_cs{ch}, rddata_cs{ch}, wck_cs{ch}, wck_toggle{ch}; wire [55:0] cmdaddr{ch}; wire [3:0] wrdata_en{ch}, rddata_en{ch}, wck_en{ch}, rddata_valid{ch};')

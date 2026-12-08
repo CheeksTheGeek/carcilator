@@ -26,7 +26,10 @@ DDR5_MEM = {'cs_n': 1, 'ca': 7, 'dq': 16, 'dqs_t': 2, 'dqs_c': 2, 'alert_n': 1, 
 # LPDDR5: one x16 channel per memory port (mem_N_* on Agilex 5, four channels; mem_* on the M-Series, one): CA 7 (JESD209-5C), DQ 16, two bytes so two RDQS / DMI / WCK
 # pairs, one CK pair, one chip select (the guides' tables give names only: defined here). The device model sits behind the DFI inside the PHY module.
 LPDDR5_MEM = {'cs': 1, 'ca': 7, 'dq': 16, 'rdqs_t': 2, 'rdqs_c': 2, 'dmi': 2, 'wck_t': 2, 'wck_c': 2, 'ck_t': 1, 'ck_c': 1, 'reset_n': 1}
-MEM_W = {'DDR4': DDR4_MEM, 'DDR5': DDR5_MEM, 'LPDDR5': LPDDR5_MEM}
+# LPDDR4 (Agilex 5 only, four x16 channels, mem_N_*): CA 6 (SDR CA bus, JESD209-4E), CKE per channel (the guide lists mem_N_cke), DQ 16, two bytes so two DQS / DMI pairs, one CK pair,
+# one chip select (the guides' tables give names only: defined here). The device model sits behind the DFI inside the PHY module.
+LPDDR4_MEM = {'cs': 1, 'ca': 6, 'cke': 1, 'dq': 16, 'dqs_t': 2, 'dqs_c': 2, 'dmi': 2, 'ck_t': 1, 'ck_c': 1, 'reset_n': 1}
+MEM_W = {'DDR4': DDR4_MEM, 'DDR5': DDR5_MEM, 'LPDDR5': LPDDR5_MEM, 'LPDDR4': LPDDR4_MEM}
 
 # Ports the shell has that the guide's table does not list (name, dir, width): the DDR4 data mask / DBI pin, which the Agilex 5 table lacks, is needed to reach
 # the DRAM component models on the composed path.

@@ -8,7 +8,7 @@ use ddr4_dfi::{CtlCycle, PhyCycle};
 use ddr4_mig::app::{AppIn, CMD_READ, CMD_WRITE, WORD};
 use ddr4_mig::Controller;
 use ddr5_mc::{AddrMap, Ddr5Mc, Request};
-use lpddr4_mc::{AddrMap as L4AddrMap, Link as L4Link, Request as L4Request};
+use lpddr4_mc::{AddrMap as L4AddrMap, Link as L4Link, Lpddr4Mc, Request as L4Request};
 use lpddr5_mc::{AddrMap as LAddrMap, Lpddr5Mc, Request as LRequest};
 use dfi_phy::{DfiIn, DfiOut};
 use std::collections::{HashMap, VecDeque};
@@ -416,11 +416,9 @@ enum L4Rmw {
     Wait(u32, BeatOp),
 }
 
-/// The LPDDR4 backend (`lpddr4-mc`, one x16 channel, BL16): one 32-byte beat is one BL16 burst. The controller runs on the DFI LPDDR4 PHY of `crates/dfi-phy`
-/// ([`lpddr4_mc::Link`]: controller, PHY with the device model and its checker, DFI checker) at the 1:1 ratio, one `tick` = one DFI clock = one CK cycle. A write with partial strobes is a read-modify-write
-/// (the controller has no byte mask: MWR is not used), a refused request is retried the next clock, and read responses are released in issue order.
-pub struct Lpddr4Back {
-    pub link: L4Link,
+/// The request side of the LPDDR4 backends: one 32-byte beat is one BL16 burst. A write with partial strobes is a read-modify-write (the controller has no byte
+/// mask: MWR is not used), a refused request is retried the next clock, and read responses are released in issue order.
+struct L4Queue {
     map: L4AddrMap,
     ops: VecDeque<BeatOp>,
     pending: Option<L4Request>,
@@ -431,10 +429,9 @@ pub struct Lpddr4Back {
     rmw: L4Rmw,
 }
 
-impl Lpddr4Back {
-    pub fn new(link: L4Link) -> Lpddr4Back {
-        let map = L4AddrMap::new(&link.mc.p);
-        Lpddr4Back { link, map, ops: VecDeque::new(), pending: None, next_tag: 1, issue: VecDeque::new(), done: HashMap::new(), out: VecDeque::new(), rmw: L4Rmw::None }
+impl L4Queue {
+    fn new(mc: &Lpddr4Mc) -> L4Queue {
+        L4Queue { map: L4AddrMap::new(&mc.p), ops: VecDeque::new(), pending: None, next_tag: 1, issue: VecDeque::new(), done: HashMap::new(), out: VecDeque::new(), rmw: L4Rmw::None }
     }
 
     fn request(&mut self, write: bool, beat: u64, data: &[u8; BEAT]) -> L4Request {
@@ -444,8 +441,8 @@ impl Lpddr4Back {
         L4Request { id, write, bank, row, col, data: to_words(data) }
     }
 
-    /// One CK cycle.
-    pub fn tick(&mut self) {
+    /// Before the controller's clock: pick the next request (or the write half of a read-modify-write) and offer it.
+    fn pre(&mut self, mc: &mut Lpddr4Mc) {
         if self.pending.is_none() {
             match std::mem::replace(&mut self.rmw, L4Rmw::None) {
                 L4Rmw::Wait(tag, op) => {
@@ -481,13 +478,16 @@ impl Lpddr4Back {
             }
         }
         if let Some(r) = self.pending
-            && self.link.mc.init_done
-            && self.link.mc.push(r)
+            && mc.init_done
+            && mc.push(r)
         {
             self.pending = None;
         }
-        self.link.tick();
-        while let Some(r) = self.link.mc.pop_response() {
+    }
+
+    /// After the controller's clock: collect the responses, release the reads in issue order.
+    fn post(&mut self, mc: &mut Lpddr4Mc) {
+        while let Some(r) = mc.pop_response() {
             if !r.write {
                 self.done.insert(r.id, to_bytes(&r.data));
             }
@@ -503,17 +503,74 @@ impl Lpddr4Back {
     }
 }
 
+/// The LPDDR4 backend (`lpddr4-mc`, one x16 channel, BL16) in its own closed loop: the controller runs on the DFI LPDDR4 PHY of `crates/dfi-phy`
+/// ([`lpddr4_mc::Link`]: controller, PHY with the device model and its checker, DFI checker) at the 1:1 ratio, one `tick` = one DFI clock = one CK cycle.
+pub struct Lpddr4Back {
+    pub link: L4Link,
+    q: L4Queue,
+}
+
+impl Lpddr4Back {
+    pub fn new(link: L4Link) -> Lpddr4Back {
+        let q = L4Queue::new(&link.mc);
+        Lpddr4Back { link, q }
+    }
+
+    /// One CK cycle.
+    pub fn tick(&mut self) {
+        self.q.pre(&mut self.link.mc);
+        self.link.tick();
+        self.q.post(&mut self.link.mc);
+    }
+}
+
 impl Backend for Lpddr4Back {
     fn cal(&self) -> bool {
         self.link.mc.init_done
     }
     fn can_push(&self) -> bool {
-        self.ops.len() < 4
+        self.q.ops.len() < 4
     }
     fn push(&mut self, op: BeatOp) {
-        self.ops.push_back(op);
+        self.q.ops.push_back(op);
     }
     fn pop(&mut self) -> Option<[u8; BEAT]> {
-        self.out.pop_front()
+        self.q.out.pop_front()
+    }
+}
+
+/// The same backend with the DFI as ports (the Carcilator foreign core of `crates/lpddr4-mc-carc`): the controller steps on the PHY outputs it is given.
+pub struct Lpddr4DfiBack {
+    pub mc: Lpddr4Mc,
+    q: L4Queue,
+}
+
+impl Lpddr4DfiBack {
+    pub fn new(mc: Lpddr4Mc) -> Lpddr4DfiBack {
+        let q = L4Queue::new(&mc);
+        Lpddr4DfiBack { mc, q }
+    }
+
+    /// One DFI clock.
+    pub fn tick(&mut self, phy: &DfiOut) -> DfiIn {
+        self.q.pre(&mut self.mc);
+        let d = self.mc.step_dfi(phy);
+        self.q.post(&mut self.mc);
+        d
+    }
+}
+
+impl Backend for Lpddr4DfiBack {
+    fn cal(&self) -> bool {
+        self.mc.init_done
+    }
+    fn can_push(&self) -> bool {
+        self.q.ops.len() < 4
+    }
+    fn push(&mut self, op: BeatOp) {
+        self.q.ops.push_back(op);
+    }
+    fn pop(&mut self) -> Option<[u8; BEAT]> {
+        self.q.out.pop_front()
     }
 }

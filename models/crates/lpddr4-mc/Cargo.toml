@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "lpddr4-mc"
+description = "LPDDR4 (JESD209-4) memory controller core: command scheduler, refresh manager, initialization, data paths, a pin-level link to the device model and controller-side fault knobs"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+lpddr4 = { path = "../lpddr4" }

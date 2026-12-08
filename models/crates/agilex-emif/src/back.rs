@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The word backends behind the front end: 32-byte beats in, 32-byte beats out (reads come back in the order they were pushed).
-//! `MemBack` (a flat memory, for the fast tests), `Ddr4Back` (the MIG-shaped controller of `ddr4-mig`), `Ddr5Back` (`ddr5-mc`).
+//! `MemBack` (a flat memory, for the fast tests), `Ddr4Back` (the MIG-shaped controller of `ddr4-mig`), `Ddr5Back` (`ddr5-mc`), `Lpddr5Back` (`lpddr5-mc`) and
+//! `Lpddr4Back` (`lpddr4-mc` on its pin level link).
 
 use crate::BEAT;
 use ddr4_dfi::{CtlCycle, PhyCycle};
 use ddr4_mig::app::{AppIn, CMD_READ, CMD_WRITE, WORD};
 use ddr4_mig::Controller;
 use ddr5_mc::{AddrMap, Ddr5Mc, Request};
+use lpddr4_mc::{AddrMap as L4AddrMap, Link as L4Link, Request as L4Request};
 use lpddr5_mc::{AddrMap as LAddrMap, Lpddr5Mc, Request as LRequest};
 use dfi_phy::{DfiIn, DfiOut};
 use std::collections::{HashMap, VecDeque};
@@ -397,6 +399,113 @@ impl Lpddr5Back {
 impl Backend for Lpddr5Back {
     fn cal(&self) -> bool {
         self.mc.init_done
+    }
+    fn can_push(&self) -> bool {
+        self.ops.len() < 4
+    }
+    fn push(&mut self, op: BeatOp) {
+        self.ops.push_back(op);
+    }
+    fn pop(&mut self) -> Option<[u8; BEAT]> {
+        self.out.pop_front()
+    }
+}
+
+enum L4Rmw {
+    None,
+    Wait(u32, BeatOp),
+}
+
+/// The LPDDR4 backend (`lpddr4-mc`, one x16 channel, BL16): one 32-byte beat is one BL16 burst. There is no DFI LPDDR4 PHY, so the controller runs on its pin level
+/// link ([`lpddr4_mc::Link`]: controller, ideal pin driver, device model with its checker), one `tick` = one CK cycle. A write with partial strobes is a read-modify-write
+/// (the controller has no byte mask: MWR is not used), a refused request is retried the next clock, and read responses are released in issue order.
+pub struct Lpddr4Back {
+    pub link: L4Link,
+    map: L4AddrMap,
+    ops: VecDeque<BeatOp>,
+    pending: Option<L4Request>,
+    next_tag: u32,
+    issue: VecDeque<u32>,
+    done: HashMap<u32, [u8; BEAT]>,
+    out: VecDeque<[u8; BEAT]>,
+    rmw: L4Rmw,
+}
+
+impl Lpddr4Back {
+    pub fn new(link: L4Link) -> Lpddr4Back {
+        let map = L4AddrMap::new(&link.mc.p);
+        Lpddr4Back { link, map, ops: VecDeque::new(), pending: None, next_tag: 1, issue: VecDeque::new(), done: HashMap::new(), out: VecDeque::new(), rmw: L4Rmw::None }
+    }
+
+    fn request(&mut self, write: bool, beat: u64, data: &[u8; BEAT]) -> L4Request {
+        let (bank, row, col) = self.map.decode(beat);
+        let id = self.next_tag;
+        self.next_tag += 1;
+        L4Request { id, write, bank, row, col, data: to_words(data) }
+    }
+
+    /// One CK cycle.
+    pub fn tick(&mut self) {
+        if self.pending.is_none() {
+            match std::mem::replace(&mut self.rmw, L4Rmw::None) {
+                L4Rmw::Wait(tag, op) => {
+                    if let Some(old) = self.done.remove(&tag) {
+                        let mut m = old;
+                        for (l, x) in m.iter_mut().enumerate() {
+                            if op.strb >> l & 1 == 1 {
+                                *x = op.data[l];
+                            }
+                        }
+                        let r = self.request(true, op.beat, &m);
+                        self.pending = Some(r);
+                    } else {
+                        self.rmw = L4Rmw::Wait(tag, op);
+                    }
+                }
+                L4Rmw::None => {
+                    if let Some(op) = self.ops.pop_front() {
+                        if op.write && op.strb != u32::MAX {
+                            let r = self.request(false, op.beat, &[0; BEAT]);
+                            let tag = r.id;
+                            self.pending = Some(r);
+                            self.rmw = L4Rmw::Wait(tag, op);
+                        } else {
+                            let r = self.request(op.write, op.beat, &op.data);
+                            if !op.write {
+                                self.issue.push_back(r.id);
+                            }
+                            self.pending = Some(r);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(r) = self.pending
+            && self.link.mc.init_done
+            && self.link.mc.push(r)
+        {
+            self.pending = None;
+        }
+        self.link.tick();
+        while let Some(r) = self.link.mc.pop_response() {
+            if !r.write {
+                self.done.insert(r.id, to_bytes(&r.data));
+            }
+        }
+        while let Some(&tag) = self.issue.front() {
+            if let Some(b) = self.done.remove(&tag) {
+                self.issue.pop_front();
+                self.out.push_back(b);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+impl Backend for Lpddr4Back {
+    fn cal(&self) -> bool {
+        self.link.mc.init_done
     }
     fn can_push(&self) -> bool {
         self.ops.len() < 4

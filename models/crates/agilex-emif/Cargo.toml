@@ -15,5 +15,7 @@ ddr5 = { path = "../ddr5" }
 ddr5-mc = { path = "../ddr5-mc" }
 dfi = { path = "../dfi" }
 dfi-phy = { path = "../dfi-phy" }
+lpddr4 = { path = "../lpddr4" }
+lpddr4-mc = { path = "../lpddr4-mc" }
 lpddr5 = { path = "../lpddr5" }
 lpddr5-mc = { path = "../lpddr5-mc" }

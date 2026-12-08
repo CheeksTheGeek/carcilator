@@ -16,11 +16,19 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 
 * LPDDR5 (lane lpddr5e2e): `agx5_lpddr5` (242 ports, four AXI channels s0..s3, one LPDDR5 controller + `dfi_phy` MEM 1 per channel; only s0 is driven) and `agx7m_lpddr5` (77 ports); `check_ports.py`: 0 differences for all six configs; widths of the LPDDR5 `mem_*` pins in agx_widths.py (`LPDDR5_MEM`, defined here);
   `crates/lpddr5-mc-carc/src/agilex.rs` (`AgxLpddr5Core`), `rtl/agilex_emif/agilex_lpddr5_core.sv`, `tools/agilexemif/build.sh` LPDDR5 branch (agx5: BG 1:4 6400 Mbps, agx7m: 16B 1:2). E2E: 89 runs, ALL PASS (clean, reserved-burst, 20-seed sweeps, 22 / 23 fault runs each caught by exactly their rule, 0 DFI / device violations), docs/ref/agilexemif/e2e-results.txt.
-  Trap: D13 DataFlip can also hit AGX-STRB-1 when the flipped lane value equals the value a masked write would have stored (the monitor attributes by value): seed 1 collides on agx5_lpddr5 and seed 2 on agx7m_lpddr5, so faults.txt gives `agx5_lpddr5:+SEED=2` (per-configuration plusargs `<config>:<plusarg>`).
+  Attribution trap (FIXED in lane agx-lp4): D13 DataFlip used to also fire STRB-1 / ORD-1 when the flipped lane value equalled what a masked write (or another same-ID burst) would have stored, because the monitor
+  attributed a mismatch by VALUE. `chk.rs` now treats every hypothesis (strobe ignored, reserved / failed-exclusive write executed, reorder, FIXED / WRAP as INCR) as a statement about the WHOLE beat: it must fit every lane the transfer
+  reads, and it is firm only when it explains at least two differing lanes (a single corrupted lane cannot be that). A one-lane explanation is reported as DATA-1 and re-attributed to the rule only once that rule is proven by a firm
+  report elsewhere in the run (`Monitor::proven` / `ambig`; truly indistinguishable single-lane runs stay DATA-1). The per-configuration seed pin (`agx5_lpddr5:+SEED=2`) and the `<config>:<plusarg>` syntax of faults.txt / run_all.sh are gone;
+  run_all.sh runs DataFlip at every seed of the sweep (`fD13s<seed>`, checked `DataFlip sweep: 20 seeds, 0 wrong`). Rust: `rules.rs` `single_lane_coincidence_is_not_a_strobe_violation`,
+  `single_lane_coincidence_with_a_reorder_is_not_ord`, `faults.rs` `data_flip_is_data_at_every_seed` (2 families x 20 seeds).
+
+* LPDDR4 backend (lane agx-lp4): `back::Lpddr4Back` over `crates/lpddr4-mc` (x16, LPDDR4-3200 8 Gb; one 32-byte beat = one BL16 burst; RMW for partial strobes), `bench::run_lpddr4(_h)`, `tests/lpddr4.rs` (clean 2 families x 3 seeds,
+  26 shell faults + 16 master faults each caught by exactly their rule with the LPDDR4 device checker clean). No DFI: `lpddr4-mc` drives the device pins through its own link (docs/ref/lpddr4mc/wip/STATE.md).
 
 ## Not done (resume here)
 
-1. LPDDR4 variants (Agilex 5 LPDDR4 section, 238 ports): no LPDDR4 controller crate exists (LPDDR5 is done, see above). The front end is protocol independent: a new `Backend` is all it needs.
+1. LPDDR4 variants (Agilex 5 LPDDR4 section, 238 ports): the controller (`crates/lpddr4-mc`) and the Rust backend (`Lpddr4Back`) exist; the port-exact shell `agx5_lpddr4` (gen_shell.py / agx_widths.py / check_ports.py / build.sh branch) and the Carcilator E2E (`crates/lpddr4-mc-carc` with `AgxLpddr4Core`, tb sv, run_all.sh) are NOT done: plan in docs/ref/lpddr4mc/wip/STATE.md item 1 (mirror the LPDDR5 chain `agx5_lpddr5`).
 2. Agilex 5 second DDR5 channel is instantiated (s1 pins, mem_1 outputs tied) but only s0 is driven by the testbench; no run exercises s1.
 3. ECC: not modelled. Agilex 5: ECC error buffer through the IOSSM mailbox (Chapter 13, Tables 252-253), x32 + ECC components, in-line ECC for LPDDR (Table 29 area); M-Series: ECC events and
    source IDs (around the "Source ID" text, M-Series line ~2690), x40 / x72 lockstep with `wuser` / `ruser`. `ddr4-mig`'s SECDED(72,64) is NOT the guides' ECC and was not relabelled.

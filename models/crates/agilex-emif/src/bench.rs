@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! A scripted AXI4 master and the closed loops (flat memory, DDR4 on the DFI-level memory, DDR5 on `Ddr5Phy`) with the port monitor on the pins. Used by the tests.
 
-use crate::back::{Backend, Ddr4Back, Ddr5Back, Lpddr5Back, MemBack};
+use crate::back::{Backend, Ddr4Back, Ddr5Back, Lpddr4Back, Lpddr5Back, MemBack};
 use crate::chk::{Monitor, Snap};
 use crate::front::Front;
 use crate::{AxiIn, AxiOut, BEAT, Cfg, Family};
@@ -383,6 +383,34 @@ pub fn run_lpddr5_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
     let done = h.finished();
     let dev: Vec<String> = phy.device_violations().iter().map(|v| v.rule.name().to_string()).collect();
     (Run { h, done }, dev)
+}
+
+/// The LPDDR4 controller (`lpddr4-mc`, x16, LPDDR4-3200 8 Gb, 625 ps) on its pin level link to the LPDDR4 device model, on a prepared harness. The device model's
+/// power-up delays are shortened for simulation (`t_init1` / `t_init3`, defined by the integrator, as in the device crate's own tests). Returns the run and the device
+/// checker's violations.
+pub fn run_lpddr4_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
+    let mut dcfg = lpddr4::Config::new(3200, 8, 1, 625).unwrap();
+    dcfg.opts = lpddr4::Options { t_init1_ps: 50_000, t_init3_ps: 100_000, ..lpddr4::Options::default() };
+    let mut be = Lpddr4Back::new(lpddr4_mc::Link::new(lpddr4_mc::McConfig::new(dcfg)));
+    let mut idle = 0u32;
+    for _ in 0..max {
+        h.cycle(&mut be);
+        be.tick();
+        if h.finished() { idle += 1 } else { idle = 0 }
+        if idle > 400 {
+            break;
+        }
+    }
+    let t = h.n * h.period_ps;
+    h.mon.finish(t);
+    let done = h.finished();
+    let dev: Vec<String> = be.link.violations.iter().map(|v| v.rule.name().to_string()).collect();
+    (Run { h, done }, dev)
+}
+
+/// The LPDDR4 controller on the LPDDR4 device model.
+pub fn run_lpddr4(cfg: Cfg, script: Vec<Op>, seed: u64, stall: bool, max: u64) -> (Run, Vec<String>) {
+    run_lpddr4_h(Harness::new(cfg, script, seed, stall), max)
 }
 
 /// The LPDDR5 controller on the LPDDR5 PHY / device model.

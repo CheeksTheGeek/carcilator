@@ -35,6 +35,10 @@ pub struct PortCfg {
     pub horizon: Ps,
     /// octets of header and trailer that are not mac_service_data_unit: DA, SA, EtherType, FCS and one VLAN tag (defined here)
     pub non_sdu: u32,
+    /// the grid, in ps, on which the Port under test starts a frame (0: any instant). A frame may start only on lane 0 of the transmit interface (802.3-2022 46.3.1.4: the
+    /// Start control character is aligned, by inserting idle characters or with the deficit idle count); a Port whose interface is a column of 8 octets starts frames on column
+    /// boundaries only. The earliest start a frame can have is then the first grid point at or after the instant it is otherwise allowed (defined here: the grid is the Port's)
+    pub start_align: Ps,
 }
 
 impl PortCfg {
@@ -51,7 +55,12 @@ impl PortCfg {
             lat: 12_800,
             horizon: 400_000_000,
             non_sdu: 22,
+            start_align: 0,
         }
+    }
+    /// The first start instant on the Port's grid at or after `t`.
+    pub fn align_up(&self, t: Ps) -> Ps {
+        if self.start_align > 1 { t.div_ceil(self.start_align) * self.start_align } else { t }
     }
     fn full(&self, len: u32) -> Ps {
         (self.overhead + u64::from(len)) * self.oct_ps
@@ -233,6 +242,8 @@ impl PortChecker {
                     None => continue,
                 }
             }
+            // a frame starts on the Port's grid (46.3.1.4)
+            let s = self.cfg.align_up(s);
             let full = self.cfg.full(h.len);
             let latest = if b < end { b.saturating_sub(full) } else { Ps::MAX };
             if s < b && s <= latest {
@@ -256,7 +267,7 @@ impl PortChecker {
         // S2: the earliest start the model allows, from the state when the line became free (the model is still at the previous start)
         let e0 = (0..8).filter_map(|tc| self.earliest_start(tc, self.line_free)).min();
         // S1 is judged at d0: the later of the line becoming free and one selection latency before the start
-        let d0 = self.line_free.max(t.saturating_sub(self.cfg.lat)).min(t);
+        let d0 = self.cfg.align_up(self.line_free).max(t.saturating_sub(self.cfg.lat)).min(t);
         self.advance(d0);
         // the frame may have been queued after d0 (within the latency): apply those arrivals later
         for tc in 0..8 {

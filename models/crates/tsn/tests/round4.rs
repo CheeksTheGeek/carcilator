@@ -237,17 +237,17 @@ fn a_frame_without_fragments_is_reported_at_time_zero_and_priority_seven_is_its_
     cfg.preemptable[7] = true;
     let mut c = PreChecker::new(cfg, None, 0);
     // priority 7 is preemptable and sent as express: P1, reported at 0 because the frame has no fragment time
-    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![], available: 0, line_free: 0, express_busy_until: 0 });
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![], available: 0, line_free: 0, express_busy_until: 0, uncut_until: 0, cont_free: vec![] });
     assert_eq!(c.log.ids(), vec!["TSN-P1"]);
     assert_eq!(c.log.v[0].t, 0);
     // priority 7 preemptable and sent preemptable: nothing (priority 6, with the same bits above bit 0, is express)
     let mut cfg = PreCfg::xgmii(0);
     cfg.preemptable[7] = true;
     let mut c = PreChecker::new(cfg, None, 0);
-    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
+    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0, uncut_until: 0, cont_free: vec![] });
     assert!(c.log.ids().is_empty(), "{:?}", c.log.ids());
     let mut c = PreChecker::new(c.cfg, None, 0);
-    c.frame(&TxFrame { prio: 6, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
+    c.frame(&TxFrame { prio: 6, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0, uncut_until: 0, cont_free: vec![] });
     assert_eq!(c.log.ids(), vec![PreRule::StatusTable.id()]);
 }
 

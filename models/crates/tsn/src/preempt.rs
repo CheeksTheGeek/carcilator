@@ -75,6 +75,13 @@ pub struct TxFrame {
     /// until when earlier EXPRESS packets (which cannot be interrupted) occupied the line: an express frame behind them waits legitimately; behind a preemptable mPacket it does not
     /// (`TSN-P4` measures the wait behind a preemptable frame)
     pub express_busy_until: Ps,
+    /// for an express frame: until when the preemptable mPacket on the line at the instant the frame became available could not legally be preempted (802.3-2022 99.4.4: preemption
+    /// occurs only if at least 60 octets of the mPacket have been sent and at least 64 octets, with the frame CRC, remain); the express frame then waits for the end of that mPacket
+    /// and its gap. 0 when a preemption point existed (the `TSN-P4` bound applies)
+    pub uncut_until: Ps,
+    /// for a preemptable frame sent in several mPackets: the instant the line was free before each continuation fragment (`fragments[1..]`): after the express packet or the fragment
+    /// before it and the gap (`TSN-P3` judges the restart of an interrupted frame as it judges a frame start)
+    pub cont_free: Vec<Ps>,
 }
 
 pub struct PreChecker {
@@ -105,20 +112,27 @@ impl PreChecker {
                     }
                 }
             }
-            // P3: after the release (or when available) a preemptable frame starts within the selection latency, unless it is inside a hold window
-            let mut ready = f.available.max(f.line_free);
-            for &(hs, he) in &self.windows {
-                if ((ready + self.cfg.hold_advance + self.cfg.lat) as i64) >= lim("P3.lead", hs as i64) && ready < he {
-                    ready = he;
+            // P3: after the release (or when available) a preemptable frame starts within the selection latency, unless it is inside a hold window; an interrupted frame restarts
+            // the same way: each continuation fragment is judged from the instant the line was free before it
+            let ready = f.available.max(f.line_free);
+            let starts = std::iter::once((t, ready)).chain(f.fragments.iter().skip(1).zip(&f.cont_free).map(|(fr, &free)| (fr.0, free)));
+            for (start, ready) in starts {
+                let mut ready = ready;
+                for &(hs, he) in &self.windows {
+                    if ((ready + self.cfg.hold_advance + self.cfg.lat) as i64) >= lim("P3.lead", hs as i64) && ready < he {
+                        ready = he;
+                    }
+                }
+                if (start as i64) > lim("P3.lat", (ready + self.cfg.lat) as i64) {
+                    self.log.report(PreRule::Release, start, format!("a preemptable frame was available from {ready} ps (hold released) but started at {start} ps"));
                 }
             }
-            if (t as i64) > lim("P3.lat", (ready + self.cfg.lat) as i64) {
-                self.log.report(PreRule::Release, t, format!("a preemptable frame was available from {ready} ps (hold released) but started at {t} ps"));
-            }
-        } else {
+        } else if !preemptable {
             // P4: an express frame is delayed at most by the time to the next preemption point of the preemptable frame it waits behind; earlier express packets are waited for in full
             let ready = f.available.max(f.express_busy_until);
-            if (t as i64) > lim("P4.delay", (ready + self.cfg.express_delay + self.cfg.lat) as i64) {
+            // 99.4.4: an mPacket that cannot be preempted (too little left) is waited for to its end
+            let bound = (ready + self.cfg.express_delay).max(f.uncut_until) + self.cfg.lat;
+            if (t as i64) > lim("P4.delay", bound as i64) {
                 self.log.report(PreRule::ExpressDelay, t, format!("an express frame available from {ready} ps started at {t} ps: later than the {} ps a fragment can take", self.cfg.express_delay));
             }
         }

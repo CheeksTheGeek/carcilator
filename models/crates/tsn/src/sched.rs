@@ -202,6 +202,8 @@ impl Scenario {
     /// availability and the line is judged to the octet, so a frame may be one column late).
     pub fn port_cfg(&self, seed: usize) -> PortCfg {
         let mut c = PortCfg::xgmii();
+        // the reference transmits one column of 8 octets per clock and starts a frame on a column boundary (802.3-2022 46.3.1.4)
+        c.start_align = COL_PS;
         c.max_sdu = self.sdu;
         c.cbs = CbsPortCfg { rate_bps: 10_000_000_000, idle: self.cbs, max_frame_bits: [0; 8], max_interf_bits: [0; 8], delta_pct: [0, 0, 0, 0, 0, 0, 0, 75], lock: [false; 8], send_slope: [None; 8] };
         if self.cycle_ns > 0 {

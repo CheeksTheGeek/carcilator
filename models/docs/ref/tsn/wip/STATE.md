@@ -1,22 +1,19 @@
-# TSN family: state and resume notes (lane tsn4, after round 4)
+# TSN family: state and resume notes (lane tsn5, after round 5)
 
 ## History (one line per lane; details are in history.md "Model rounds", README and the commits)
-- tsn1/tsn2: models, checkers, 11 end-to-end configs (psfp, talker, pre, bmca, reconf added), generated seed variants (`tools/tsn/gen_seeds.py`), `tsn::monitor`.
-- tsn3: A8/A18 test, all 11 configs built and run seed 0: 73 runs, 73 match (log /mnt/bulk/carc-scratch-models/tsn3/runall.log).
-- tsn4 (this lane): source mutation of bridge/monitor/bmca/preempt/sched (405 mutants, 362 killed, 31 build failures, 12 equivalent with arguments, 0 unexplained: `docs/ref/tsn/mutation-results/round4-source-mutation.md`);
-  new tests `tests/round4.rs` (23), `tests/monitor.rs` (+3), `tests/config.rs` (+1 coverage table); README (end-to-end table of the 11 configs, mutation, seeds, known limitations), compliance.md (A.29, A.44 .. A.46,
-  AS Annex A rows with the end-to-end evidence), history.md (model rounds table, generated from `crates/tsn/src/history.rs`), `rule-coverage.md` (per rule neg / limit / exact and the gaps closed).
-  Gates on the final tree: `cargo test -p tsn` debug 104 passed, `cargo test --release -p tsn` 104 passed, `cargo clippy --release -p tsn --all-targets -- -D warnings` clean, `tools/tsn/test.sh` "tsn: all gates passed"
-  (includes tsn-carc clippy, generator check 118 targets).
+- tsn1/tsn2: models, checkers, 11 end-to-end configs, generated seed variants (`tools/tsn/gen_seeds.py`), `tsn::monitor`.
+- tsn3: all 11 configs built and run seed 0: 73 runs, 73 match.
+- tsn4: source mutation of bridge/monitor/bmca/preempt/sched (405 mutants, 12 equivalent, 0 unexplained), tests, README / compliance / rule-coverage.
+- tsn5 (this lane): the first 20-seed sweep of the generated variants (coordinator gate: 1288 of 1460) failed; every failing config root-caused and fixed (README "Seeds", history.md round 5):
+  model: `PortCfg::start_align` (46.3.1.4 start grid, S1/S2), P4 uncuttable mPacket (`TxFrame::uncut_until`, `Reassembler::cut_align`, 99.4.4) and express priorities only, P3 continuation fragments (`TxFrame::cont_free`);
+  generator: `legal()` self-check in `gen_seeds.py` (frame fits an open interval of its class, cooldown >= longest wait) and reconf window choices.
+  Tests: `crates/tsn/tests/round5.rs` (12; fail without the fixes). Gates on the final tree: `cargo test --release -p tsn` 116 passed, `cargo test -p tsn` (debug) 116 passed,
+  `tools/tsn/test.sh` "tsn: all gates passed" (clippy tsn + tsn-carc, generator check, 118 mutation targets), `tools/tsn/run_all.sh` 73/73, `SKIP_BUILD=1 tools/tsn/sweep.sh 20` 1460/1460 (same OUT_ROOT).
 
 ## Remaining (exact)
-1. 20-seed sweep of the generated variants over all 11 configs (NOT run in any lane since round 2; the recorded sweep-20-seeds.txt is round 1):
-   `tools/tsn/run_all.sh` with a fresh `OUT_ROOT=/mnt/bulk/carc-scratch-models/<lane>/run1` (about 2 h of builds; run_all.sh Usage line), then
-   `SKIP_BUILD=1 OUT_ROOT=<same> TSN_TARGET_PREFIX=<lane> TMPDIR=/mnt/bulk/carc-scratch-models/<lane>/tmp tools/tsn/sweep.sh 20`. Tune `tools/tsn/gen_seeds.py` if a variant breaks exactly-own-rule.
-   Then replace the "Seeds" section of the README with the counts. Nothing in `crates/tsn` changed this lane except `history.rs` (docs table) and tests, so the seed-0 run of tsn3 still stands for the RTL side;
-   run_all.sh was NOT re-run in this lane.
+1. The source mutation of round 4 was NOT re-run on the round-5 changes (`port.rs` start grid, `preempt.rs` P3 loop / P4 bound, `monitor.rs` `uncut_until` / `cont_free`): each new branch has asserting tests in `tests/round5.rs`,
+   but a mutation round (`tools/tsn/mutate.sh`, and the source mutation of round 4 over `monitor.rs`, `preempt.rs`, `port.rs`; run `cargo test -p tsn` in DEBUG first, see the lane rules) is the next item.
 2. `tools/oss/tsn.sh` (open-source TSN-NI run) was not re-run.
-3. Known limitations are written in the README ("Known limitations"); F6 is still unverified against MEF 10.3 (needs the MEF 10.3 document, Section 12.2, from the owner).
-4. Optional: the limit mutation (`tools/tsn/mutate.sh`) was not re-run after this lane's test additions; nothing it covers changed (only tests were added), so its result (165 / 165) stands.
+3. Known limitations are in the README; F6 is unverified against MEF 10.3.
 
-Scratch: /mnt/bulk/carc-scratch-models/tsn4 (m1.tsv, m2.tsv, logs), spec extracts /mnt/ssd/carc-models-specs/ethernet. Target dirs of this lane deleted.
+Scratch: /mnt/bulk/carc-scratch-models/tsn5 (builds, sweep.log). Target dirs of this lane deleted.

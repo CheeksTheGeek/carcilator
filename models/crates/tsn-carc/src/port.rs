@@ -128,7 +128,10 @@ impl Foreign for TsnPortMon {
             let last = scn.enq.iter().map(|e| e.col).max().unwrap_or(0);
             let until = (ORIGIN_COLS + sched::shift_cols(sd) + last + 600) * COL_PS;
             let list = port.gates.oper_list_at(u64::MAX / 2).cloned();
-            Some(Pm { re: Reassembler::new(0), pre: PreChecker::new(cfg, list.as_ref(), until), hold_at: Vec::new(), rel_at: Vec::new() })
+            let mut re = Reassembler::new(0);
+            // the reference ends a fragment on a column of 8 octets (defined here: a Port's choice, the spec allows any octet)
+            re.cut_align = 8;
+            Some(Pm { re, pre: PreChecker::new(cfg, list.as_ref(), until), hold_at: Vec::new(), rel_at: Vec::new() })
         } else {
             None
         };

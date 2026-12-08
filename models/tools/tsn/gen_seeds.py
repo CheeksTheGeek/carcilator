@@ -37,6 +37,80 @@ def random_traffic(r, start, n, prios, lens, gap=(0, 60), handle=None, cap=None)
     return out
 
 
+def _intervals(ops, c):
+    """The longest and the shortest contiguous interval, in ns, in which class c is open (and closed) over the cycle of `ops` (list of (mask, ns)); the cycle wraps."""
+    total = sum(n for _, n in ops)
+    st = [(bool(m >> c & 1), n) for m, n in ops]
+    if all(o for o, _ in st):
+        return total, 0
+    if not any(o for o, _ in st):
+        return 0, total
+    k = next(i for i in range(len(st)) if st[i][0] != st[i - 1][0])      # rotate to start at a change of state
+    st = st[k:] + st[:k]
+    runs = []
+    for o, n in st:
+        if runs and runs[-1][0] == o:
+            runs[-1][1] += n
+        else:
+            runs.append([o, n])
+    return max(n for o, n in runs if o), max(n for o, n in runs if not o)
+
+
+def legal(name, seed, lines, enq):
+    """The self-check of a generated scenario: it must be a scenario a Port can finish. Returns (the cooldown in columns the scenario needs, a list of problems).
+
+    * 802.1Q-2022 8.6.8.4: a frame is transmitted only if it fits before the gate of its class closes (the guard band), so a frame longer than the longest open interval of its
+      class (in every list the scenario installs) can never be sent and blocks its queue for ever (8.6.6: frames of a class leave in order). Frames beyond queueMaxSDU are discarded
+      (8.6.8.3) and do not count.
+    * 34.4 (credit-based shaper): a frame of L bits after which the credit is -L (1 - R / 10 Gb/s) waits L (1 - R / 10G) / R before the next one of its class: the run ends only when the
+      line was idle for `cool` columns, so cool must exceed the longest wait (a closed gate interval, the credit recovery, or both)."""
+    cyc = 0
+    cfgs = [[]]
+    eff = [0]                                   # the column from which each list is the operational one: the later of the write and the base time
+    sdu = {}
+    cbs = {}
+    cool = 100
+    for l in lines:
+        w = l.split()
+        if w[0] == 'cycle_ns':
+            cyc = int(w[1])
+        elif w[0] == 'op':
+            cfgs[0].append((int(w[1], 16), int(w[2])))
+        elif w[0] == 'cfg':
+            cfgs.append([])
+            eff.append(max(int(w[1]), int(int(w[2]) / 6.4)))
+        elif w[0] == 'cop':
+            cfgs[-1].append((int(w[1], 16), int(w[2])))
+        elif w[0] == 'sdu':
+            sdu[int(w[1])] = int(w[2])
+        elif w[0] == 'cbs':
+            cbs[int(w[1])] = int(w[2])
+        elif w[0] == 'cool':
+            cool = int(w[1])
+    gated = cyc > 0 and cfgs[0]
+    problems = []
+    need = 0.0                                  # ns
+    for (c, p, ln, h) in enq:
+        if sdu.get(p) and ln - 22 > sdu[p]:
+            continue
+        wire = (ln + 20) * 0.8
+        wait = 0.0
+        if gated:
+            # the lists the frame can meet: the one in force when it is queued and every later one
+            first = max(i for i in range(len(cfgs)) if eff[i] <= c)
+            for ops in cfgs[first:]:
+                if not ops:
+                    continue
+                longest_open, longest_closed = _intervals(ops, p)
+                if wire > longest_open:
+                    problems.append('frame at column %d (class %d, %d octets, %.1f ns) never fits an open interval (longest %d ns)' % (c, p, ln, wire, longest_open))
+                wait = max(wait, longest_closed)
+        if p in cbs:
+            wait += (ln + 8) * 8 * (1 - cbs[p] / 1e10) / cbs[p] * 1e9
+        need = max(need, wait)
+    return int(need / 6.4) + 1, problems
+
+
 def emit(name, seed, lines, enq):
     enq = sorted(enq, key=lambda e: e[0])
     # one frame per column (the reference reports one received / queued frame per clock): a frame that falls on the column of the one before it moves one column later
@@ -47,6 +121,11 @@ def emit(name, seed, lines, enq):
         fixed.append((c, p, ln, h))
         prev = c
     enq = fixed
+    # the self-check: every variant is a scenario a Port can finish (see `legal`); the cooldown is raised to the longest wait it must outlast
+    need, problems = legal(name, seed, lines, enq)
+    if problems:
+        raise SystemExit('%s@%d is not a legal scenario: %s' % (name, seed, '; '.join(problems)))
+    lines = [('cool %d' % max(int(l.split()[1]), need + 50) if l.startswith('cool ') else l) for l in lines]
     out = [f'[{name}@{seed}]']
     out += lines
     for (c, p, ln, h) in enq:
@@ -63,7 +142,7 @@ def gcl(seed):
     e = [(0, 7, half, 0), (1, 7, half, 0), (2, 7, 64, 0), (3, 0, 100, 0), (4, 0, 300, 0), (5, 3, 300, 0), (6, 3, 122, 0),
          (cc + 1, 0, 64, 0), (cc + w - 14, 7, 100, 0), (cc + 40, 0, 200, 0), (cc + 60, 1, 64, 0), (cc + 61, 5, 64, 0), (cc + 62, 5, 64, 0),
          (2 * cc + 5, 7, 100, 0), (3 * cc, 7, 100, 0), (3 * cc + 1, 7, 100, 0)]
-    e += random_traffic(r, 4 * cc, r.randint(5, 9), [0, 1, 2, 4, 5, 6, 7], [64, 100, 200, 500, 1000], (5, 80), cap=lambda p: max(64, (W * 5 // 4 - 20) if p == 7 else 500))
+    e += random_traffic(r, 4 * cc, r.randint(5, 9), [0, 1, 2, 4, 5, 6, 7], [64, 100, 200, 500, 1000], (5, 80), cap=lambda p: max(64, ((W if p == 7 else C - W) * 5 // 4 - 20)))
     return emit('gcl', seed, lines, e)
 
 
@@ -171,8 +250,8 @@ def pre(seed):
 
 def reconf(seed):
     r = random.Random(8000 + seed)
-    CA = r.choice([800, 960, 1120]); WA = r.choice([192, 256, 288, 320])
-    CB = r.choice([960, 1280]); WB = r.choice([192, 256, 288])
+    CA = r.choice([800, 960, 1120]); WA = r.choice([256, 288, 320])
+    CB = r.choice([960, 1280]); WB = r.choice([256, 288])
     colA = r.choice([300, 400, 500]); colB = r.choice([4000, 4100])
     lines = ['cycle_ns 640', 'op 0x80 192', 'op 0x7F 448', 'cool 400',
              L('cfg', colA, 20000, CA), L('cop', '0x80', WA), L('cop', '0x7F', CA - WA),

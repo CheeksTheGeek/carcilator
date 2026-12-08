@@ -37,6 +37,8 @@ earlier and is attributed to that instant. The PTP time of the end-to-end runs i
 * Media-dependent overhead 20 octets (12.4.2.2 gives this as the 802.3 example); the guard band is judged to the picosecond with that overhead.
 * `transmit` of the credit-based shaper is TRUE from the first preamble octet to the last FCS octet (8.6.8.2 says "for the duration of a frame transmission").
 * Selection latency (S1, S2, P3, P4): 2 columns (12 800 ps); the reference may start a frame one column after it became available. Every limit that is a latency is read through `lim()` and mutated.
+* Start grid (S1, S2): a frame starts on lane 0 of the transmit interface (802.3-2022 46.3.1.4 allows the RS to insert idle characters to align the Start control character); the reference starts frames on a column of 8 octets, so `PortCfg::start_align` is 6400 ps and the earliest start the judge expects is the next grid point at or after the instant the frame is otherwise allowed. Without it a frame whose end is not on the grid, followed by one that fits the gate window exactly, was reported by S2 although the reference could not start it (the 802.3 rule allows it, the reference's grid does not).
+* Fragment grid (P4): the reference ends a fragment on a column of 8 octets (`Reassembler::cut_align`); 802.3-2022 99.4.4 preempts only if at least 60 octets were sent and at least 64 remain, so an express frame behind a final mPacket with no such point waits for its end (`TxFrame::uncut_until`).
 * TimeInterval granularity (G9): a multiple of the port's tick; interval 0 executes as 1 ns (8.6.9.2.1 a)).
 * queueMaxSDU: SDU = frame octets - 22 (DA, SA, EtherType, one C-tag, FCS).
 * Flow meter (F6): MEF 10.3 is not in the specification set; the committed / excess buckets with coupling flag and color modes are written from the description in 8.6.5.5 and the general structure of a two-bucket profile; the meter
@@ -95,8 +97,14 @@ Round 1: `tools/tsn/sweep.sh 20` ran every run of run_all.sh once per seed 1 .. 
 whole port scenario by 5 x (seed mod 7) columns and changed the payload octets.
 Round 2 replaced this with generated variants: `tools/tsn/gen_seeds.py` writes `tools/tsn/sched_seeds.txt` (8 scenarios x 20 variants: gate schedule, shaper rates, stream sets, meters, hold / release windows,
 re-configurations and traffic differ per seed; `tests/sched.rs` checks that every variant loads, that frames are one per column and that the variants differ), and the gPTP / BMCA benches take the link delay, the peer's ppm
-error and offset from the seed (`seedargs` in `run_all.sh`). **The 20-seed sweep of these generated variants over all 11 configs has NOT been run yet** (builds take about ten minutes per config on the shared machine);
-the recorded sweep is the round-1 one. The command to run it is in `wip/STATE.md`. Every end-to-end run of round 3 is seed 0.
+error and offset from the seed (`seedargs` in `run_all.sh`).
+Round 5 ran the 20-seed sweep of these generated variants over all 11 configs for the first time: 1288 of 1460 runs matched. Root causes (one line each; the model rounds table in `history.md` has the detail):
+* `gcl` (all 20 seeds, S2) and `cbsgate` (seed 17, S2): the judge worked to the picosecond while the reference starts frames on a column (802.3-2022 46.3.1.4); at a guard band edge that is a whole window of difference. Model fix `PortCfg::start_align`.
+* `pre` (P4 at seeds 4 .. 9 and others; a fault run cascade of P4 on P1): 802.3-2022 99.4.4 lets no preemption happen when fewer than 64 octets would remain, and a frame sent as express against the status table is P1's. Model fixes `uncut_until`, `cut_align`, and P4 judges express priorities only.
+* `pre` fault 62 not caught at seeds 5, 7, 8: P3 judged only the first fragment of a frame; the restart after a release was never judged. Model fix `cont_free`.
+* `cbs` seed 14, `reconf` seed 10 and `gcl` seeds with 500 octet class 0 .. 6 frames: the generated scenario was not one a Port can finish (a frame longer than any open interval of its class blocks its queue for ever, 802.1Q-2022 8.6.8.4 and 8.6.6;
+  a cooldown shorter than a credit recovery, 802.1Q-2022 34.4, ends the run with frames still queued). Generator fix: `legal()` in `gen_seeds.py` fails the generation for such a variant and raises `cool` to the longest wait.
+Round 5 result on the fixed tree (builds and runs under one OUT_ROOT): `tools/tsn/run_all.sh` seed 0: 73 runs, 73 match; `SKIP_BUILD=1 tools/tsn/sweep.sh 20`: **20 seeds, 1460 runs matching, 0 not** (73 per seed, every clean run PASS with no rule, every fault run caught by exactly its own rule).
 
 ## Known limitations (what this family does not claim)
 

@@ -60,7 +60,7 @@ rule_enum! {
     /// A transmission selection rule (IDs `TSN-S`), 8.6.8 and 8.6.6.
     pub enum SelRule {
         Priority => ("TSN-S1", "8.6.8 b)", "a frame is selected from a queue only when no queue of a numerically higher traffic class has a frame available for transmission"),
-        WorkConserving => ("TSN-S2", "8.6.8 a) (selected if and only if the algorithm of the queue says a frame is available), defined here: the selection latency is a checker parameter", "an idle Port starts a frame whenever a queue has one available: it does not leave the line idle for longer than the selection latency while a frame is available"),
+        WorkConserving => ("TSN-S2", "8.6.8 a) (selected if and only if the algorithm of the queue says a frame is available), defined here: the selection latency is a checker parameter; 802.3-2022 46.3.1.4: a frame starts on lane 0 of the transmit interface, the grid of the Port (`PortCfg::start_align`)", "an idle Port starts a frame whenever a queue has one available: it does not leave the line idle for longer than the selection latency while a frame is available (an instant between two grid points is available at the next one)"),
         Order => ("TSN-S3", "8.6.6 a), 8.6.8.1", "the frames of one traffic class (one queue) are transmitted in the order they were queued, each exactly once, with the queued length"),
         ClassMap => ("TSN-S4", "8.6.6, Table 8-5, 34.5 Table 34-1 / Table 34-2", "a frame is transmitted from the queue of the traffic class its priority maps to in the Traffic Class Table of the Port"),
     }

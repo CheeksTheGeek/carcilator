@@ -8,8 +8,9 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 ## Done
 
 * Item 1 Agilex 5 (DDR4 and DDR5) and item 2 Agilex 7 M-Series (DDR4 and DDR5): port-exact generated shells (80 / 120 / 62 / 60 ports compared both ways against the guides' tables), the 256-bit AXI4
-  front end, the DDR4 (`ddr4-mig`) and DDR5 (`ddr5-mc`) beat backends, the port monitor, 16 shell faults + 10 master faults, Rust tests (`cargo test --release -p agilex-emif`: 12 tests),
-  Carcilator E2E (`tools/agilexemif/run_all.sh <scratch>`), results in docs/ref/agilexemif/e2e-results.txt.
+  front end, the DDR4 (`ddr4-mig`) and DDR5 (`ddr5-mc`) beat backends, the port monitor, 16 shell faults + 10 master faults, Rust tests (`cargo test --release -p agilex-emif`: 12 tests: rule table 20 + 21 cases x negative / at-limit / picosecond-exact, 26 shell-fault and 16 master-fault isolation runs on both families, clean traffic 20 seeds x 2 families on a flat memory and 3 seeds x 2 families on the DDR4 and DDR5 controllers (DDR5 device checker clean); clippy -D warnings clean),
+  Carcilator E2E (`tools/agilexemif/run_all.sh <scratch> [config]`), results in docs/ref/agilexemif/e2e-results.txt: ALL PASS on 4 configurations, 180 runs (agx5_ddr4 45, agx7m_ddr4 46, agx5_ddr5 44, agx7m_ddr5 45): clean fast + composed (DDR4), reserved-burst directed run, 22 / 23 fault runs each (monitor reports exactly the rule; shell faults fail the SV reference, master faults leave it passing), 20-seed sweeps, 0 DDR4 / DFI / MIG / DDR5 device violations.
+* Gate traps hit: xargs -L1 joins a line with trailing blanks to the next one (jobs.txt lines are stripped); `grep VIOLATION` also matches `DDR4 VIOLATIONS: 0` (the gate greps `^AGX: VIOLATION`); the TB must wait past the core reset (200 ns) before the awvalid pulse of MFAULT=10.
 * Command: `CARC_TAG=agilexemif POOL=3-10 JOBS=6 tools/agilexemif/run_all.sh /mnt/bulk/carc-scratch-models/agilexemif` (builds four models, ~15 min each in parallel when started by hand with
   `tools/agilexemif/build.sh <config> <dir>`; then `SKIP_BUILD=1` with the SAME scratch dir).
 

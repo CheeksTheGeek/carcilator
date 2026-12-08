@@ -1,0 +1,28 @@
+# kind n rule-suffix name families(5,7,57) extra plusargs
+# D = a shell fault (+AGX_FAULT=n, agilex_emif::Fault::ALL order); M = a master fault (+MFAULT=n, agilex_emif::MFault::ALL order)
+D 1 CAL-1 CalEarly 57 -
+D 2 BURST-1 ReservedExec 57 +RESV=1,+AGX_ALLOW=BTYPE-1
+D 3 BURST-1 ReservedDecerr 57 +RESV=1,+AGX_ALLOW=BTYPE-1
+D 4 FIXED-1 FixedAsIncr 5 -
+D 5 WRAP-1 WrapAsIncr 57 -
+D 6 ID-1 BidWrong 57 -
+D 7 ID-1 RidWrong 57 -
+D 8 LAST-1 RlastEarly 57 -
+D 9 WRESP-1 BEarly 57 -
+D 10 ORD-1 OrdSwap 57 -
+D 11 HOLD-1 RStallDrop 57 -
+D 12 STRB-1 StrobeIgnored 57 -
+D 13 DATA-1 DataFlip 57 -
+D 14 RESP-1 OkayAsSlverr 57 -
+D 15 EXCL-1 ExclAlways 7 -
+D 16 EXCL-2 ExclWritesAnyway 7 -
+M 1 ALIGN-1 Unaligned 5 -
+M 2 NARROW-1 NarrowRead 5 +AGX_NARROW=0,+NONARROW=1
+M 3 BTYPE-1 ReservedBurst 57 -
+M 4 WLAST-1 WlastEarly 57 -
+M 5 4K-1 Cross4k 57 -
+M 6 WRAPLEN-1 BadWrap 57 -
+M 7 SIZE-1 BadSize 57 -
+M 8 QOS-1 QosHigh 7 -
+M 9 USER-1 UserBit 7 -
+M 10 HSK-1 ValidDrop 57 -

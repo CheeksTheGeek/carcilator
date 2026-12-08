@@ -14,6 +14,7 @@ publish = false
 
 [dependencies]
 carcilator-rt = { path = "@CARC_RT@" }
+agilex-emif = { path = "../agilex-emif" }
 ddr5 = { path = "../ddr5" }
 ddr5-mc = { path = "../ddr5-mc" }
 dfi = { path = "../dfi" }

@@ -14,6 +14,9 @@
 //! Plusargs: `+MCFAULT=<fault>` (`short:<lim>`, `bg:<lim>`, `refskip:<n>`, `refburst:<at>:<extra>`; `<lim>` is the `ddr5_mc::Lim` variant name, case
 //! insensitive), `+MC_QUIET`. At the end: `DDR5MC STATS ...`, `DDR5MC FAULT <name>`.
 
+pub mod agilex;
+pub use agilex::AgxDdr5Core;
+
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ddr5::{Config, Width};
 use ddr5_mc::{Ddr5Mc, Fault, Lim, McConfig, RefreshMode, Request};
@@ -131,6 +134,99 @@ fn parse_fault(s: &str) -> Fault {
     }
 }
 
+/// The DFI outputs of the controller (shared with the AXI4 shell core).
+fn drive_dfi(io: &mut Io<'_>, p: &Ports, dw: usize, d: &DfiIn) {
+        let (mut cs, mut ca, mut wen, mut wcs, mut ren, mut rcs) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        let (mut wck_en, mut wck_cs, mut wck_t) = (0u64, 0u64, 0u64);
+        let mut data = [0u64; 2 * NP];
+        for q in 0..NP.min(MAXP) {
+            let c = &d.mc.cmd[q];
+            cs |= (c.cs as u64 & 3) << (2 * q);
+            ca |= (c.cmdaddr as u64 & 0x3fff) << (14 * q);
+            let x = &d.mc.data[q];
+            wen |= (x.wrdata_en as u64) << q;
+            wcs |= (x.wrdata_cs as u64 & 3) << (2 * q);
+            ren |= (x.rddata_en as u64) << q;
+            rcs |= (x.rddata_cs as u64 & 3) << (2 * q);
+            wck_en |= (x.wck_en as u64) << q;
+            wck_cs |= (x.wck_cs as u64 & 3) << (2 * q);
+            wck_t |= (x.wck_toggle as u64 & 3) << (2 * q);
+            let w = d.wrdata[q][0] as u64 | (d.wrdata[q][1] as u64) << 16;
+            let lo = q * dw;
+            for k in 0..dw.min(32) {
+                let b = lo + k;
+                data[b / 64] |= (w >> k & 1) << (b % 64);
+            }
+        }
+        io.set_output(p.init_start, d.mc.init_start as u64);
+        io.set_output(p.cmd_ratio, d.mc.cmd_freq_ratio as u64);
+        io.set_output(p.data_ratio, d.mc.data_freq_ratio as u64);
+        io.set_output(p.cs, cs);
+        io.set_output(p.cmdaddr, ca);
+        io.set_output(p.wrdata_en, wen);
+        io.set_output(p.wrdata_cs, wcs);
+        io.set_output(p.rddata_en, ren);
+        io.set_output(p.rddata_cs, rcs);
+        io.set_output(p.wck_en, wck_en);
+        io.set_output(p.wck_cs, wck_cs);
+        io.set_output(p.wck_toggle, wck_t);
+        io.set_output_planes(p.wrdata, &data, &[]);
+        io.set_output(p.ctrlupd_req, d.mc.ctrlupd_req as u64);
+        io.set_output(p.phyupd_ack, d.mc.phyupd_ack as u64);
+        io.set_output(p.lp_ctrl_req, d.mc.lp_ctrl_req as u64);
+        io.set_output(p.lp_ctrl_wakeup, d.mc.lp_ctrl_wakeup as u64);
+        io.set_output(p.lp_data_req, d.mc.lp_data_req as u64);
+        io.set_output(p.lp_data_wakeup, d.mc.lp_data_wakeup as u64);
+}
+
+fn ports(init: &Init<'_>, req: bool) -> Ports {
+    let idx_in = |init: &Init<'_>, n: &str| if !req && n.starts_with("req_") { usize::MAX } else { idx_in(init, n) };
+    let idx_out = |init: &Init<'_>, n: &str| if !req && (n.starts_with("req_") || n.starts_with("rsp_")) { usize::MAX } else { idx_out(init, n) };
+    Ports {
+            init_complete: idx_in(init, "dfi_init_complete"),
+            rddata_valid: idx_in(init, "dfi_rddata_valid"),
+            rddata: idx_in(init, "dfi_rddata"),
+            ctrlupd_ack: idx_in(init, "dfi_ctrlupd_ack"),
+            phyupd_req: idx_in(init, "dfi_phyupd_req"),
+            lp_ctrl_ack: idx_in(init, "dfi_lp_ctrl_ack"),
+            lp_data_ack: idx_in(init, "dfi_lp_data_ack"),
+            req_valid: idx_in(init, "req_valid"),
+            req_write: idx_in(init, "req_write"),
+            req_bg: idx_in(init, "req_bg"),
+            req_ba: idx_in(init, "req_ba"),
+            req_row: idx_in(init, "req_row"),
+            req_col: idx_in(init, "req_col"),
+            req_id: idx_in(init, "req_id"),
+            req_wdata: idx_in(init, "req_wdata"),
+            init_start: idx_out(init, "dfi_init_start"),
+            cmd_ratio: idx_out(init, "dfi_cmd_freq_ratio"),
+            data_ratio: idx_out(init, "dfi_data_freq_ratio"),
+            cs: idx_out(init, "dfi_cs"),
+            cmdaddr: idx_out(init, "dfi_cmdaddr"),
+            wrdata_en: idx_out(init, "dfi_wrdata_en"),
+            wrdata_cs: idx_out(init, "dfi_wrdata_cs"),
+            rddata_en: idx_out(init, "dfi_rddata_en"),
+            rddata_cs: idx_out(init, "dfi_rddata_cs"),
+            wck_en: idx_out(init, "dfi_wck_en"),
+            wck_cs: idx_out(init, "dfi_wck_cs"),
+            wck_toggle: idx_out(init, "dfi_wck_toggle"),
+            wrdata: idx_out(init, "dfi_wrdata"),
+            ctrlupd_req: idx_out(init, "dfi_ctrlupd_req"),
+            phyupd_ack: idx_out(init, "dfi_phyupd_ack"),
+            lp_ctrl_req: idx_out(init, "dfi_lp_ctrl_req"),
+            lp_ctrl_wakeup: idx_out(init, "dfi_lp_ctrl_wakeup"),
+            lp_data_req: idx_out(init, "dfi_lp_data_req"),
+            lp_data_wakeup: idx_out(init, "dfi_lp_data_wakeup"),
+            req_ack: idx_out(init, "req_ack"),
+            req_nak: idx_out(init, "req_nak"),
+            rsp_valid: idx_out(init, "rsp_valid"),
+            rsp_write: idx_out(init, "rsp_write"),
+            rsp_id: idx_out(init, "rsp_id"),
+            rsp_rdata: idx_out(init, "rsp_rdata"),
+            init_done: idx_out(init, "mc_init_done"),
+        }
+}
+
 impl Foreign for Ddr5McCore {
     const CLOCKED: bool = true;
 
@@ -156,49 +252,7 @@ impl Foreign for Ddr5McCore {
         mcfg.fault = parse_fault(&fault_name);
         Ddr5McCore {
             mc: Ddr5Mc::new(mcfg, &link),
-            p: Ports {
-                init_complete: idx_in(init, "dfi_init_complete"),
-                rddata_valid: idx_in(init, "dfi_rddata_valid"),
-                rddata: idx_in(init, "dfi_rddata"),
-                ctrlupd_ack: idx_in(init, "dfi_ctrlupd_ack"),
-                phyupd_req: idx_in(init, "dfi_phyupd_req"),
-                lp_ctrl_ack: idx_in(init, "dfi_lp_ctrl_ack"),
-                lp_data_ack: idx_in(init, "dfi_lp_data_ack"),
-                req_valid: idx_in(init, "req_valid"),
-                req_write: idx_in(init, "req_write"),
-                req_bg: idx_in(init, "req_bg"),
-                req_ba: idx_in(init, "req_ba"),
-                req_row: idx_in(init, "req_row"),
-                req_col: idx_in(init, "req_col"),
-                req_id: idx_in(init, "req_id"),
-                req_wdata: idx_in(init, "req_wdata"),
-                init_start: idx_out(init, "dfi_init_start"),
-                cmd_ratio: idx_out(init, "dfi_cmd_freq_ratio"),
-                data_ratio: idx_out(init, "dfi_data_freq_ratio"),
-                cs: idx_out(init, "dfi_cs"),
-                cmdaddr: idx_out(init, "dfi_cmdaddr"),
-                wrdata_en: idx_out(init, "dfi_wrdata_en"),
-                wrdata_cs: idx_out(init, "dfi_wrdata_cs"),
-                rddata_en: idx_out(init, "dfi_rddata_en"),
-                rddata_cs: idx_out(init, "dfi_rddata_cs"),
-                wck_en: idx_out(init, "dfi_wck_en"),
-                wck_cs: idx_out(init, "dfi_wck_cs"),
-                wck_toggle: idx_out(init, "dfi_wck_toggle"),
-                wrdata: idx_out(init, "dfi_wrdata"),
-                ctrlupd_req: idx_out(init, "dfi_ctrlupd_req"),
-                phyupd_ack: idx_out(init, "dfi_phyupd_ack"),
-                lp_ctrl_req: idx_out(init, "dfi_lp_ctrl_req"),
-                lp_ctrl_wakeup: idx_out(init, "dfi_lp_ctrl_wakeup"),
-                lp_data_req: idx_out(init, "dfi_lp_data_req"),
-                lp_data_wakeup: idx_out(init, "dfi_lp_data_wakeup"),
-                req_ack: idx_out(init, "req_ack"),
-                req_nak: idx_out(init, "req_nak"),
-                rsp_valid: idx_out(init, "rsp_valid"),
-                rsp_write: idx_out(init, "rsp_write"),
-                rsp_id: idx_out(init, "rsp_id"),
-                rsp_rdata: idx_out(init, "rsp_rdata"),
-                init_done: idx_out(init, "mc_init_done"),
-            },
+            p: ports(init, true),
             dw: init.param_int("DW").unwrap_or(32) as usize,
             fault_name,
             last: DfiOut::default(),
@@ -266,48 +320,8 @@ impl Foreign for Ddr5McCore {
 
 impl Ddr5McCore {
     fn drive(&mut self, io: &mut Io<'_>, d: &DfiIn, answer: Option<bool>, rsp: Option<ddr5_mc::Response>) {
+        drive_dfi(io, &self.p, self.dw, d);
         let p = &self.p;
-        let (mut cs, mut ca, mut wen, mut wcs, mut ren, mut rcs) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-        let (mut wck_en, mut wck_cs, mut wck_t) = (0u64, 0u64, 0u64);
-        let mut data = [0u64; 2 * NP];
-        for q in 0..NP.min(MAXP) {
-            let c = &d.mc.cmd[q];
-            cs |= (c.cs as u64 & 3) << (2 * q);
-            ca |= (c.cmdaddr as u64 & 0x3fff) << (14 * q);
-            let x = &d.mc.data[q];
-            wen |= (x.wrdata_en as u64) << q;
-            wcs |= (x.wrdata_cs as u64 & 3) << (2 * q);
-            ren |= (x.rddata_en as u64) << q;
-            rcs |= (x.rddata_cs as u64 & 3) << (2 * q);
-            wck_en |= (x.wck_en as u64) << q;
-            wck_cs |= (x.wck_cs as u64 & 3) << (2 * q);
-            wck_t |= (x.wck_toggle as u64 & 3) << (2 * q);
-            let w = d.wrdata[q][0] as u64 | (d.wrdata[q][1] as u64) << 16;
-            let lo = q * self.dw;
-            for k in 0..self.dw.min(32) {
-                let b = lo + k;
-                data[b / 64] |= (w >> k & 1) << (b % 64);
-            }
-        }
-        io.set_output(p.init_start, d.mc.init_start as u64);
-        io.set_output(p.cmd_ratio, d.mc.cmd_freq_ratio as u64);
-        io.set_output(p.data_ratio, d.mc.data_freq_ratio as u64);
-        io.set_output(p.cs, cs);
-        io.set_output(p.cmdaddr, ca);
-        io.set_output(p.wrdata_en, wen);
-        io.set_output(p.wrdata_cs, wcs);
-        io.set_output(p.rddata_en, ren);
-        io.set_output(p.rddata_cs, rcs);
-        io.set_output(p.wck_en, wck_en);
-        io.set_output(p.wck_cs, wck_cs);
-        io.set_output(p.wck_toggle, wck_t);
-        io.set_output_planes(p.wrdata, &data, &[]);
-        io.set_output(p.ctrlupd_req, d.mc.ctrlupd_req as u64);
-        io.set_output(p.phyupd_ack, d.mc.phyupd_ack as u64);
-        io.set_output(p.lp_ctrl_req, d.mc.lp_ctrl_req as u64);
-        io.set_output(p.lp_ctrl_wakeup, d.mc.lp_ctrl_wakeup as u64);
-        io.set_output(p.lp_data_req, d.mc.lp_data_req as u64);
-        io.set_output(p.lp_data_wakeup, d.mc.lp_data_wakeup as u64);
         io.set_output(p.req_ack, (answer == Some(true)) as u64);
         io.set_output(p.req_nak, (answer == Some(false)) as u64);
         io.set_output(p.rsp_valid, rsp.is_some() as u64);

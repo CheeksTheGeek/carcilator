@@ -218,9 +218,9 @@ impl Ddr5Back {
                 Rmw::Wait(tag, op) => {
                     if let Some(old) = self.done.remove(&tag) {
                         let mut m = old;
-                        for l in 0..BEAT {
+                        for (l, x) in m.iter_mut().enumerate() {
                             if op.strb >> l & 1 == 1 {
-                                m[l] = op.data[l];
+                                *x = op.data[l];
                             }
                         }
                         let r = self.request(true, op.beat, &m);

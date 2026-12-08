@@ -192,7 +192,7 @@ impl Master {
                     n.wstrb = s;
                     n.wlast = if w.wlast_early { self.w_k + 2 == beats } else { self.w_k + 1 == beats };
                 }
-                n.bready = if self.stall { self.rng.step() % 3 == 0 } else { true };
+                n.bready = if self.stall { self.rng.step().is_multiple_of(3) } else { true };
             }
         }
         if self.wr.is_none() && self.r_left == 0 && self.rds.is_empty() && self.idle == 0 {
@@ -238,7 +238,7 @@ impl Master {
             }
         }
         if self.r_left > 0 || !self.rds.is_empty() {
-            n.rready = if self.stall { self.rng.step() % 4 == 0 } else { true };
+            n.rready = if self.stall { self.rng.step().is_multiple_of(4) } else { true };
         }
         self.axi = n;
     }

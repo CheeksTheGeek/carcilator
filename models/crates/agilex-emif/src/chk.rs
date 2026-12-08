@@ -188,6 +188,7 @@ impl Monitor {
         self.mem.entry(beat).or_insert_with(Cell::new)
     }
 
+    #[allow(clippy::needless_range_loop)]
     pub fn step(&mut self, s: &Snap) {
         let (t, i, o) = (s.t_ps, &s.i, &s.o);
         let fam = self.cfg.family;
@@ -361,10 +362,27 @@ impl Monitor {
             self.v(resp_rule, t, format!("rresp {} want {expect} (beat {})", o.rresp, k + 1));
         } else if !reserved {
             let (lo, hi) = lanes(a, size, k);
-            if let Some(bad) = self.cmp(a / BEAT as u64, lo, hi, &o.rdata) {
+            let mismatch = self.cmp(a / BEAT as u64, lo, hi, &o.rdata);
+            if mismatch.is_none()
+                && let Some(c) = self.mem.get_mut(&(a / BEAT as u64))
+            {
+                // a clean read proves that no write corrupted these lanes: what they would have held no longer matters
+                for alt in &mut c.alts[lo..hi] {
+                    alt.clear();
+                }
+            }
+            if let Some(bad) = mismatch {
                 let id = self.rbs[p].id;
                 // hypotheses: same-ID reorder, FIXED / WRAP executed as INCR
                 let mut rule = None;
+                if burst == FIXED || burst == WRAP {
+                    let alt = beat_addrs(addr, len, size, INCR);
+                    let a3 = alt[k];
+                    let (l3, h3) = lanes(a3, size, k);
+                    if self.known_all(a3 / BEAT as u64, l3, h3) && self.cmp(a3 / BEAT as u64, l3, h3, &o.rdata).is_none() {
+                        rule = Some(if burst == FIXED { Rule::Fixed } else { Rule::Wrap });
+                    }
+                }
                 if let Some(q) = self.rbs.iter().skip(p + 1).position(|b| b.id == id && b.addrs.len() == n && !b.reserved) {
                     let b2 = &self.rbs[p + 1 + q];
                     let a2 = b2.addrs[k];
@@ -383,16 +401,21 @@ impl Monitor {
                         rule = Some(Rule::Ord);
                     }
                 }
-                if rule.is_none() && (burst == FIXED || burst == WRAP) {
-                    let alt = beat_addrs(addr, len, size, INCR);
-                    let a3 = alt[k];
-                    let (l3, h3) = lanes(a3, size, k);
-                    if self.known_all(a3 / BEAT as u64, l3, h3) && self.cmp(a3 / BEAT as u64, l3, h3, &o.rdata).is_none() {
-                        rule = Some(if burst == FIXED { Rule::Fixed } else { Rule::Wrap });
-                    }
-                }
                 let c = &self.mem[&(a / BEAT as u64)];
-                let rule = rule.unwrap_or_else(|| c.alts[bad].iter().rev().find(|x| x.0 == o.rdata[bad]).map_or(Rule::Data, |x| x.1));
+                let rule = rule.unwrap_or_else(|| {
+                    // the lane holds what the latest write of its kind would have left: the latest alternative of each rule is the only candidate
+                    let mut seen: Vec<Rule> = vec![];
+                    for x in c.alts[bad].iter().rev() {
+                        if seen.contains(&x.1) {
+                            continue;
+                        }
+                        seen.push(x.1);
+                        if x.0 == o.rdata[bad] {
+                            return x.1;
+                        }
+                    }
+                    Rule::Data
+                });
                 let what = format!("rdata lane {bad} at {a:#x} id {id} beat {} is {:#04x}, the shadow has {:#04x}", k + 1, o.rdata[bad], c.data[bad]);
                 self.v(rule, t, what);
             }

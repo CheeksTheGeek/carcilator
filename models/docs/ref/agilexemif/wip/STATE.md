@@ -1,0 +1,38 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# Agilex 5 / Agilex 7 M-Series EMIF shells (lane agilexemif): state and resume note
+
+Design: docs/design/agilex-emif.md. Rules: docs/ref/agilexemif/rules.md (AGX5-*: 20, AGX7M-*: 21). Crate `crates/agilex-emif`; foreign modules `crates/ddr4-mig-carc/src/agilex.rs`
+(`AgxDdr4Mc`) and `crates/ddr5-mc-carc/src/agilex.rs` (`AgxDdr5Core`), shared pin code `crates/agilex-emif/carc_pins.rs.inc`; SV: `rtl/agilex_emif/{agilex_ddr4_core,agilex_ddr5_core,tb_agilex}.sv`;
+tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run_all.sh,faults.txt}`.
+
+## Done
+
+* Item 1 Agilex 5 (DDR4 and DDR5) and item 2 Agilex 7 M-Series (DDR4 and DDR5): port-exact generated shells (80 / 120 / 62 / 60 ports compared both ways against the guides' tables), the 256-bit AXI4
+  front end, the DDR4 (`ddr4-mig`) and DDR5 (`ddr5-mc`) beat backends, the port monitor, 16 shell faults + 10 master faults, Rust tests (`cargo test --release -p agilex-emif`: 12 tests),
+  Carcilator E2E (`tools/agilexemif/run_all.sh <scratch>`), results in docs/ref/agilexemif/e2e-results.txt.
+* Command: `CARC_TAG=agilexemif POOL=3-10 JOBS=6 tools/agilexemif/run_all.sh /mnt/bulk/carc-scratch-models/agilexemif` (builds four models, ~15 min each in parallel when started by hand with
+  `tools/agilexemif/build.sh <config> <dir>`; then `SKIP_BUILD=1` with the SAME scratch dir).
+
+## Not done (resume here)
+
+1. LPDDR4 / LPDDR5 variants of both families (Agilex 5 has LPDDR4 / LPDDR5 sections of 238 / 242 ports, four AXI channels s0..s3; M-Series LPDDR5, 77 ports, with `s0_axi4lite_clk/rst_n`): there is
+   no LPDDR4 / LPDDR5 controller crate (`dfi-phy` has an LPDDR5 PHY only). The front end is protocol independent: a new `Backend` (beat <-> controller) is all it needs.
+2. Agilex 5 second DDR5 channel is instantiated (s1 pins, mem_1 outputs tied) but only s0 is driven by the testbench; no run exercises s1.
+3. ECC: not modelled. Agilex 5: ECC error buffer through the IOSSM mailbox (Chapter 13, Tables 252-253), x32 + ECC components, in-line ECC for LPDDR (Table 29 area); M-Series: ECC events and
+   source IDs (around the "Source ID" text, M-Series line ~2690), x40 / x72 lockstep with `wuser` / `ruser`. `ddr4-mig`'s SECDED(72,64) is NOT the guides' ECC and was not relabelled.
+4. Lockstep (Agilex 5 Tables 10-11, M-Series lockstep section), 6-bit secondary-controller ID, HPS EMIF, `s0_axi4_clock_in` ASYNC mode, `s0_axi4lite_*` IOSSM sideband (outputs tied 0), auto-precharge
+   and ALLSTRB hints (awuser[1:0] / aruser[0]: accepted, no effect), QoS priority, address-map tables (Agilex 5 Tables 234-237: the controllers' own maps are used).
+5. DDR4 channel width: the guides' 256-bit port is an x32 DDR4 channel; `ddr4-dfi` has 8 or 9 lanes only, so the channel is x64 (64 DQ pins, 32-byte beat = half of the 64-byte word).
+6. DDR5 `mem_*` pins are not driven by a device model (the device is behind the DFI in `dfi_phy`): outputs tied, inouts undriven.
+7. Mutation testing (tools/mutate/mutate.py over `chk.rs` and `front.rs`), an independent SV reference *controller*, a compliance-spec map: not done.
+8. Guide inconsistencies to confirm against a newer revision: M-Series `s0_axi4_aruser` printed `inout`; `arlen` text "0 and 128 255"; `awlock` "2-bit" with 'b0 / 'b1 values.
+
+## Decisions "defined here" (each is a rule text in rules.md)
+
+Reserved burst: not executed, SLVERR; exclusive monitor granularity = the burst's byte range, a failed exclusive write does not update memory (AXI4 A7.2.4); reads are answered in accept order;
+writes are posted (B after the last beat is handed to the controller); Agilex 5 FIXED executed per AXI4 (the guide does not restrict it); Agilex 5 awlock ignored; unaligned Agilex 5 access executed with AXI4 lane
+semantics ("might result in a data error" in the guide); widths of every port the guide gives no width for (agx_widths.py).
+
+## Cleanup
+
+`/mnt/bulk/carc-target/agilexemif*`, `/mnt/bulk/carc-scratch-models/agilexemif` (logs, builds) deleted when the lane finished except the E2E result file copied into the repo.

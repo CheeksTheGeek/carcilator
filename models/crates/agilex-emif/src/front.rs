@@ -244,9 +244,9 @@ impl Front {
         o
     }
 
-    /// OrdSwap: the oldest complete read burst is held back (up to 24 clocks) until a burst with the same ID and length behind it is complete, then the two swap places.
+    /// OrdSwap: the oldest complete read burst is held back (up to 600 clocks) until a burst with the same ID and length behind it is complete, then the two swap places.
     fn hold_head(&self) -> bool {
-        self.cfg.fault == Fault::OrdSwap && self.nohold == 0 && self.hold < 24
+        self.cfg.fault == Fault::OrdSwap && self.nohold == 0 && self.hold < 600
     }
 
     fn ord_swap(&mut self) {

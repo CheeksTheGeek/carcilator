@@ -48,7 +48,7 @@ pub fn script(f: Family, seed: u64, ops: usize, base: u64, beats: u64, with_excl
                 let n = 1 + pick(&mut r, 3) as usize;
                 let mut rs = vec![];
                 for q in 0..n {
-                    let mut x = RdSpec::new(if r.step() % 2 == 0 { id } else { (id + q as u32) % 4 }, 0, 0);
+                    let mut x = RdSpec::new(if r.step().is_multiple_of(2) { id } else { (id + q as u32) % 4 }, 0, 0);
                     let (len, burst) = match pick(&mut r, 6) {
                         0 if f == Family::Agx5 => (pick(&mut r, 8) as u8, 0),
                         1 | 2 => ([1u8, 3, 7, 15][pick(&mut r, 4) as usize], 2),
@@ -79,7 +79,7 @@ pub fn script(f: Family, seed: u64, ops: usize, base: u64, beats: u64, with_excl
                 let mut x = RdSpec::new(id, addr, 1);
                 x.lock = 1;
                 v.push(Op::Rd(vec![x]));
-                if r.step() % 2 == 0 {
+                if r.step().is_multiple_of(2) {
                     v.push(Op::Wr(WrSpec::new((id + 1) % 4, addr + 32, 0, s)));
                     s += 1;
                 }

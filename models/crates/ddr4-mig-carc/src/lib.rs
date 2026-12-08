@@ -12,7 +12,9 @@
 //! Every violation prints `DFI VIOLATION ...` / `MIG VIOLATION ...`; the last instance to finish prints the totals.
 
 pub mod dfi_io;
+pub mod agilex;
 pub mod versal;
+pub use agilex::AgxDdr4Mc;
 pub use versal::VersalMc;
 
 use carcilator_rt::foreign::{Foreign, Init, Io};

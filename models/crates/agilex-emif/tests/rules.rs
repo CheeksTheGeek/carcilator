@@ -2,6 +2,7 @@
 //! One negative, one at-limit and one picosecond-exact test per rule and family, on hand-made pin sequences (the monitor sees only the pins).
 //! `neg`: the sequence breaks exactly the rule (and no other); `limit`: the closest legal sequence gives no violation; `ps`: with a 3333 ps clock the violation is
 //! reported at exactly `cycle * 3333` ps, the clock of the offending event (one clock early or late fails).
+#![allow(clippy::too_many_arguments, dead_code)]
 use agilex_emif::chk::{Monitor, Snap};
 use agilex_emif::{AxiIn, AxiOut, BEAT, Cfg, Family, Rule};
 
@@ -149,14 +150,14 @@ fn cases() -> Vec<Case> {
         Case { rule: Rule::Strb, fams: BOTH, allow: &[], narrow: true,
             neg: |p, _| {
                 fill(p);
-                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), u32::MAX & !1), Some((1, 0)));
+                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !1u32), Some((1, 0)));
                 let mut x = d(10);
                 x[0] = d(99)[0];
                 p.rd(2, 0x1000, 0, 1, 0, &[(x, 0, true)], 2)[0]
             },
             lim: |p, _| {
                 fill(p);
-                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), u32::MAX & !1), Some((1, 0)));
+                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !1u32), Some((1, 0)));
                 let mut x = d(99);
                 x[0] = d(10)[0];
                 p.rd(2, 0x1000, 0, 1, 0, &[(x, 0, true)], 2);

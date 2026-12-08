@@ -148,3 +148,35 @@ fn the_response_and_request_code_sets_are_exact() {
     let s = class_sim(&["MD_WR", "MD_RD"]);
     assert_eq!(s.chk.stats.rsp_codes, 1u128 << hmc::cmd::MD_RD_RS | 1u128 << hmc::cmd::MD_WR_RS | 1u128 << rd);
 }
+
+#[test]
+fn a_mode_slot_is_freed_by_the_mode_request_not_by_the_type_of_the_response() {
+    use hmc::pkt::Packet;
+    let mut h = hmc::host::Host::new(hmc::host::HostCfg::new(Rev::V2_1));
+    let mut wr = Packet::new(Rev::V2_1, hmc::cmd::by_name("WR16").code);
+    wr.set_tag(7);
+    let mut md = Packet::new(Rev::V2_1, hmc::cmd::by_name("MD_RD").code);
+    md.set_tag(9);
+    h.outstanding.insert(7, wr);
+    h.outstanding.insert(9, md);
+    h.mode_out = true;
+    // a defective cube answers the write with a MODE WRITE response: the MODE access of tag 9 is still open
+    let mut r = Packet::new(Rev::V2_1, hmc::cmd::MD_WR_RS);
+    r.set_tag(7);
+    h.on_response(&r);
+    assert!(h.mode_out && h.completed == 1 && h.outstanding.len() == 1);
+    // the answer of the MODE request frees the slot, whatever its type
+    let mut r = Packet::new(Rev::V2_1, hmc::cmd::WR_RS);
+    r.set_tag(9);
+    h.on_response(&r);
+    assert!(!h.mode_out && h.completed == 2 && h.outstanding.is_empty());
+    // an ERROR response is an error, not a completion
+    let e = Packet::new(Rev::V2_1, hmc::cmd::ERROR);
+    h.on_response(&e);
+    assert_eq!((h.errors, h.completed), (1, 2));
+    // a response of an unknown tag changes nothing
+    let mut r = Packet::new(Rev::V2_1, hmc::cmd::WR_RS);
+    r.set_tag(100);
+    h.on_response(&r);
+    assert_eq!((h.errors, h.completed), (1, 2));
+}

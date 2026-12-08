@@ -77,52 +77,52 @@ crates/hmc/src/chk.rs:612:cmp:>->>=@612:30	K9 `irtry_len > 0` -> `>= 0`: at leng
 crates/hmc/src/chk.rs:720:logic:||->&&@720:35	K10 the `if` body on lines 695-697 is empty (a comment): any guard is a no-op.
 crates/hmc/src/chk.rs:748:cmp:==->!=@748:97	K11 expects_response only feeds `expects_response && exp.cmd != ERROR` (line 724), i.e. exp is a non-error response; the posted clause never decides because a golden execution of a posted request is None (tests/mut_region_c.rs chk_invariants_behind_the_equivalence_arguments).
 crates/hmc/src/chk.rs:748:logic:&&->||@748:45	K11 expects_response only feeds `expects_response && exp.cmd != ERROR` (line 724), i.e. exp is a non-error response; the posted clause never decides because a golden execution of a posted request is None (tests/mut_region_c.rs chk_invariants_behind_the_equivalence_arguments).
+crates/hmc/src/chk.rs:871:lit:0->1@871:187	message text only: `last.unwrap_or(0)` is inside the message of PS1; `last` is Some there (`last.is_some_and(..)` in the same condition).
+crates/hmc/src/chk.rs:361:invert:invert guard@361	K4 which of h_/c_ training instants an idle beat clears: the legal case is a retraining of both directions (power-on, LxRXPS pulse, Sim::retrain), where each direction clears its own and the other clears the rest, so the end state is the same; only a one-sided idle differs, which is outside the link model. (Same site as the former row chk.rs:340, moved by the PS code.)
+crates/hmc/src/chk.rs:378:invert:invert guard@378	K5 txps_prbs is an empty function; the guard decides nothing. (Former row chk.rs:357.)
+crates/hmc/src/chk.rs:720:invert:invert guard@720	K10 the `if` body is empty (a comment): any guard is a no-op. (Former row chk.rs:695.)
 crates/hmc/src/host.rs:109:lit:0x9E37_79B9_7F4A_7C15->11400714819323198484@109:48	H1 seed whitening constant: any 64-bit multiplier gives another, equally legal stream (the seed only names a stream); see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:114:lit:1->2@114:73	H4 `(1<<bits)-1` -> `-2` differs in bit 0 only, which `& !15` clears next; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:116:lit:0->1@116:212	H5 initial inter-request gap 1 instead of 0: one idle clock before the first request, pacing only; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:133:lit:0xF0->241@133:32	H6 0xF0 -> 0xF1: bit 0 is cleared by `& !15` right after; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:133:lit:15->14@133:41	H6 `!15` -> `!14` on an operand that only has bits 7:4: identical result; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:133:lit:1->2@133:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:133:lit:1->0@133:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:142:lit:100->101@142:31	H8 request class draw below(100) -> below(99 or 101): shifts a percentage threshold by 1 point; stimulus mix only; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:143:lit:128->129@143:88	H9 `<= 128` -> `<= 129`: request sizes are multiples of 16; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:171:lit:2->3@171:36	H8 MODE read/write split 1/2 -> 1/3 or swapped: both commands still issued; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:171:lit:0->1@171:42	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:171:cmp:==->!=@171:39	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:175:lit:8->9@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:175:lit:0->1@175:57	H8 invalid-register draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:175:lit:8->7@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:180:lit:30->29@180:42	H8 atomic share 26% -> 25%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:185:lit:16->15@185:31	H10 `data.len() >= 16` -> `>= 15`: packet data lengths are multiples of 16; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:187:lit:2->3@187:58	H8 zero-mask share 1/2 -> 1/3; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:187:cmp:==->!=@187:61	H8 zero-mask draw inverted: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:187:lit:0->1@187:64	H8 zero-mask draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:193:lit:100->101@193:38	H8 read/write draw below(100) -> below(99 or 101); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:196:lit:80->81@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:196:lit:80->79@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:196:cmp:<-><=@196:26	H8 write/posted-write split `<` -> `<=`; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:205:lit:16->15@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:205:lit:16->17@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:215:lit:2048->2049@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:215:lit:2048->2047@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:243:lit:0->1@243:82	H12 `tokens > 0` -> `tokens > 1` in the start condition: the issue condition (line 216) and the link layer re-check tokens; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:243:cmp:>->>=@243:79	H12 `tokens > 0` -> `>= 0` in the start condition: same; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:265:lit:4->5@265:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/chk.rs:871:lit:0->1@871:187	message text only: `last.unwrap_or(0)` is inside the message of PS1; `last` is Some there (`last.is_some_and(..)` in the same condition).
-crates/hmc/src/chk.rs:361:invert:invert guard@361	K4 which of h_/c_ training instants an idle beat clears: the legal case is a retraining of both directions (power-on, LxRXPS pulse, Sim::retrain), where each direction clears its own and the other clears the rest, so the end state is the same; only a one-sided idle differs, which is outside the link model. (Same site as the former row chk.rs:340, moved by the PS code.)
-crates/hmc/src/chk.rs:378:invert:invert guard@378	K5 txps_prbs is an empty function; the guard decides nothing. (Former row chk.rs:357.)
-crates/hmc/src/chk.rs:720:invert:invert guard@720	K10 the `if` body is empty (a comment): any guard is a no-op. (Former row chk.rs:695.)
-crates/hmc/src/host.rs:116:lit:0->1@116:212	H5 initial inter-request gap 1 instead of 0: one idle clock before the first request, pacing only; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:154:lit:24->25@154:43	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
-crates/hmc/src/host.rs:154:lit:24->23@154:43	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
-crates/hmc/src/host.rs:155:lit:1->2@155:27	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:155:lit:1->0@155:27	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:155:lit:32->33@155:47	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:155:lit:1->2@155:27	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:154:lit:24->23@154:43	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:155:lit:32->31@155:47	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:165:lit:2->3@165:77	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:165:lit:0->1@165:83	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
 crates/hmc/src/host.rs:165:cmp:==->!=@165:80	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
-crates/hmc/src/host.rs:170:lit:4->5@170:57	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:170:cmp:<-><=@170:54	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:249:lit:3->2@249:149	H12 link queue bound 3 -> 2: pacing only (the link sends as tokens allow); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:249:lit:0->1@249:173	H12 issue needs `tokens > 1` instead of `> 0`: the link layer holds a packet until its tokens are there, so this only delays; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:249:cmp:>->>=@249:170	H12 issue allowed at `tokens >= 0`: the link layer holds the packet until its tokens are there; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:170:lit:4->5@170:57	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:lit:2->3@171:36	H8 MODE read/write split 1/2 -> 1/3 or swapped: both commands still issued; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:lit:0->1@171:42	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:cmp:==->!=@171:39	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:8->9@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:8->7@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:0->1@175:57	H8 invalid-register draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:180:lit:30->29@180:42	H8 atomic share 26% -> 25%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:185:lit:16->15@185:31	H10 `data.len() >= 16` -> `>= 15`: packet data lengths are multiples of 16; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:lit:2->3@187:58	H8 zero-mask share 1/2 -> 1/3; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:lit:0->1@187:64	H8 zero-mask draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:cmp:==->!=@187:61	H8 zero-mask draw inverted: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:193:lit:100->101@193:38	H8 read/write draw below(100) -> below(99 or 101); see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:lit:80->81@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:cmp:<-><=@196:26	H8 write/posted-write split `<` -> `<=`; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:lit:80->79@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:205:lit:16->17@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:205:lit:16->15@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:215:lit:2048->2047@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:215:lit:2048->2049@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:249:lit:0->1@249:82	H12 `tokens > 0` -> `tokens > 1` in the start condition: the issue condition (line 216) and the link layer re-check tokens; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:249:cmp:>->>=@249:79	H12 `tokens > 0` -> `>= 0` in the start condition: same; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:lit:0->1@255:173	H12 issue needs `tokens > 1` instead of `> 0`: the link layer holds a packet until its tokens are there, so this only delays; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:lit:3->2@255:149	H12 link queue bound 3 -> 2: pacing only (the link sends as tokens allow); see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:cmp:>->>=@255:170	H12 issue allowed at `tokens >= 0`: the link layer holds the packet until its tokens are there; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:271:lit:4->5@271:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md

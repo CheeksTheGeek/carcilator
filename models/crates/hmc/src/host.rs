@@ -220,20 +220,26 @@ impl Host {
         self.issued >= self.cfg.total && self.outstanding.is_empty()
     }
 
+    /// Book-keeping of one response: an ERROR response counts as an error; any other closes the request of its tag, and a MODE request (not the response type: a defective
+    /// cube may answer a write with a MODE WRITE response) frees the single MODE slot.
+    pub fn on_response(&mut self, p: &Packet) {
+        if p.cmd() == cmd::ERROR {
+            self.errors += 1;
+        } else if let Some(req) = self.outstanding.remove(&p.tag()) {
+            self.completed += 1;
+            if cmd::by_code(req.cmd()).is_some_and(|c| c.name.starts_with("MD_")) {
+                self.mode_out = false;
+            }
+        }
+    }
+
     /// One clock: `rx` arrived; returns the FLIT to send.
     pub fn step(&mut self, rx: Flit) -> Flit {
         for e in self.link.rx(rx) {
             match e {
                 Ev::Rx(p) => {
                     self.link.release(p.flits() as u32);
-                    if p.cmd() == cmd::ERROR {
-                        self.errors += 1;
-                    } else if self.outstanding.remove(&p.tag()).is_some() {
-                        self.completed += 1;
-                        if p.cmd() == cmd::MD_RD_RS || p.cmd() == cmd::MD_WR_RS {
-                            self.mode_out = false;
-                        }
-                    }
+                    self.on_response(&p);
                 }
                 Ev::RxPoisoned(p) => self.link.release(p.flits() as u32),
                 _ => {}

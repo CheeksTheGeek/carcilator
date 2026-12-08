@@ -22,6 +22,8 @@ agilex-emif = { path = "../agilex-emif" }
 # the Versal Soft DDR4 shell core; the fault feature enables the model faults of the fault isolation runs (+V4_FAULT=<n>)
 versal-ddr4 = { path = "../versal-ddr4", features = ["fault"] }
 versal-ddr4-ecc = { path = "../versal-ddr4-ecc", features = ["fault"] }
+# the Versal NoC DDRMC user refresh port (PG313 Table 14): model, script, monitor
+versal-uref = { path = "../versal-uref" }
 
 [profile.release]
 debug = 1

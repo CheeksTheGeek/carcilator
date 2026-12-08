@@ -13,8 +13,10 @@
 
 pub mod dfi_io;
 pub mod agilex;
+pub mod uref;
 pub mod versal;
 pub use agilex::AgxDdr4Mc;
+pub use uref::UrefMc;
 pub use versal::VersalMc;
 
 use carcilator_rt::foreign::{Foreign, Init, Io};

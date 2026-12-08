@@ -28,6 +28,8 @@ use ddr4_dfi::params::DramParams;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 const NEVER: i64 = -1_000_000;
+/// `next_ref` of a rank the controller never refreshes by itself (`internal_refresh == false`).
+const NO_REF: i64 = i64::MAX / 2;
 const QDEPTH: usize = 8;
 const WDF_DEPTH: usize = 8;
 const RD_INFLIGHT: usize = 16;
@@ -185,6 +187,9 @@ pub struct Controller {
     last_rd_any: i64,
     ref_done: Vec<i64>,
     next_ref: Vec<i64>,
+    /// `false` = the controller never schedules a refresh by itself (Versal DDRMC user refresh mode, PG313: "the MC does not track tREFI"); only
+    /// `AppIn::ref_req` refreshes. Default `true` (the MIG behaviour).
+    pub internal_refresh: bool,
     /// The rank being refreshed (`ref_state` 1).
     ref_rk: usize,
     /// ODT pin masks wanted at a memory clock.
@@ -269,6 +274,7 @@ impl Controller {
             last_rd_any: NEVER,
             ref_done: vec![NEVER; nr],
             next_ref: vec![0; nr],
+            internal_refresh: true,
             ref_rk: 0,
             odt_sched: BTreeMap::new(),
             odt_last: 0,
@@ -404,7 +410,7 @@ impl Controller {
             if open.is_empty() {
                 let ready = self.banks[rk].iter().flatten().all(|b| g >= b.pre + self.p.trp as i64) && g >= self.ref_done[rk];
                 if ready {
-                    self.next_ref[rk] += self.p.trefi as i64;
+                    self.next_ref[rk] = if self.internal_refresh { self.next_ref[rk] + self.p.trefi as i64 } else { NO_REF };
                     self.ref_done[rk] = g + self.p.trfc as i64;
                     self.stats.refreshes += 1;
                     self.refs_since_zq += 1;
@@ -877,7 +883,11 @@ impl Controller {
             if self.phase == Phase::Run {
                 for rk in 0..self.nr {
                     // the ranks refresh staggered by tREFI / ranks
-                    self.next_ref[rk] = (now + 2 * r + self.p.trefi as u64) as i64 + (rk as u32 * self.p.trefi / self.nr as u32) as i64;
+                    self.next_ref[rk] = if self.internal_refresh {
+                        (now + 2 * r + self.p.trefi as u64) as i64 + (rk as u32 * self.p.trefi / self.nr as u32) as i64
+                    } else {
+                        NO_REF
+                    };
                 }
                 // all banks idle: timing state starts clean (the init script ended with tZQinit)
             }

@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "versal-uref"
+description = "Versal NoC DDRMC user refresh port (PG313 Table 14, Figure 23, Table 15): model, port monitor with cited rules, faults"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dev-dependencies]
+ddr4 = { path = "../ddr4" }
+ddr4-dfi = { path = "../ddr4-dfi" }
+ddr4-mig = { path = "../ddr4-mig" }

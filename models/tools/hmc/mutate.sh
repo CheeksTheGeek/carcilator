@@ -36,7 +36,7 @@ hooks() {
   local list
   list=$(taskset -c "$CPUS" cargo test --release -p hmc --features mutation --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
   # the cheap rule tests first; a killed mutant stops at the first failing binary
-  for n in rules_pk rules_lk rules_lk2 rules_tx rules_misc rules_phy catalogue clean; do
+  for n in rules_pk rules_lk rules_lk2 rules_tx rules_misc rules_phy rules_ps class_runs catalogue clean; do
     while IFS= read -r b; do [ "$(basename "$b" | sed 's/-[0-9a-f]*$//')" = "$n" ] && bins+=("$b"); done <<< "$list"
   done
   [ "${#bins[@]}" -ge 6 ] || { echo "hooks: only ${#bins[@]} test binaries"; exit 1; }
@@ -103,7 +103,7 @@ srcmut() { # <out> <files...> -- <extra mutate.py args>
 }
 
 emit() {
-  srcmut "$OUT_DIR/mutation-source-emit.tsv" crates/hmc/src/chk.rs -- --stage1 "chk.rs=rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy,catalogue"
+  srcmut "$OUT_DIR/mutation-source-emit.tsv" crates/hmc/src/chk.rs -- --stage1 "chk.rs=rules_ps,rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy,catalogue"
 }
 
 region() {
@@ -115,7 +115,7 @@ region() {
     files+=("crates/hmc/src/$f.rs")
     regs+=(--region "crates/hmc/src/$f.rs:1-$n:$f")
   done
-  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=rules_phy,clean;link.rs=rules_lk,rules_lk2,clean;host.rs=mut_region_a;cmd.rs=mut_region_a;timing_gen.rs=mut_region_a"
+  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=mut_region_c,rules_ps,rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=mut_region_c,rules_phy,clean;pkt.rs=mut_region_c;link.rs=link_flit,rules_lk,rules_lk2;host.rs=mut_region_a,class_runs;cmd.rs=mut_region_a;timing_gen.rs=mut_region_a;cube.rs=mut_region_d;addr.rs=mut_region_d;atomic.rs=mut_region_d;mem.rs=mut_region_d;crc.rs=mut_region_d"
 }
 
 case "$WHAT" in

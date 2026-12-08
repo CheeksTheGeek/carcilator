@@ -337,9 +337,9 @@ impl LinkEnd {
                 p.seal();
                 self.saved[i] = p.clone();
                 if self.quirks.replay_alter {
-                    // a reserved header bit (RES[23]) changes: the packet differs from the original, nothing a receiver acts on
+                    // a reserved header bit (RES[60:58], reserved in both revisions; bit 23 is TAG[8] in 1.1) changes: the packet differs from the original, nothing a receiver acts on
                     self.quirks.replay_alter = false;
-                    p.hdr ^= 1 << 23;
+                    p.hdr ^= 1 << 59;
                     p.seal();
                 }
                 if self.quirks.replay_seq_add != 0 {

@@ -120,6 +120,10 @@ struct Side {
     tret_seen: bool,
 }
 
+/// tQUIESCE: the quiet time after the last request that makes sleep entry legal although a response is missing. HMC 2.1 Power State Management names it and gives no value:
+/// defined here (10 us).
+pub const TQUIESCE_PS: u64 = 10_000_000;
+
 pub struct Checker {
     pub cfg: ChkCfg,
     s: [Side; 2],
@@ -143,6 +147,12 @@ pub struct Checker {
     rxps_edge: Option<u64>,
     rxps_fall: Option<u64>,
     rxps_rise: Option<u64>,
+    /// at the last LxRXPS fall: (time, a non-posted request was outstanding, time of the last request): judged by PS1 once the pulse is known to be a sleep
+    sleep_snap: Option<(u64, bool, Option<u64>)>,
+    last_req_t: Option<u64>,
+    /// P_RST_N rose with LxRXPS low: the link is in down mode until LxRXPS rises (PS3); the violation is reported once per down period
+    down_init: bool,
+    down_reported: bool,
     txps_fall: Option<u64>,
     txps: bool,
     pub stats: Stats,
@@ -160,6 +170,9 @@ pub struct Stats {
     pub irtry_streams: u64,
     pub atomics: u64,
     pub reads_checked: u64,
+    /// bit n set: a request with CMD n was answered and the answer judged equal to the golden cube's; the same for the response commands
+    pub req_codes: u128,
+    pub rsp_codes: u128,
 }
 
 fn flits_of(d: usize, p: &Packet) -> u32 {
@@ -198,6 +211,10 @@ impl Checker {
             rxps_edge: None,
             rxps_fall: None,
             rxps_rise: None,
+            sleep_snap: None,
+            last_req_t: None,
+            down_init: false,
+            down_reported: false,
             txps_fall: None,
             txps: true,
             stats: Stats::default(),
@@ -265,6 +282,10 @@ impl Checker {
 
     pub fn beat(&mut self, t: u64, d: usize, k: u8, f: Flit) {
         self.pending_check(t, if d == C2H { Some(Cond::CubeKind(k)) } else { None });
+        if d == C2H && k != 0 && self.down_init && !self.rxps && !self.down_reported {
+            self.down_reported = true;
+            self.v(Rule::PsDownQuiet, t, format!("cube transmits (k={k}) in down mode (LxRXPS low since P_RST_N rose)"));
+        }
         if d == C2H {
             if let Some(tf) = self.txps_fall {
                 if !self.txps && k != 0 && t > tf + limu("tSME", tm::TSME_MAX) {
@@ -487,6 +508,9 @@ impl Checker {
                 self.s[C2H].tret_seen = true;
             }
         }
+        if d == H2C && !self.rxps && info.is_some_and(|c| c.kind == Kind::Request) {
+            self.v(Rule::PsNoRequest, t, format!("request {:#x} while LxRXPS is low", p.cmd()));
+        }
         // ---- packet integrity ----
         if p.crc_state() == CrcState::Bad {
             self.v(Rule::PkCrc, t, format!("CRC {:08x}, expected {:08x}", p.crc(), p.compute_crc()));
@@ -690,6 +714,7 @@ impl Checker {
 
     // ------------------------------------------------------------------ transaction layer
     fn request(&mut self, t: u64, p: Packet) {
+        self.last_req_t = Some(t);
         self.stats.requests += 1;
         let info = cmd::by_code(p.cmd());
         if self.cfg.stress_invalid || info.is_some() {
@@ -759,6 +784,8 @@ impl Checker {
             self.v(Rule::TxErrstat, t, format!("ERRSTAT {:#x}, expected {:#x}", r.errstat(), exp.errstat()));
             return;
         }
+        self.stats.req_codes |= 1u128 << (req.cmd() & 127);
+        self.stats.rsp_codes |= 1u128 << (r.cmd() & 127);
         let info = cmd::by_code(req.cmd());
         let atomic = info.is_some_and(|i| i.atomic);
         let rule = if atomic {
@@ -810,6 +837,8 @@ impl Checker {
                         }
                     }
                     self.rst = true;
+                    self.down_init = !self.rxps;
+                    self.down_reported = false;
                     self.phy[H2C].reset();
                     self.phy[C2H].reset();
                     self.reset_link();
@@ -830,11 +859,18 @@ impl Checker {
                         }
                     }
                     self.rxps_fall = Some(t);
+                    self.sleep_snap = Some((t, self.outstanding() > 0, self.last_req_t));
                 } else if let Some(f) = self.rxps_fall.take() {
+                    self.down_init = false;
                     let w = t - f;
                     if w < limu("tLRP_min", tm::TLRP_MIN) {
                         self.v(Rule::PwTlrp, t, format!("LxRXPS low pulse {w} ps"));
                     } else if w > limu("tLRP", tm::TLRP_MAX) {
+                        if let Some((tf, busy, last)) = self.sleep_snap {
+                            if busy && last.is_some_and(|l| tf.saturating_sub(l) < limu("tQUIESCE", TQUIESCE_PS)) {
+                                self.v(Rule::PsQuiesce, t, format!("sleep entered at t={tf} with a request outstanding and {} ps since the last request", tf.saturating_sub(last.unwrap_or(0))));
+                            }
+                        }
                         if w < limu("tSREF", tm::TSREF_MIN) {
                             self.v(Rule::PwTsref, t, format!("sleep of {w} ps"));
                         }

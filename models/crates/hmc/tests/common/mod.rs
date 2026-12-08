@@ -143,6 +143,9 @@ impl Sim {
         let mut cur: Vec<Flit> = vec![];
         let mut t0 = 0;
         let mut want = 0usize;
+        // LNG is HMC 2.1 Table 12 / 14 header bits [11:7] (5 bits, up to 17 FLITs); the revision 1.1 layout (docs/ref/hmc/README.md, openHMC) has LNG[10:7] and DLN[14:11], so
+        // bit 11 is a DLN bit there and a 5-bit read would misparse every packet whose DLN is odd.
+        let mask: u64 = if self.chk.cfg.rev == Rev::V2_1 { 0x1F } else { 0xF };
         for (t, dd, f) in &self.log {
             if *dd != d {
                 continue;
@@ -152,7 +155,7 @@ impl Sim {
                     continue;
                 }
                 t0 = *t;
-                want = ((*f as u64 >> 7) & 0x1F) as usize;
+                want = ((*f as u64 >> 7) & mask) as usize;
             }
             cur.push(*f);
             if cur.len() == want.max(1) {

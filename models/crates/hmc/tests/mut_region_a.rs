@@ -69,9 +69,9 @@ const TABLE: &[Row] = &[
     ("MD_WR_RS", 0b0111011, Kind::Response, 1, Resp::None, 0, false, false, 1),
     ("ERROR", 0b0111110, Kind::Response, 1, Resp::None, 0, false, false, 1),
     ("NULL", 0b0000000, Kind::Flow, 1, Resp::None, 0, false, false, 1),
-    ("PRET", 0b0000011, Kind::Flow, 1, Resp::None, 0, false, false, 1),
-    ("TRET", 0b0000101, Kind::Flow, 1, Resp::None, 0, false, false, 1),
-    ("IRTRY", 0b0000111, Kind::Flow, 1, Resp::None, 0, false, false, 1),
+    ("PRET", 0b0000001, Kind::Flow, 1, Resp::None, 0, false, false, 1),
+    ("TRET", 0b0000010, Kind::Flow, 1, Resp::None, 0, false, false, 1),
+    ("IRTRY", 0b0000011, Kind::Flow, 1, Resp::None, 0, false, false, 1),
 ];
 
 #[test]
@@ -105,9 +105,9 @@ fn cmd_lookups_by_code_name_and_revision_follow_the_table() {
 #[test]
 fn cmd_named_codes_of_responses_and_flow_commands_are_tables_100_101() {
     assert_eq!(cmd::NULL, 0b000_0000);
-    assert_eq!(cmd::PRET, 0b000_0011);
-    assert_eq!(cmd::TRET, 0b000_0101);
-    assert_eq!(cmd::IRTRY, 0b000_0111);
+    assert_eq!(cmd::PRET, 0b000_0001);
+    assert_eq!(cmd::TRET, 0b000_0010);
+    assert_eq!(cmd::IRTRY, 0b000_0011);
     assert_eq!(cmd::RD_RS, 0b011_1000);
     assert_eq!(cmd::WR_RS, 0b011_1001);
     assert_eq!(cmd::MD_RD_RS, 0b011_1010);

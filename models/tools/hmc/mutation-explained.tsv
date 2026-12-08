@@ -1,50 +1,128 @@
 # mutant <TAB> reason (an equivalent mutant no test can tell apart). See docs/ref/hmc/mutation-report.md.
-crates/hmc/src/chk.rs:378:disable:disable InTiming	equivalent: the report at the cube TS1 beat duplicates the pending deadline (armed at the host TS1 with due = host TS1 + tRESP2, same limit) that pending_check() reports at the same beat before training() runs: both fire iff t > host TS1 + tRESP2; the duplicate adds a second violation of the same rule at the same ps, never a different one
-crates/hmc/src/chk.rs:368:lit:3->4@368:29	equivalent: only changes when h_ts1 is refreshed (every host TS1 beat instead of the first); h_ts1 is read only by the duplicate report at chk.rs:378, and the deadline itself is the armed pending entry (arm() keeps the first one)
-crates/hmc/src/chk.rs:496:lit:1->2@496:191	equivalent: for revision 1.1 CMD is 6 bits (pkt.rs cmd()), so no command with since = 2 (all have code >= 0x40, test pk3_every_command_is_from_revision_1_or_2...) can be received; raising the 1.1 ceiling to 2 admits nothing
-crates/hmc/src/chk.rs:496:lit:2->3@496:202	equivalent: no command has since > 2 (test pk3_every_command_is_from_revision_1_or_2...), so a ceiling of 3 admits nothing more than 2
-crates/hmc/src/host.rs:101:lit:0x9E37_79B9_7F4A_7C15->11400714819323198486@101:48	H1 seed whitening constant: any 64-bit multiplier gives another, equally legal stream (the seed only names a stream); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:101:lit:0x9E37_79B9_7F4A_7C15->11400714819323198484@101:48	H1 seed whitening constant: any 64-bit multiplier gives another, equally legal stream (the seed only names a stream); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:101:lit:1->2@101:73	H2 `| 1` -> `| 2`: the xorshift state stays nonzero for every seed (seed 0 too, pinned by host_seed_zero_still_gives_a_varied_stream); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:106:lit:0->1@106:20	H3 pool size 47 instead of 48 distinct blocks: stimulus working-set size, no rule depends on it; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:106:lit:1->2@106:73	H4 `(1<<bits)-1` -> `-2` differs in bit 0 only, which `& !15` clears next; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:108:lit:0->1@108:172	H5 initial inter-request gap 1 instead of 0: one idle clock before the first request, pacing only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:125:lit:0xF0->241@125:32	H6 0xF0 -> 0xF1: bit 0 is cleared by `& !15` right after; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:125:lit:15->14@125:41	H6 `!15` -> `!14` on an operand that only has bits 7:4: identical result; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:125:lit:1->0@125:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:125:lit:1->2@125:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:134:lit:100->99@134:31	H8 request class draw below(100) -> below(99 or 101): shifts a percentage threshold by 1 point; stimulus mix only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:134:lit:100->101@134:31	H8 request class draw below(100) -> below(99 or 101): shifts a percentage threshold by 1 point; stimulus mix only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:135:lit:128->129@135:88	H9 `<= 128` -> `<= 129`: request sizes are multiples of 16; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:137:lit:4->5@137:50	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:137:cmp:<-><=@137:47	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:138:lit:2->3@138:36	H8 MODE read/write split 1/2 -> 1/3 or swapped: both commands still issued; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:138:lit:0->1@138:42	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:138:cmp:==->!=@138:39	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:142:lit:8->9@142:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:142:lit:0->1@142:57	H8 invalid-register draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:142:lit:8->7@142:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:147:lit:30->29@147:42	H8 atomic share 26% -> 25%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:152:lit:16->15@152:31	H10 `data.len() >= 16` -> `>= 15`: packet data lengths are multiples of 16; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:154:lit:2->3@154:58	H8 zero-mask share 1/2 -> 1/3; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:154:lit:0->1@154:64	H8 zero-mask draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:154:cmp:==->!=@154:61	H8 zero-mask draw inverted: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:160:lit:100->99@160:38	H8 read/write draw below(100) -> below(99 or 101); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:160:lit:100->101@160:38	H8 read/write draw below(100) -> below(99 or 101); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:163:lit:80->81@163:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:161:lit:45->44@161:37	H8 read share 45% -> 44%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:163:lit:80->79@163:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:163:cmp:<-><=@163:26	H8 write/posted-write split `<` -> `<=`; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:172:lit:16->17@172:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:172:lit:0->1@172:49	H8 poisoned-write draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:172:lit:16->15@172:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:182:lit:2048->2049@182:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:182:lit:2048->2047@182:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:210:lit:0->1@210:82	H12 `tokens > 0` -> `tokens > 1` in the start condition: the issue condition (line 216) and the link layer re-check tokens; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:210:cmp:>->>=@210:79	H12 `tokens > 0` -> `>= 0` in the start condition: same; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:214:lit:0->1@214:29	H5 gap `> 0` -> `> 1`: one clock less between two requests; pacing only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:216:lit:3->2@216:115	H12 link queue bound 3 -> 2: pacing only (the link sends as tokens allow); see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:216:lit:0->1@216:139	H12 issue needs `tokens > 1` instead of `> 0`: the link layer holds a packet until its tokens are there, so this only delays; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:216:cmp:>->>=@216:136	H12 issue allowed at `tokens >= 0`: the link layer holds the packet until its tokens are there; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:228:lit:4->5@228:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md
-crates/hmc/src/host.rs:228:lit:4->3@228:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/link.rs:150:lit:0->1@150:21	asm_len is written (`self.asm_len = lng`) whenever a packet starts, before the first read, which needs a non-empty `asm`; the constructor value is never read (L1).
+crates/hmc/src/link.rs:154:lit:0->1@154:23	clear_cnt is only compared with irtry_rx together with `error_abort`, and error_abort is entered only through abort(), which sets clear_cnt = 0; outside an abort the counter is overwritten (`clear_cnt = 0`) by every NULL FLIT, packet and StartRetry IRTRY before it matters, and a ClearErrorAbort outside an abort has no effect for any count (L2).
+crates/hmc/src/link.rs:155:lit:0->1@155:19	timer is advanced only while error_abort, which abort() enters after `timer = 0`; the constructor value is never read (L3).
+crates/hmc/src/link.rs:156:lit:0->1@156:22	attempts is read only while error_abort; abort() resets it first (L3).
+crates/hmc/src/link.rs:206:lit:64->65@206:43	rtc_code_for(n) is the largest code whose token count is <= n and the largest code returns 64: rtc_code_for(65) == rtc_code_for(64) == 7, so min(64) vs min(65) gives the same code and the same 64 tokens used (L4).
+crates/hmc/src/link.rs:471:invert:invert guard@471	both branches of `if !self.error_abort { extract(&p, false) } else { take_rrp(p.rrp()) }` do the same thing: extract(p, false) is take_rrp(p.rrp()) with no further effect (frp_too = false) (L5).
+crates/hmc/src/link.rs:490:lit:0->1@490:33	timer is reset by the next abort() before it is read again (it only runs while error_abort); the value left behind by a cleared abort is never observed (L3).
+crates/hmc/src/link.rs:491:lit:0->1@491:36	attempts is reset by the next abort() before it is read again (L3).
+crates/hmc/src/pkt.rs:35:lit:64->65@35:20	C1 `put` mask for n == 64: no caller passes 64 (widths are at most 34), so the branch is never taken; 63/65 only change a case that does not occur.
+crates/hmc/src/pkt.rs:35:lit:64->63@35:20	C1 `put` mask for n == 64: no caller passes 64 (widths are at most 34), so the branch is never taken; 63/65 only change a case that does not occur.
+crates/hmc/src/pkt.rs:40:lit:64->65@40:20	C1 `get` mask for n == 64: no caller passes 64 (widths are at most 34).
+crates/hmc/src/pkt.rs:40:lit:64->63@40:20	C1 `get` mask for n == 64: no caller passes 64 (widths are at most 34).
+crates/hmc/src/pkt.rs:50:lit:0->1@50:39	C7 Packet::new hdr starts 0 -> 1: set_cmd(code) on the next line overwrites bits 6:0 including bit 0.
+crates/hmc/src/pkt.rs:83:lit:4->5@83:38	C2 revision 1.1 set_lng: a 5-bit write of the 4-bit LNG puts value bit 4 into bit 11, which the DLN write on the next line overwrites with value bit 0 (DLN = LNG).
+crates/hmc/src/pkt.rs:118:lit:3->4@118:26	C3 CUB is bits 63:61; a 4-bit read reaches bit 64 of a u64, which does not exist, so width 4 equals width 3.
+crates/hmc/src/pkt.rs:121:lit:3->4@121:31	C3 CUB write: bit 64 of a 4-bit field falls off the u64 shift.
+crates/hmc/src/pkt.rs:140:lit:32->33@140:27	C4 CRC is bits 63:32; width 33 reaches bit 64 which does not exist.
+crates/hmc/src/pkt.rs:143:lit:32->33@143:32	C4 CRC write: width 33 reaches bit 64 which does not exist.
+crates/hmc/src/pkt.rs:248:lit:16->17@248:39	C5 Vec::with_capacity hint: capacity has no observable effect on the bytes.
+crates/hmc/src/pkt.rs:248:lit:16->15@248:39	C5 Vec::with_capacity hint: capacity has no observable effect on the bytes.
+crates/hmc/src/pkt.rs:311:lit:1->0@311:13	C6 rtc_code_for loop starting at code 0: rtc_tokens(0) = 0 <= n sets best = 0, the initial value, and later codes overwrite it.
+crates/hmc/src/phy.rs:71:lit:1->2@71:28	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:1->0@71:28	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:0x9E37_79B9->2654435768@71:44	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:0x5BD1_E995->1540483478@71:59	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:0x5BD1_E995->1540483476@71:59	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:0x9E37_79B9->2654435770@71:44	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:7->6@71:84	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:71:lit:7->8@71:84	P1 seed constants (golden ratio, murmur constant, rotate 7, lane + 1): the seed is "defined here" (README section 8); only nonzero, inside the register and different per lane are required, and phy_seeds_are_nonzero_distinct_and_within_the_register checks exactly that for both revisions (a mutant that broke it is killed).
+crates/hmc/src/phy.rs:174:lit:0->1@174:70	P2 Tx::new initial nbeats / last_k / ts_chars: nbeats is reset in start() before the first beat, last_k is only compared with 2 and written on every beat, ts_chars is reset when last_k != 2 (first TS1 beat).
+crates/hmc/src/phy.rs:174:lit:0->1@174:92	P2 Tx::new initial nbeats / last_k / ts_chars: nbeats is reset in start() before the first beat, last_k is only compared with 2 and written on every beat, ts_chars is reset when last_k != 2 (first TS1 beat).
+crates/hmc/src/phy.rs:174:lit:0->1@174:121	P2 Tx::new initial nbeats / last_k / ts_chars: nbeats is reset in start() before the first beat, last_k is only compared with 2 and written on every beat, ts_chars is reset when last_k != 2 (first TS1 beat).
+crates/hmc/src/phy.rs:214:lit:0->1@214:25	P3 `[0u8; LANES]` initial value in ts1_beat: both branches overwrite every byte.
+crates/hmc/src/phy.rs:235:lit:0->1@235:26	P4 idle beat sets last_k = 0 -> 1: last_k is only compared with 2.
+crates/hmc/src/phy.rs:257:lit:1->2@257:72	P5 `k == 1` in the training-generator condition: for k = 1 plain is 0, so `plain == 0` already holds and the disjunct is redundant (any literal leaves the same set).
+crates/hmc/src/phy.rs:257:lit:1->0@257:72	P5 `k == 1` in the training-generator condition: for k = 1 plain is 0, so `plain == 0` already holds and the disjunct is redundant (any literal leaves the same set).
+crates/hmc/src/phy.rs:327:lit:0->1@327:22	P6 LineChk::new ts_chars 0 -> 1: reset when last_k != 2 before first use.
+crates/hmc/src/phy.rs:330:lit:0->1@330:20	P6 LineChk::new last_k 0 -> 1: only compared with 2.
+crates/hmc/src/phy.rs:328:lit:0->1@328:27	P6 LineChk::new ts_first_seq initial: written for every lane at the first TS1 character before any read.
+crates/hmc/src/phy.rs:350:lit:0->1@350:22	P4 reset(): last_k 0 -> 1, only compared with 2.
+crates/hmc/src/phy.rs:369:lit:0->1@369:26	P4 idle beat: last_k 0 -> 1, only compared with 2.
+crates/hmc/src/phy.rs:385:cmp:>->>=@385:29	P7 `run_len > 0` -> `>= 0`: a fresh lane has run_bit false and run_len 0; for x == false it sets run_len 1, run_bit false: identical to the else branch; for x == true the `x == run_bit` test fails and the else branch runs.
+crates/hmc/src/phy.rs:405:lit:0->1@405:29	P8 for i in 0..n -> 1..n: bit i = 0 lands in hist bit n-1, which the left shift and mask(n) on line 411 drop at once.
+crates/hmc/src/phy.rs:409:lit:1->2@409:31	P9 `seen += 1` after the polarity is fixed: `seen < n` is never true again once seen >= n, so 0, 1 or 2 all behave the same.
+crates/hmc/src/phy.rs:409:lit:1->0@409:31	P9 `seen += 1` after the polarity is fixed: `seen < n` is never true again once seen >= n, so 0, 1 or 2 all behave the same.
+crates/hmc/src/cube.rs:67:lit:0->1@67:121	equivalent (D1): Cube::new initial cycle. cycle is read only in queue() (ready time = cycle + latency + vault%4) and in step() (ready when t <= cycle), both against the same counter, so an offset of the origin cancels; every response keeps its latency (cube_response_leaves_latency_plus_vault_mod_4_clocks_after_the_request measures it from the executed counter).
+crates/hmc/src/cube.rs:112:lit:1->2@112:121	equivalent (D5): the revision 1.1 ceiling of the command table. A revision 1.1 CMD is 6 bits (pkt.rs cmd()) and every command of since = 2 has a code of 0x40 or more (cube_command_table_invariants_behind_the_equivalence_arguments), so a ceiling of 2 admits no code a 1.1 packet can carry.
+crates/hmc/src/cube.rs:112:lit:2->3@112:132	equivalent (D5): the revision 2 ceiling; no command has since > 2 (same invariant test).
+crates/hmc/src/cube.rs:112:logic:&&->||@112:76	equivalent (D6): handle() is only reached from step() and execute_golden(), which both divert a response or a flow packet first; is_response / is_flow are exactly the other two Kinds (invariant test), so c.kind == Request holds for every packet that arrives.
+crates/hmc/src/cube.rs:170:lit:15->14@170:45	equivalent (D2): map.blocks(adrs & !15, 16)[0]; blocks() clears ADRS[3:0] again (base = adrs & !(b-1), off = adrs & (b-1) & !15), so !14 (which keeps ADRS[0]) gives the same block address. The neighbour mutant !16 is killed (cube_atomic_block_is_selected_by_adrs_4_and_up).
+crates/hmc/src/cube.rs:170:lit:16->17@170:49	equivalent (D2): blocks(.., 17) yields bytes / 16 = 1 block, the same as 16.
+crates/hmc/src/cube.rs:239:lit:16->17@239:37	equivalent (D3): the fallback of finish_atomic for an empty response data is never taken: every atomic with a read response sets 16 bytes (cube_every_read_response_atomic_returns_a_full_data_flit) and the poisoned path gives vec![0; 16] through unwrap_or_else.
+crates/hmc/src/cube.rs:239:lit:16->15@239:37	equivalent (D3): same unreachable fallback.
+crates/hmc/src/cube.rs:239:lit:0->1@239:34	equivalent (D3): same unreachable fallback.
+crates/hmc/src/addr.rs:125:lit:1->2@125:34	equivalent (D2): off = adrs & (b-1) & !15; (b-1) and (b-2) differ only in bit 0, which !15 clears.
+crates/hmc/src/addr.rs:126:lit:16->15@126:47	equivalent (D2): Vec::with_capacity hint (bytes / 16), no value.
+crates/hmc/src/addr.rs:126:lit:16->17@126:47	equivalent (D2): Vec::with_capacity hint, no value.
+crates/hmc/src/addr.rs:129:lit:1->2@129:36	equivalent (D2): off + 16 is a multiple of 16, so bit 0 is clear and (b-1) versus (b-2) mask the same value.
+crates/hmc/src/atomic.rs:29:lit:16->17@29:27	equivalent (D4): a payload buffer of 17 zero bytes; every reader uses bytes 0..16 only (u64_at at 0 and 8, u128_at of 16, pay[..16]), and the copy is cut at 16.
+crates/hmc/src/mem.rs:72:lit:0->1@72:47	equivalent (D4): checked_shl(start).unwrap_or(..) matters only for start >= 32, which cannot be encoded (the START field of Table 97 is 5 bits, mode_fields) and which already overflows the shift of the value in a debug build.
+crates/hmc/src/crc.rs:10:lit:0->1@10:17	equivalent (D4): the table array is fully overwritten by the loop (all 256 entries) before use; the initial value is never read.
+crates/hmc/src/crc.rs:11:lit:0->1@11:16	equivalent (D4): the loop would start at byte 1 and leave entry 0 at its initial 0, which is the CRC of byte 0 (c = 0 stays 0), so the table is the same.
+crates/hmc/src/chk.rs:187:lit:0->1@187:23	K1 initial phase 0 -> 1: phases 0 (start) and 1 (PRBS seen) are indistinguishable (PRBS sets 1, NULL accepts 0 or 1, TS1 needs >= 2, known_zero tests != 4).
+crates/hmc/src/chk.rs:310:lit:3->4@310:36	K2 training(k = 3) vs 4: any k other than 0, 1, 2 takes the NULL arm.
+crates/hmc/src/chk.rs:357:lit:0->1@357:38	K1 phase 0 -> 1 after retrain: same indistinguishable states as line 174.
+crates/hmc/src/chk.rs:358:lit:0->1@358:38	K3 nulls reset on retrain: nulls is read only while phase == 4 and is reset to 0 when phase 4 is entered (line 401).
+crates/hmc/src/chk.rs:361:cmp:==->!=@361:25	K4 which of h_/c_ training instants an idle beat clears: the legal case is a retraining of both directions (power-on, LxRXPS pulse, Sim::retrain), where each direction clears its own and the other clears the rest, so the end state is the same; only a one-sided idle differs, which is outside the link model.
+crates/hmc/src/chk.rs:376:lit:1->0@376:38	K1 phase 1 -> 0 on PRBS: indistinguishable from phase 1 (see line 174).
+crates/hmc/src/chk.rs:378:cmp:==->!=@378:21	K5 txps_prbs is an empty function; the guard decides nothing.
+crates/hmc/src/chk.rs:385:cmp:<-><=@385:52	K6 `nulls < u32::MAX` -> `<=`: nulls <= u32::MAX always holds, the two differ only at 4.29e9 NULL FLITs (u32 overflow).
+crates/hmc/src/chk.rs:426:lit:3->2@426:73	K7 the number in the message text "tRESP3" only.
+crates/hmc/src/chk.rs:520:lit:2->3@520:202	equivalent: no command has since > 2 (test pk3_every_command_is_from_revision_1_or_2...), so a ceiling of 3 admits nothing more than 2
+crates/hmc/src/chk.rs:520:lit:1->2@520:191	equivalent: for revision 1.1 CMD is 6 bits (pkt.rs cmd()), so no command with since = 2 (all have code >= 0x40, test pk3_every_command_is_from_revision_1_or_2...) can be received; raising the 1.1 ceiling to 2 admits nothing
+crates/hmc/src/chk.rs:604:lit:2->3@604:29	K8 the kind code of a ClearErrorAbort 2 -> 3: kinds are only compared with 0, 1 and each other, so any distinct nonzero value behaves the same.
+crates/hmc/src/chk.rs:612:cmp:>->>=@612:30	K9 `irtry_len > 0` -> `>= 0`: at length 0 end_irtry returns at once (n == 0), so the extra call does nothing.
+crates/hmc/src/chk.rs:720:logic:||->&&@720:35	K10 the `if` body on lines 695-697 is empty (a comment): any guard is a no-op.
+crates/hmc/src/chk.rs:748:cmp:==->!=@748:97	K11 expects_response only feeds `expects_response && exp.cmd != ERROR` (line 724), i.e. exp is a non-error response; the posted clause never decides because a golden execution of a posted request is None (tests/mut_region_c.rs chk_invariants_behind_the_equivalence_arguments).
+crates/hmc/src/chk.rs:748:logic:&&->||@748:45	K11 expects_response only feeds `expects_response && exp.cmd != ERROR` (line 724), i.e. exp is a non-error response; the posted clause never decides because a golden execution of a posted request is None (tests/mut_region_c.rs chk_invariants_behind_the_equivalence_arguments).
+crates/hmc/src/chk.rs:871:lit:0->1@871:187	message text only: `last.unwrap_or(0)` is inside the message of PS1; `last` is Some there (`last.is_some_and(..)` in the same condition).
+crates/hmc/src/chk.rs:361:invert:invert guard@361	K4 which of h_/c_ training instants an idle beat clears: the legal case is a retraining of both directions (power-on, LxRXPS pulse, Sim::retrain), where each direction clears its own and the other clears the rest, so the end state is the same; only a one-sided idle differs, which is outside the link model. (Same site as the former row chk.rs:340, moved by the PS code.)
+crates/hmc/src/chk.rs:378:invert:invert guard@378	K5 txps_prbs is an empty function; the guard decides nothing. (Former row chk.rs:357.)
+crates/hmc/src/chk.rs:720:invert:invert guard@720	K10 the `if` body is empty (a comment): any guard is a no-op. (Former row chk.rs:695.)
+crates/hmc/src/host.rs:109:lit:0x9E37_79B9_7F4A_7C15->11400714819323198484@109:48	H1 seed whitening constant: any 64-bit multiplier gives another, equally legal stream (the seed only names a stream); see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:114:lit:1->2@114:73	H4 `(1<<bits)-1` -> `-2` differs in bit 0 only, which `& !15` clears next; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:116:lit:0->1@116:212	H5 initial inter-request gap 1 instead of 0: one idle clock before the first request, pacing only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:133:lit:0xF0->241@133:32	H6 0xF0 -> 0xF1: bit 0 is cleared by `& !15` right after; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:133:lit:15->14@133:41	H6 `!15` -> `!14` on an operand that only has bits 7:4: identical result; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:133:lit:1->2@133:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:133:lit:1->0@133:72	H7 block mask `bytes-1` -> `bytes-2` or `bytes`: differs in bit 0 (already clear) or flips one address bit above the block; both are legal addresses of the cube; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:142:lit:100->101@142:31	H8 request class draw below(100) -> below(99 or 101): shifts a percentage threshold by 1 point; stimulus mix only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:143:lit:128->129@143:88	H9 `<= 128` -> `<= 129`: request sizes are multiples of 16; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:154:lit:24->25@154:43	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:155:lit:1->0@155:27	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:155:lit:32->33@155:47	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:155:lit:1->2@155:27	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:154:lit:24->23@154:43	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:155:lit:32->31@155:47	S1 stimulus of the class generator (`+CLASS=4`): the start / size of a MODE access inside the 32 bit register is random; any pair is a legal MODE access judged against the golden cube, and the Rust-only tests cannot tell two ranges apart (the end-to-end run +CLASS=4 against the SV register model exercises the real range); see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:165:lit:2->3@165:77	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:165:lit:0->1@165:83	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:165:cmp:==->!=@165:80	S2 stimulus of the class generator: the zero-mask probability of BWR / P_BWR packets (1/3 instead of 1/2, or the symmetrical choice `== 1` / `!=`): the test only asserts that the mask half is zero for between a quarter and three quarters of the packets; see docs/ref/hmc/mutation-region-e.md
+crates/hmc/src/host.rs:170:cmp:<-><=@170:54	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:170:lit:4->5@170:57	H8 MODE share 4% -> 5% (or `<=`); stimulus mix only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:lit:2->3@171:36	H8 MODE read/write split 1/2 -> 1/3 or swapped: both commands still issued; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:lit:0->1@171:42	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:171:cmp:==->!=@171:39	H8 MODE read/write split swapped; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:8->9@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:8->7@175:51	H8 invalid-register share 1/8 -> 1/9 or 1/7; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:175:lit:0->1@175:57	H8 invalid-register draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:180:lit:30->29@180:42	H8 atomic share 26% -> 25%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:185:lit:16->15@185:31	H10 `data.len() >= 16` -> `>= 15`: packet data lengths are multiples of 16; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:lit:2->3@187:58	H8 zero-mask share 1/2 -> 1/3; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:lit:0->1@187:64	H8 zero-mask draw `== 0` -> `== 1`: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:187:cmp:==->!=@187:61	H8 zero-mask draw inverted: same probability; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:193:lit:100->101@193:38	H8 read/write draw below(100) -> below(99 or 101); see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:lit:80->81@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:cmp:<-><=@196:26	H8 write/posted-write split `<` -> `<=`; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:196:lit:80->79@196:29	H8 write/posted-write split 80% -> 79 or 81%; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:205:lit:16->17@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:205:lit:16->15@205:42	H8 poisoned-write share 1/16 -> 1/15 or 1/17; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:215:lit:2048->2047@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:215:lit:2048->2049@215:45	H11 posted-request TAG draw below(2048) -> below(2047 or 2049): a posted request has no response, its TAG is arbitrary; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:249:lit:0->1@249:82	H12 `tokens > 0` -> `tokens > 1` in the start condition: the issue condition (line 216) and the link layer re-check tokens; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:249:cmp:>->>=@249:79	H12 `tokens > 0` -> `>= 0` in the start condition: same; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:lit:0->1@255:173	H12 issue needs `tokens > 1` instead of `> 0`: the link layer holds a packet until its tokens are there, so this only delays; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:lit:3->2@255:149	H12 link queue bound 3 -> 2: pacing only (the link sends as tokens allow); see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:255:cmp:>->>=@255:170	H12 issue allowed at `tokens >= 0`: the link layer holds the packet until its tokens are there; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/host.rs:271:lit:4->5@271:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md

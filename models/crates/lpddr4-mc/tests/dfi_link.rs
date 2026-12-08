@@ -73,3 +73,39 @@ fn phy_update_under_load() {
         assert!(rig.reads_ok > 100, "{}", s.label());
     }
 }
+
+/// The controller's clock tracks real time through PHY updates (DFI 5.2 s3.7): many back-to-back updates over a long run, with the refresh debt accruing while an
+/// update is pending. The device checker is the judge (tREFI(postpone), tREFI(burst)); the REFab issued must also match the elapsed tREFI periods.
+/// Before the fix the scheduler's clock fell behind by the length of every update, so refresh went late by the sum of them.
+#[test]
+fn phy_update_clock_tracks_real_time() {
+    for r in [1usize, 2] {
+        let s = Spec { ratio: r, ..configs()[1] };
+        let mut rig = Rig::new(&s);
+        let mut tr = Traffic::new(5);
+        run_traffic(&mut rig, &mut tr, 50, 3_000_000);
+        let t0 = rig.link.cycles;
+        let refs0 = rig.link.mc.stats.refabs;
+        let clk0 = rig.link.mc.mem_clock();
+        let mut updates = 0u64;
+        while rig.link.cycles - t0 < 2_000_000 {
+            rig.link.phy.request_phyupd();
+            updates += 1;
+            for _ in 0..10 {
+                rig.step();
+            }
+            if updates % 8 == 0 {
+                run_traffic(&mut rig, &mut tr, 2, 100_000);
+            }
+        }
+        check_clean(&rig, &s.label());
+        let dfi_clocks = rig.link.cycles - t0;
+        let lag = dfi_clocks as i64 * r as i64 - (rig.link.mc.mem_clock() - clk0);
+        assert_eq!(lag, 0, "{}: the scheduler clock lags real time by {lag} memory clocks after {updates} updates", s.label());
+        let trefi_clocks = 3_904_000 / (s.tck as u64 * r as u64);
+        let due = dfi_clocks / trefi_clocks;
+        let got = rig.link.mc.stats.refabs - refs0;
+        assert!(updates > 100, "{}: {updates} updates", s.label());
+        assert!(got + 3 >= due, "{}: {got} REFab in {due} tREFI periods ({updates} updates)", s.label());
+    }
+}

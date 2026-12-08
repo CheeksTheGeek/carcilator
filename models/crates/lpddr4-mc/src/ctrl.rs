@@ -175,6 +175,8 @@ pub struct Lpddr4Mc {
     cfg: McConfig,
     fault: Fault,
     fault_done: bool,
+    /// Forced early precharges issued by the `Short(Tras)` fault stimulus (see `pick`).
+    tras_probes: u32,
     n: i64,
     c_rst: i64,
     c_cke: i64,
@@ -268,6 +270,7 @@ impl Lpddr4Mc {
             cfg,
             fault,
             fault_done: false,
+            tras_probes: 0,
             n: 0,
             c_rst,
             c_cke,
@@ -877,6 +880,10 @@ impl Lpddr4Mc {
             let c = if self.dfi.init_seen && (!blocked || !self.pend.is_empty()) {
                 self.step()
             } else {
+                if self.dfi.init_seen {
+                    // blocked by a PHY update: no command, but the scheduler's clock (refresh debt, tREFI) keeps running with real time
+                    self.n += 1;
+                }
                 Cycle { reset_n: self.dfi.last.0, cke: self.dfi.last.1, cs: false, ca: 0, col: None }
             };
             self.dfi.last = (c.reset_n, c.cke);
@@ -907,6 +914,11 @@ impl Lpddr4Mc {
         }
         self.dfi.n += 1;
         out
+    }
+
+    /// The scheduler's clock in memory clocks (the next `step` is clock `mem_clock()`); it must advance with real time, also while a PHY update blocks the command bus.
+    pub fn mem_clock(&self) -> i64 {
+        self.n
     }
 
     pub fn step(&mut self) -> Cycle {

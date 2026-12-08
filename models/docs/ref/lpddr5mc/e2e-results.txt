@@ -1,0 +1,103 @@
+ran 281 jobs
+LPDDR5 1:4:1250:6400:bg clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 5
+LPDDR5 1:4:1250:6400:bg pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 39
+LPDDR5 1:4:1250:6400:bg sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 1:2:1250:6400:b16 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 6
+LPDDR5 1:2:1250:6400:b16 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 49
+LPDDR5 1:2:1250:6400:b16 sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 2:4:1250:6400:b16 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 6
+LPDDR5 2:4:1250:6400:b16 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 51
+LPDDR5 2:4:1250:6400:b16 sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 1:4:1455:5500:bg clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 5
+LPDDR5 1:4:1455:5500:bg pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 44
+LPDDR5 1:4:1455:5500:bg sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 1:2:1455:5500:b16 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 6
+LPDDR5 1:2:1455:5500:b16 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 53
+LPDDR5 1:2:1455:5500:b16 sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 1:4:1250:6400:b8 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1352 reads 1648 refreshes 9
+LPDDR5 1:4:1250:6400:b8 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1352 reads 1648 refreshes 71
+LPDDR5 1:4:1250:6400:b8 sweep: 20/20 seeds clean; 33673 writes and 26327 reads checked by the bench scoreboard
+LPDDR5 1:2:1250:6400:b8 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1352 reads 1648 refreshes 11
+LPDDR5 1:2:1250:6400:b8 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1352 reads 1648 refreshes 87
+LPDDR5 1:2:1250:6400:b8 sweep: 20/20 seeds clean; 33673 writes and 26327 reads checked by the bench scoreboard
+LPDDR5 1:2:2500:6400:b16 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 10
+LPDDR5 1:2:2500:6400:b16 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 78
+LPDDR5 1:2:2500:6400:b16 sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+LPDDR5 1:4:2500:5500:b16 clean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 7
+LPDDR5 1:4:2500:5500:b16 pbclean: PASS; DFI VIOLATIONS: 0; DFI DEVICE VIOLATIONS: 0; writes 1336 reads 1664 refreshes 60
+LPDDR5 1:4:2500:5500:b16 sweep: 20/20 seeds clean; 33701 writes and 26299 reads checked by the bench scoreboard
+fault short:trcd (1:4:1250:6400:bg ): caught by exactly [tRCD]; DFI VIOLATIONS: 0
+fault short:trcdwr (1:4:1250:6400:bg ): caught by exactly [tRCD_WR]; DFI VIOLATIONS: 0
+fault short:trppb (1:4:1250:6400:bg ): caught by exactly [tRPpb]; DFI VIOLATIONS: 0
+fault short:trpab (1:4:1250:6400:bg +MAXPOST=0): caught by exactly [tRPab]; DFI VIOLATIONS: 0
+fault short:tras (1:4:1250:6400:bg ): caught by exactly [tRAS]; DFI VIOLATIONS: 0
+fault short:trrd (1:4:1250:6400:bg ): caught by exactly [tRRD]; DFI VIOLATIONS: 0
+fault short:tfaw (1:4:1250:6400:bg +REFPB=1): caught by exactly [tFAW]; DFI VIOLATIONS: 0
+fault short:twr (1:4:1250:6400:bg ): caught by exactly [tWR]; DFI VIOLATIONS: 0
+fault short:trbtp (1:4:1250:6400:bg ): caught by exactly [tRBTP]; DFI VIOLATIONS: 0
+fault short:twtrs (1:4:1250:6400:bg ): caught by exactly [tWTR_S]; DFI VIOLATIONS: 0
+fault short:twtrl (1:4:1250:6400:bg ): caught by exactly [tWTR_L]; DFI VIOLATIONS: 0
+fault short:tppd (1:4:1250:6400:bg ): caught by exactly [tPPD]; DFI VIOLATIONS: 0
+fault short:trtw (1:4:1250:6400:bg ): caught by exactly [tRTW]; DFI VIOLATIONS: 0
+fault short:trfcab (1:4:1250:6400:bg ): caught by exactly [tRFCab]; DFI VIOLATIONS: 0
+fault short:trfcpb (1:4:1250:6400:bg +REFPB=1): caught by exactly [tRFCpb]; DFI VIOLATIONS: 0
+fault short:tpbr2pbr (1:4:1250:6400:bg +REFPB=1 +PBBATCH=4): caught by exactly [tpbR2pbR]; DFI VIOLATIONS: 0
+fault short:tpbr2act (1:4:1250:6400:bg +REFPB=1): caught by exactly [tpbR2act]; DFI VIOLATIONS: 0
+fault short:tmrw (1:4:1250:6400:bg ): caught by exactly [tMRW]; DFI VIOLATIONS: 0
+fault short:tmrd (1:4:1250:6400:bg ): caught by exactly [tMRD]; DFI VIOLATIONS: 0
+fault short:tzqcal (1:4:1250:6400:bg ): caught by exactly [tZQCAL]; DFI VIOLATIONS: 0
+fault short:tzqlat (1:4:1250:6400:bg ): caught by exactly [tZQLAT]; DFI VIOLATIONS: 0
+fault short:trcd (1:2:1250:6400:b16 ): caught by exactly [tRCD]; DFI VIOLATIONS: 0
+fault short:trcdwr (1:2:1250:6400:b16 ): caught by exactly [tRCD_WR]; DFI VIOLATIONS: 0
+fault short:trppb (1:2:1250:6400:b16 ): caught by exactly [tRPpb]; DFI VIOLATIONS: 0
+fault short:trpab (1:2:1250:6400:b16 +MAXPOST=0): caught by exactly [tRPab]; DFI VIOLATIONS: 0
+fault short:tras (1:2:1250:6400:b16 ): caught by exactly [tRAS]; DFI VIOLATIONS: 0
+fault short:trrd (1:2:1250:6400:b16 ): caught by exactly [tRRD]; DFI VIOLATIONS: 0
+fault short:tfaw (1:2:1250:6400:b16 +REFPB=1): caught by exactly [tFAW]; DFI VIOLATIONS: 0
+fault short:twr (1:2:1250:6400:b16 ): caught by exactly [tWR]; DFI VIOLATIONS: 0
+fault short:trbtp (1:2:1250:6400:b16 ): caught by exactly [tRBTP]; DFI VIOLATIONS: 0
+fault short:twtr (1:2:1250:6400:b16 ): caught by exactly [tWTR]; DFI VIOLATIONS: 0
+fault short:tppd (1:2:1250:6400:b16 ): caught by exactly [tPPD]; DFI VIOLATIONS: 0
+fault short:trtw (1:2:1250:6400:b16 ): caught by exactly [tRTW]; DFI VIOLATIONS: 0
+fault short:trfcab (1:2:1250:6400:b16 ): caught by exactly [tRFCab]; DFI VIOLATIONS: 0
+fault short:trfcpb (1:2:1250:6400:b16 +REFPB=1): caught by exactly [tRFCpb]; DFI VIOLATIONS: 0
+fault short:tpbr2pbr (1:2:1250:6400:b16 +REFPB=1 +PBBATCH=4): caught by exactly [tpbR2pbR]; DFI VIOLATIONS: 0
+fault short:tpbr2act (1:2:1250:6400:b16 +REFPB=1): caught by exactly [tpbR2act]; DFI VIOLATIONS: 0
+fault short:tmrw (1:2:1250:6400:b16 ): caught by exactly [tMRW]; DFI VIOLATIONS: 0
+fault short:tmrd (1:2:1250:6400:b16 ): caught by exactly [tMRD]; DFI VIOLATIONS: 0
+fault short:tzqcal (1:2:1250:6400:b16 ): caught by exactly [tZQCAL]; DFI VIOLATIONS: 0
+fault short:tzqlat (1:2:1250:6400:b16 ): caught by exactly [tZQLAT]; DFI VIOLATIONS: 0
+fault nocas (1:4:1250:6400:bg ): caught by exactly [WS_state]; DFI VIOLATIONS: 0
+fault dupcas (1:4:1250:6400:bg ): caught by exactly [WS_dup]; DFI VIOLATIONS: 0
+fault casgap (1:4:1250:6400:bg ): caught by exactly [WS_next]; DFI VIOLATIONS: 0
+fault lateact2 (1:4:1250:6400:bg ): caught by exactly [ACT_seq]; DFI VIOLATIONS: 0
+fault mrwgap (1:4:1250:6400:bg ): caught by exactly [MRW_seq]; DFI VIOLATIONS: 0
+fault refskip:3 (1:4:1250:6400:bg +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refburst:2:14 (1:4:1250:6400:bg +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refopen (1:4:1250:6400:bg ): caught by exactly [REF_state]; DFI VIOLATIONS: 0
+fault rdclosed (1:4:1250:6400:bg ): caught by exactly [STATE]; DFI VIOLATIONS: 0
+fault nocas (1:2:1250:6400:b16 ): caught by exactly [WS_state]; DFI VIOLATIONS: 0
+fault dupcas (1:2:1250:6400:b16 ): caught by exactly [WS_dup]; DFI VIOLATIONS: 0
+fault casgap (1:2:1250:6400:b16 ): caught by exactly [WS_next]; DFI VIOLATIONS: 0
+fault lateact2 (1:2:1250:6400:b16 ): caught by exactly [ACT_seq]; DFI VIOLATIONS: 0
+fault mrwgap (1:2:1250:6400:b16 ): caught by exactly [MRW_seq]; DFI VIOLATIONS: 0
+fault refskip:3 (1:2:1250:6400:b16 +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refburst:2:14 (1:2:1250:6400:b16 +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refopen (1:2:1250:6400:b16 ): caught by exactly [REF_state]; DFI VIOLATIONS: 0
+fault rdclosed (1:2:1250:6400:b16 ): caught by exactly [STATE]; DFI VIOLATIONS: 0
+fault nocas (1:4:1250:6400:b8 ): caught by exactly [WS_state]; DFI VIOLATIONS: 0
+fault dupcas (1:4:1250:6400:b8 ): caught by exactly [WS_dup]; DFI VIOLATIONS: 0
+fault casgap (1:4:1250:6400:b8 ): caught by exactly [WS_next]; DFI VIOLATIONS: 0
+fault lateact2 (1:4:1250:6400:b8 ): caught by exactly [ACT_seq]; DFI VIOLATIONS: 0
+fault mrwgap (1:4:1250:6400:b8 ): caught by exactly [MRW_seq]; DFI VIOLATIONS: 0
+fault refskip:3 (1:4:1250:6400:b8 +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refburst:2:14 (1:4:1250:6400:b8 +IDLE=60000): caught by exactly [tREFI_postpone]; DFI VIOLATIONS: 0
+fault refopen (1:4:1250:6400:b8 ): caught by exactly [REF_state]; DFI VIOLATIONS: 0
+fault rdclosed (1:4:1250:6400:b8 ): caught by exactly [STATE]; DFI VIOLATIONS: 0
+fault short:tccd (1:4:1250:6400:bg): caught by tCCD, with the data bus overlap it causes [X_data,tCCD] (not isolable by construction: tCCD = the bus time of one burst)
+fault short:tccd (1:2:1250:6400:b16): caught by tCCD, with the data bus overlap it causes [X_data,tCCD] (not isolable by construction: tCCD = the bus time of one burst)
+fault short:tccd (1:4:1250:6400:b8): caught by tCCD, with the data bus overlap it causes [X_data,tCCD] (not isolable by construction: tCCD = the bus time of one burst)
+controls (no fault): 12/12 silent, as they must be
+fault isolation: 71/71 knobs caught by exactly their own rule
+E2E-LPDDR5MC: 18 clean runs, 180/180 sweep runs clean
+E2E-LPDDR5MC: ALL PASS

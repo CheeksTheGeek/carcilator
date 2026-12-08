@@ -9,7 +9,7 @@
 //! PHY outputs that were on the wire during the same clock (the ones the previous evaluation set). The link it is configured with therefore carries
 //! `tphy_rdlat` plus one DFI clock (defined here: the registered output stage; docs/design/dfi.md).
 //!
-//! Parameters: `MEM` (0 DDR5, 1 LPDDR5, 2 LPDDR6; `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `DW` (bits of one data phase of
+//! Parameters: `MEM` (0 DDR5, 1 LPDDR5, 2 LPDDR6; `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `TCK_PS` / `ORG` (LPDDR5: CK period, 0 = the PHY default of 1250 ps and the ratio's bank architecture; `GRADE` 5500 / 6400; `ORG` 1 BG, 2 16B, 3 8B), `DW` (bits of one data phase of
 //! `dfi_wrdata` / `dfi_rddata`: two beats of 16 bits for DDR5 = 32). Plusargs: `+DFIPHY_QUIET`, `+DFIPHY_STRICT` (the first DFI violation is fatal).
 //! Output lines: `DFIPHY VIOLATION [inst] <rule> ...`, `DFIPHY RULE-COUNT [inst] <rule>: n`, `DFIPHY DEVICE-VIOLATION [inst] ...`,
 //! `DFIPHY DEVICE-RULE-COUNT [inst] <rule>: n`, `DFIPHY STATS [inst] commands N writes N reads N`, `DFIPHY MR [inst] <n> = 0x..`, and from the last instance
@@ -126,7 +126,23 @@ impl Foreign for DfiPhy {
                     .unwrap_or_else(|e| panic!("dfi_phy: {inst}: {e:?}"));
                 Box::new(Ddr5Phy::new(cfg))
             }
-            1 => Box::new(Lpddr5Phy::new(init.param_int("RC").unwrap_or(1) as usize, init.param_int("RD").unwrap_or(4) as usize)),
+            1 => {
+                let (rc, rd) = (init.param_int("RC").unwrap_or(1) as usize, init.param_int("RD").unwrap_or(4) as usize);
+                let tck = init.param_int("TCK_PS").unwrap_or(0);
+                if tck == 0 {
+                    Box::new(Lpddr5Phy::new(rc, rd))
+                } else {
+                    // `ORG`: 0 = the default of the ratio, 1 = BG, 2 = 16B, 3 = 8B
+                    let org = match init.param_int("ORG").unwrap_or(0) {
+                        0 => None,
+                        1 => Some(lpddr5::Org::Bg),
+                        2 => Some(lpddr5::Org::B16),
+                        3 => Some(lpddr5::Org::B8),
+                        o => panic!("dfi_phy: {inst}: ORG {o} (want 0..3)"),
+                    };
+                    Box::new(Lpddr5Phy::with_cfg(rc, rd, tck as u64, init.param_int("GRADE").unwrap_or(6400) as u32, org))
+                }
+            }
             2 => Box::new(Lpddr6Phy::new(init.param_int("RC").unwrap_or(2) as usize, init.param_int("RD").unwrap_or(4) as usize)),
             m => panic!("dfi_phy: {inst}: MEM {m} unknown"),
         };

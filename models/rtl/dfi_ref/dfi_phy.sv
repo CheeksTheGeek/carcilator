@@ -4,13 +4,13 @@
 // signals are packed in phase order, phase 0 in the low bits); a link with fewer phases leaves the upper ones at 0. Chip selects are active high, 2 bits per phase,
 // up to two ranks (2 bits per phase). Each DFI clock is one rising edge of `clk`; outputs change after the edge, like registers.
 //   MEM 0 DDR5 (1:2 / 1:2), 1 LPDDR5 (RC / RD: command and data ratio 1:2, 1:4 or 2:4), 2 LPDDR6 (RC / RD 1:2 or 2:4)   WIDTH device width (DDR5)   DW bits per data phase of
-//   dfi_wrdata / dfi_rddata   MRA the mode register that the model reports at the end
+//   dfi_wrdata / dfi_rddata   TCK_PS / ORG (LPDDR5 only: CK period ps, 0 = default 1250; GRADE then 5500 / 6400; ORG 0 default of the ratio, 1 BG, 2 16B, 3 8B)   MRA the mode register that the model reports at the end
 // `x_phyupd_go`: a test pin (not DFI): a rising edge makes the PHY raise one dfi_phyupd_req.
 `timescale 1ps/1ps
 (* carc_foreign = "dfi_phy_carc::DfiPhy", carc_clock = "clk" *)
 module dfi_phy #(
   parameter int MEM = 0, parameter int WIDTH = 8, parameter int DENSITY_GB = 16, parameter int GRADE = 4800, parameter int BIN = 66, parameter int DW = 32,
-  parameter int RC = 1, parameter int RD = 4, parameter int MRA = 10
+  parameter int RC = 1, parameter int RD = 4, parameter int MRA = 10, parameter int TCK_PS = 0, parameter int ORG = 0
 ) (
   input clk,
   input dfi_init_start,

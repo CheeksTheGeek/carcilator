@@ -7,6 +7,7 @@ use ddr4_dfi::{CtlCycle, PhyCycle};
 use ddr4_mig::app::{AppIn, CMD_READ, CMD_WRITE, WORD};
 use ddr4_mig::Controller;
 use ddr5_mc::{AddrMap, Ddr5Mc, Request};
+use lpddr5_mc::{AddrMap as LAddrMap, Lpddr5Mc, Request as LRequest};
 use dfi_phy::{DfiIn, DfiOut};
 use std::collections::{HashMap, VecDeque};
 
@@ -273,6 +274,127 @@ impl Ddr5Back {
 }
 
 impl Backend for Ddr5Back {
+    fn cal(&self) -> bool {
+        self.mc.init_done
+    }
+    fn can_push(&self) -> bool {
+        self.ops.len() < 4
+    }
+    fn push(&mut self, op: BeatOp) {
+        self.ops.push_back(op);
+    }
+    fn pop(&mut self) -> Option<[u8; BEAT]> {
+        self.out.pop_front()
+    }
+}
+
+fn to_words32(b: &[u8; BEAT]) -> [u16; 32] {
+    let mut w = [0u16; 32];
+    w[..16].copy_from_slice(&to_words(b));
+    w
+}
+
+fn to_bytes32(w: &[u16; 32]) -> [u8; BEAT] {
+    let mut h = [0u16; 16];
+    h.copy_from_slice(&w[..16]);
+    to_bytes(&h)
+}
+
+enum LRmw {
+    None,
+    Wait(u32, BeatOp),
+}
+
+/// The LPDDR5 backend (`lpddr5-mc` on the bank group or 16-bank architecture): x16 devices, one BL16 burst = one 32-byte beat. A write with partial strobes is a
+/// read-modify-write (the controller has no byte mask), a refused request is retried the next clock, and read responses (completion order across banks) are
+/// released in issue order. The 8-bank architecture (BL32 = 64 bytes per burst) is not a 32-byte-beat backend.
+pub struct Lpddr5Back {
+    pub mc: Lpddr5Mc,
+    map: LAddrMap,
+    ops: VecDeque<BeatOp>,
+    pending: Option<LRequest>,
+    next_tag: u32,
+    issue: VecDeque<u32>,
+    done: HashMap<u32, [u8; BEAT]>,
+    out: VecDeque<[u8; BEAT]>,
+    rmw: LRmw,
+}
+
+impl Lpddr5Back {
+    pub fn new(mc: Lpddr5Mc) -> Lpddr5Back {
+        assert!(mc.p.org != lpddr5::Org::B8, "the 8B architecture moves 64-byte bursts");
+        let map = LAddrMap::new(mc.p.org);
+        Lpddr5Back { mc, map, ops: VecDeque::new(), pending: None, next_tag: 1, issue: VecDeque::new(), done: HashMap::new(), out: VecDeque::new(), rmw: LRmw::None }
+    }
+
+    fn request(&mut self, write: bool, beat: u64, data: &[u8; BEAT]) -> LRequest {
+        let (bank, row, col) = self.map.decode(beat);
+        let id = self.next_tag;
+        self.next_tag += 1;
+        LRequest { id, write, bank, row, col, data: to_words32(data) }
+    }
+
+    /// One DFI clock.
+    pub fn tick(&mut self, phy: &DfiOut) -> DfiIn {
+        if self.pending.is_none() {
+            match std::mem::replace(&mut self.rmw, LRmw::None) {
+                LRmw::Wait(tag, op) => {
+                    if let Some(old) = self.done.remove(&tag) {
+                        let mut m = old;
+                        for (l, x) in m.iter_mut().enumerate() {
+                            if op.strb >> l & 1 == 1 {
+                                *x = op.data[l];
+                            }
+                        }
+                        let r = self.request(true, op.beat, &m);
+                        self.pending = Some(r);
+                    } else {
+                        self.rmw = LRmw::Wait(tag, op);
+                    }
+                }
+                LRmw::None => {
+                    if let Some(op) = self.ops.pop_front() {
+                        if op.write && op.strb != u32::MAX {
+                            let r = self.request(false, op.beat, &[0; BEAT]);
+                            let tag = r.id;
+                            self.pending = Some(r);
+                            self.rmw = LRmw::Wait(tag, op);
+                        } else {
+                            let r = self.request(op.write, op.beat, &op.data);
+                            if !op.write {
+                                self.issue.push_back(r.id);
+                            }
+                            self.pending = Some(r);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(r) = self.pending
+            && self.mc.init_done
+            && self.mc.submit(r).is_ok()
+        {
+            self.pending = None;
+        }
+        let d = self.mc.step(phy);
+        while let Some(r) = self.mc.pop_response() {
+            if !r.write {
+                self.done.insert(r.id, to_bytes32(&r.data));
+            }
+        }
+        while let Some(&tag) = self.issue.front() {
+            if let Some(b) = self.done.remove(&tag) {
+                self.issue.pop_front();
+                self.out.push_back(b);
+            } else {
+                break;
+            }
+        }
+        d
+    }
+}
+
+impl Backend for Lpddr5Back {
     fn cal(&self) -> bool {
         self.mc.init_done
     }

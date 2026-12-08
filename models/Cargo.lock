@@ -13,6 +13,8 @@ dependencies = [
  "ddr5-mc",
  "dfi",
  "dfi-phy",
+ "lpddr5",
+ "lpddr5-mc",
 ]
 
 [[package]]
@@ -213,6 +215,15 @@ version = "0.1.0"
 [[package]]
 name = "lpddr5"
 version = "0.1.0"
+
+[[package]]
+name = "lpddr5-mc"
+version = "0.1.0"
+dependencies = [
+ "dfi",
+ "dfi-phy",
+ "lpddr5",
+]
 
 [[package]]
 name = "lpddr6"

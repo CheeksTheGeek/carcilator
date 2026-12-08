@@ -5,7 +5,7 @@
 //!
 //! Width note ("defined here"): the guides' 256-bit port is an x32 DDR4 channel (BL8 = 32 bytes) or an x16 DDR5 channel (BL16 = 32 bytes). `ddr4-dfi` models
 //! 8 or 9 byte lanes only, so the DDR4 channel here is x64 with a 64-byte word, and a 32-byte beat is one half of it (byte mask for the other half).
-//! DDR5 is x16: one BL16 burst is exactly one beat. ECC (the guides' mailbox ECC error buffer, x32+ECC) is not modelled.
+//! DDR5 is x16: one BL16 burst is exactly one beat; the LPDDR5 backend (`back::Lpddr5Back`, `lpddr5-mc`, BG / 16B architectures) likewise (the LPDDR5 port-exact shells are not generated yet). ECC (the guides' mailbox ECC error buffer, x32+ECC) is not modelled.
 
 pub mod back;
 pub mod bench;

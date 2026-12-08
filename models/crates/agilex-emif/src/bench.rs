@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! A scripted AXI4 master and the closed loops (flat memory, DDR4 on the DFI-level memory, DDR5 on `Ddr5Phy`) with the port monitor on the pins. Used by the tests.
 
-use crate::back::{Backend, Ddr4Back, Ddr5Back, MemBack};
+use crate::back::{Backend, Ddr4Back, Ddr5Back, Lpddr5Back, MemBack};
 use crate::chk::{Monitor, Snap};
 use crate::front::Front;
 use crate::{AxiIn, AxiOut, BEAT, Cfg, Family};
@@ -355,6 +355,39 @@ pub fn run_ddr5(cfg: Cfg, script: Vec<Op>, seed: u64, stall: bool, max: u64) -> 
     let done = h.finished();
     let dev: Vec<String> = phy.device_violations().iter().map(|v| v.rule.name().to_string()).collect();
     (Run { h, done }, dev)
+}
+
+/// The LPDDR5 controller (`lpddr5-mc`, bank group architecture, 6400 Mbps, DFI 1:1 / 1:4) on the LPDDR5 PHY / device model, on a prepared harness (master
+/// faults set up, monitor `allow` filled). Returns the run and the device checker's violations.
+pub fn run_lpddr5_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
+    use dfi_phy::DfiOut;
+    use dfi_phy::lpddr5::Lpddr5Phy;
+    let mut phy = Lpddr5Phy::new(1, 4);
+    let link = phy.link();
+    let lcfg = lpddr5::Config::new(lpddr5::Kind::L5, lpddr5::Width::X16, 16, 1250, 6400).unwrap();
+    let mc = lpddr5_mc::Lpddr5Mc::new(lpddr5_mc::McConfig::new(lcfg, phy.org()), &link);
+    let mut be = Lpddr5Back::new(mc);
+    let mut last = DfiOut::default();
+    let mut idle = 0u32;
+    for _ in 0..max {
+        h.cycle(&mut be);
+        let d = be.tick(&last);
+        last = phy.step(&d);
+        if h.finished() { idle += 1 } else { idle = 0 }
+        if idle > 400 {
+            break;
+        }
+    }
+    let t = h.n * h.period_ps;
+    h.mon.finish(t);
+    let done = h.finished();
+    let dev: Vec<String> = phy.device_violations().iter().map(|v| v.rule.name().to_string()).collect();
+    (Run { h, done }, dev)
+}
+
+/// The LPDDR5 controller on the LPDDR5 PHY / device model.
+pub fn run_lpddr5(cfg: Cfg, script: Vec<Op>, seed: u64, stall: bool, max: u64) -> (Run, Vec<String>) {
+    run_lpddr5_h(Harness::new(cfg, script, seed, stall), max)
 }
 
 /// Family helper for tests.

@@ -1,0 +1,28 @@
+symbol	table	min_ps	typ_ps	max_ps	description
+tRST	Table 112	20000			P_RST_N assertion time
+tINIT	Table 112		20000000000	40000000000	PLL and register configuration time
+tPRBS	Table 112		25000000000	50000000000	INIT continue to valid output (PRBS), estimates
+tRESP1	Table 112			1000000000	Link receiver phase acquisition
+tRESP2	Table 112			4000000	FLIT synchronization time
+tRESP3	Table 112	10000	50000	200000	NULL synchronization time
+tDD	Table 112			200000000000	Power supply ramp time
+tPST	Table 113			1500000	Power state transition timing (LxRXPS to LxTXPS)
+tIS	Table 113	10000			LxRXPS setup to P_RST_N rising
+tSS	Table 113			500000	Simultaneous power transition stagger
+tSME	Table 113			400000	Sleep mode entry
+tSD	Table 113			150000000	Sleep to down mode
+tSREF	Table 113	1000000000			Time required in self refresh
+tOP	Table 113	1000000000			Time required in active mode
+tRXD	Table 113			50000000	RXPS transition to RX PRBS (cube-to-cube)
+tTXD	Table 113			50000000	TXPS transition to TX PRBS
+tSigDet	Table 113			50000000	TX PRBS to RX NULL (cube-to-cube)
+tLRP	Table 113	100000		250000	Link retraining pulse width
+tLRT	Table 113			1500000	Link retrain transition delay
+tLRE	Table 113			400000	Link retrain entry
+tLRTPRBS	Table 113	25000000000		50000000000	Link retrain to PRBS
+tHW	Warm Reset	200000000000			Wait after a warm reset before sideband configuration
+UI_BR12_5	Table 108		80.000		unit interval at 12.5 Gb/s (ps, rounded fs)
+UI_BR15	Table 108		66.667		unit interval at 15.0 Gb/s (ps, rounded fs)
+UI_BR25	Table 108		40.000		unit interval at 25.0 Gb/s (ps, rounded fs)
+UI_BR28	Table 108		35.714		unit interval at 28.0 Gb/s (ps, rounded fs)
+UI_BR30	Table 108		33.333		unit interval at 30.0 Gb/s (ps, rounded fs)

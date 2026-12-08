@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "hmc"
+description = "Simulator-independent Hybrid Memory Cube models: packets and CRC, link layer (retry, tokens, sequence), lane serialization / scrambling / training, power states, address map, atomics, cube and host models, rule checker with per-rule revision history"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# mutation hooks of the rule checker (src/mutation.rs, tools/hmc/mutate.sh)
+mutation = []

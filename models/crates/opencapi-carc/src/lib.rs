@@ -192,7 +192,11 @@ impl Foreign for OcHost {
             rev,
             ep,
             host,
-            dl: Checker::new(ChkCfg::new(cat)),
+            dl: Checker::new({
+                let mut c = ChkCfg::new(cat);
+                c.pm_enabled = init.test_plusarg("OC_PM");
+                c
+            }),
             tl: TlChecker::new(tcfg),
             n: 0,
             hit,

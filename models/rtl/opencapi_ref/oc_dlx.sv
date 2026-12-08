@@ -124,6 +124,8 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
   reg [15:0]  ackf, startf;
   reg [4:0]   okind;
   integer     room_need;
+  integer     nack_dly, rpl_dly, pm_n;
+  initial begin nack_dly = 0; rpl_dly = 0; pm_n = 0; end
   reg [63:0]  b64;
   reg [5:0]   bn_v;
 
@@ -170,6 +172,8 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       b0 = 8'h02;                                    // x8 capable
       b1 = {1'b1, 1'b0, VERSION};                    // half width capable, version number
       b2 = (CAT == 1) ? 8'h20 : ((CAT == 0 || CAT == 2) ? 8'h80 : 8'h00);   // DL 3.1: power management capable; DL 3.0 / 4.0: transmit lanes as FPGA (device side)
+      if (svf == 8'd31) b2 = b2 | 8'h0A;                                       // knob 31 DeskewFields: lane number 10
+      if (svf == 8'd35) b1 = {1'b1, 1'b0, (CAT == 0) ? 6'd9 : (CAT == 1) ? 6'd0 : 6'd8};   // knob 35 Version: a version the host's does not interoperate with (the device goes on to TS2)
       desk_block = {b2, b1, b0, 8'h1E, 8'h1E, 8'h1E, 8'h1E, 8'h4B};
     end
   endfunction
@@ -237,7 +241,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
         // 9: TL flits stay unacknowledged, or the receiver stays in replay pending, for too long: retrain
         if (tx_cnt > ack_ptr + ack_defer) fp_tx = fp_tx + 1; else fp_tx = 0;
         if (rx_pending) fp_rx = fp_rx + 1; else fp_rx = 0;
-        if (fp_tx > FP_SLOTS || fp_rx > FP_SLOTS) do_retrain;
+        if ((fp_tx > FP_SLOTS || fp_rx > FP_SLOTS) && svf != 8'd27) do_retrain;      // knob 27 FwdProgress: the forward progress retrain never happens
       end
       if (st == S_RUN && dbg && (run_slots % 1000) == 999) $display("DLX run=%0d tx_rem=%0d unval=%0d rs=%0d nack=%0d rpl=%0d req=%0d need=%0d pend=%0d cur=%0d txc=%0d ackp=%0d defer=%0d ackrl=%0d wait=%0d tv=%0d rxcount=%0d", run_slots, tx_rem, tx_unval, rs_act, rs_nack, rpl_act, replay_req, need_nack, rx_pending, cur_v, tx_cnt, ack_ptr, ack_defer, ack_rl, ack_wait, t_valid, rx_count);
       if (ack_wait && !t_valid) ack_wait = 0;
@@ -249,7 +253,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
         K_SYNC: seen_sync = 1;
         K_BLK: begin
           seen_blk = 1;
-          if (st == S_RUN && rx_blk == ts_block(2'd1, 16'h0)) begin
+          if (st == S_RUN && rx_blk == ts_block(2'd1, 16'h0) && !(svf == 8'd27 && rx_pending)) begin
             // 7.1: TS1 blocks while running mean the remote retrains; the reference follows into training
             do_retrain;
           end
@@ -347,8 +351,10 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       tx_kind <= K_ZERO;
       case (st)
         S_A: begin
-          if (seen_b || seen_sync || seen_blk || seen_flit || a_cnt >= TSLOTS) st = S_B;
-          else tx_kind <= K_A;
+          if (seen_b || seen_sync || seen_blk || seen_flit || a_cnt >= ((svf == 8'd29) ? 20 : TSLOTS)) begin
+            st = S_B;
+            if (svf == 8'd28 && !fired) begin st = S_SYNC; fired = 1; end                                          // knob 28 TrOrder: B is skipped (A, then sync)
+          end else tx_kind <= K_A;
         end
         default: ;
       endcase
@@ -362,10 +368,11 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       sent_sync = 0;
       if (st == S_SYNC) begin
         tx_kind <= K_SYNC; st = S_T1; blk_idx = 0; ph_blocks = 0; sent_sync = 1;
+        if (svf == 8'd30 && !fired) begin st = S_SYNC; fired = 1; end                                              // knob 30 Sync: the sync pattern is sent twice
       end else if (st == S_T1 || st == S_T2 || st == S_T3) begin
-        if (st == S_T1 && desk_run >= 8 && ver_ok(peer_ver) && ph_blocks >= 1) begin st = S_T2; ph_blocks = 0; end
-        if (st == S_T2 && (ts2_cnt >= 8 || ts3_cnt >= 8) && ph_blocks >= 1) begin st = S_T3; ph_blocks = 0; end
-        if (st == S_T3 && (ts3_cnt >= 8 || seen_flit) && ph_blocks >= 1) begin
+        if (st == S_T1 && desk_run >= ((svf == 8'd32) ? 1 : 8) && ver_ok(peer_ver) && ph_blocks >= 1) begin st = S_T2; ph_blocks = 0; end
+        if (st == S_T2 && (ts2_cnt >= ((svf == 8'd33) ? 1 : 8) || ts3_cnt >= 8) && ph_blocks >= 1) begin st = S_T3; ph_blocks = 0; end
+        if (st == S_T3 && (ts3_cnt >= ((svf == 8'd34) ? 1 : 8) || seen_flit) && ph_blocks >= 1) begin
           st = S_RUN; run_slots = 0; fired = 0; fp_tx = 0; fp_rx = 0;
           // the initial replay sequence (after a retrain the buffer is resent from the acknowledge pointer)
           ack_ptr = ack_ptr + ack_defer; ack_defer = 0; scan_ack;
@@ -393,12 +400,15 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       if (st == S_RUN) begin
         // ---- stream starts at a frame boundary
         boundary = (tx_rem == 0) && (tx_unval == 0);
+        if (svf == 8'd25 && !fired && run_slots > svaf && !rx_pending && !need_nack) begin need_nack = 1; fired = 1; end   // knob 25 NackSpurious: a NACK without a CRC error
+        if (svf == 8'd24 && need_nack && !fired) begin nack_dly = nack_dly + 1; if (nack_dly > 40) fired = 1; end         // knob 24 NackStart: the NACK sequence starts late
+        if (svf == 8'd26 && replay_req && !fired) begin rpl_dly = rpl_dly + 1; if (rpl_dly > 60) fired = 1; end           // knob 26 ReplayAnswer: the answer starts late
         if (!rs_act && boundary) begin
-          if (need_nack) begin
+          if (need_nack && !(svf == 8'd24 && !fired)) begin
             rs_act = 1; rs_nack = 1; rs_init = 0; rs_left = (svf == 8'd3 && !fired && run_slots > svaf) ? 8 : 9; rs_total = rs_left;
             rs_start = rpl_act ? rpl_i : tx_cnt; rs_srl = tx_rem; need_nack = 0;
             if (svf == 8'd3) fired = 1;
-          end else if (replay_req) begin
+          end else if (replay_req && !(svf == 8'd26 && !fired)) begin
             // 5.2.12: replay sequence without NACK, starting at the acknowledge pointer
             ack_ptr = ack_ptr + ack_defer; ack_defer = 0; scan_ack;
             rs_act = 1; rs_nack = 0; rs_init = 0; rs_left = 9; rs_total = 9; rs_start = ack_ptr; rs_srl = ack_rl; replay_req = 0; rpl_act = 0;
@@ -418,6 +428,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
           f[447:432] = startf;                            // bytes 55:54
           f[451:448] = 4'hA;
           f[455:452] = rs_srl[3:0];
+          if (svf == 8'd21 && rs_init && rs_srl < 8) f[455:452] = rs_srl[3:0] + 4'd1;                            // knob 21 PrevRunLen: announces a data flit that does not follow
           f[468] = rs_nack;
           f = seal(36'd0, f);
           tx_kind <= K_FLIT; tx_flit <= f;
@@ -432,6 +443,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
           end
         end else begin
           ack5 = (owed > 31) ? 5'd31 : owed[4:0];
+          if (svf == 8'd22 && run_slots > svaf && run_slots < svaf + 150) ack5 = 5'd0;                           // knob 22 AckLate: acknowledgements are held back
           take_data = 0;
           // ---- a TL flit (replayed or new) or an idle flit
           if (rpl_act) begin
@@ -447,12 +459,18 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               f = seal(tx_crc, f);
               tx_flit <= f; tx_kind <= K_FLIT; owed = owed - ack5; tx_rem = rl; tx_unval = 0; tx_crc = 0;
             end else begin
+              if (svf == 8'd23 && !fired && run_slots > svaf) begin e[7:0] = e[7:0] ^ 8'h5A; fired = 1; end        // knob 23 ReplayData: a replayed data flit differs from the original (CRC stays valid)
               tx_flit <= e; tx_kind <= K_FLIT;
               if (tx_rem > 0) tx_rem = tx_rem - 1;
               tx_unval = tx_unval + 1; tx_crc = crc_flit(tx_crc, e);
             end
             rpl_i = rpl_i + 1;
             if (rpl_i >= tx_cnt) begin rpl_act = 0; ack_ptr = ack_ptr + ack_defer; ack_defer = 0; end
+          end else if (svf == 8'd18 && !fired && run_slots > svaf && tx_rem > 0 && cur_v && cur_sent == 0) begin
+            // knob 18 Frame: an idle flit inside the data run of a frame
+            fired = 1;
+            f = 512'b0; f[451:448] = 4'hF; f[475:471] = ack5; f = seal(36'd0, f); owed = owed - ack5;
+            tx_flit <= f; tx_kind <= K_FLIT;
           end else if (tx_rem > 0 && cur_v) begin
             // data flit of the current frame
             e = cur_data[cur_sent*512 +: 512];
@@ -473,6 +491,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               f[465:460] = t_tmpl;
               f[459:452] = 8'h00;
               f[451:448] = rl;
+              if (svf == 8'd19 && !fired && run_slots > svaf && rl > 0) begin f[467] = 1'b1; fired = 1; end      // knob 19 Stall: data stalled set, the next flit is not a DL-to-DL flit
               f = seal(tx_crc, f);
               buf_e[tx_cnt % DEPTH] = 0;
               buf_e[tx_cnt % DEPTH][527] = 1'b1;
@@ -501,6 +520,10 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               f = 512'b0;
               f[451:448] = 4'hF;
               f[475:471] = ack5;
+              if (svf == 8'd20 && !fired && run_slots > svaf) begin f[466] = 1'b1; fired = 1; end                  // knob 20 ShortFlit: short flit next while short idle flits are not enabled
+              if (svf == 8'd36 && !fired && run_slots > svaf) begin f[459:456] = 4'hA; fired = 1; end              // knob 36 PmCode: a reserved power management message (DL 3.1)
+              if (svf == 8'd37 && run_slots > svaf && pm_n < 2) begin f[459:456] = (pm_n == 0) ? 4'd1 : 4'd7; pm_n = pm_n + 1; end   // knob 37 PmSeq: message 1 followed by 7 (needs +OC_PM=1)
+              if (svf == 8'd38 && !fired && run_slots > svaf) begin f[470:469] = 2'b01; fired = 1; end             // knob 38 Recal: Recal Info the host does not send (DL 3.1)
               if (svf == 8'd7 && !fired && run_slots > svaf && owed == 0) begin f[475:471] = 5'd1; fired = 1; end   // knob 7 AckOver: acknowledges a flit never received
               if (svf == 8'd2 && !fired && run_slots > svaf) begin f[451:448] = 4'hB; f[475:471] = 5'd0; ack5 = 5'd0; fired = 1; end                // knob 2 RunLen: reserved run length x'B'
               f = seal(36'd0, f);
@@ -521,3 +544,6 @@ endmodule
 // Fault knobs (svf, 1 shot, armed svaf slots after the run state starts; each breaks exactly one OC-DL rule; the replay related ones need a wire error in the run to trigger):
 //  1 Crc (OC-DL-1) 2 RunLen (OC-DL-2) 3 ReplayMin (OC-DL-7) 4 ReplayLast (OC-DL-8) 5 ReplayStartSeq (OC-DL-9) 6 AckSeq (OC-DL-13) 7 AckOver (OC-DL-11) 8 PatB (OC-DL-21)
 //  9 TsFormat (OC-DL-24) 10 Deskew (OC-DL-25) 11 GoodLane (OC-DL-30)
+//  18 Frame (OC-DL-3) 19 Stall (OC-DL-4) 20 ShortFlit (OC-DL-5) 21 PrevRunLen (OC-DL-10) 22 AckLate (OC-DL-12) 23 ReplayData (OC-DL-14, needs a wire error) 24 NackStart (OC-DL-15, host -> device wire error)
+//  25 NackSpurious (OC-DL-16) 26 ReplayAnswer (OC-DL-17, device -> host wire error) 28 TrOrder (OC-DL-20) 29 PatTime (OC-DL-22) 30 Sync (OC-DL-23) 31 DeskewFields (OC-DL-26) 32 Ts1Exit (OC-DL-27)
+//  27 FwdProgress (OC-DL-18, +OC_HIT_H=45..75: the burst keeps the receiver in replay pending; the device neither retrains nor follows the host's retrain) 33 Ts2Exit (OC-DL-28) 34 Ts3Exit (OC-DL-29) 35 Version (OC-DL-31) 36 PmCode (OC-DL-32) 37 PmSeq (OC-DL-33, +OC_PM=1) 38 Recal (OC-DL-34); 32..35, 28..31 act from the start of training (svaf unused)

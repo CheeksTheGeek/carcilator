@@ -40,13 +40,14 @@ for cfg in $CONFIGS; do
   while read -r kind n rule name fams args; do
     case $kind in '#'*|'') continue;; esac
     case $fams in *$fam*) ;; *) continue;; esac
-    # args: comma separated plusargs; `<config>:<plusarg>` applies to that configuration only (e.g. agx5_lpddr5:+SEED=2). The first occurrence of a plusarg wins,
-    # so the fault's own arguments come before the default seed.
+    # args: comma separated plusargs. The first occurrence of a plusarg wins, so the fault's own arguments come before the default seed.
     a=""; for t in $(echo "$args" | tr ',' ' '); do
-      case $t in -) ;; *:*) [ "${t%%:*}" = "$cfg" ] && a="$a ${t#*:}";; *) a="$a $t";; esac
+      case $t in -) ;; *) a="$a $t";; esac
     done
     if [ $kind = D ]; then echo "fD$n +NOPS=$NOPS $a +SEED=1 +AGX_FAULT=$n $extra" >> "$J"; else echo "fM$n +NOPS=$NOPS $a +SEED=1 +MFAULT=$n $extra" >> "$J"; fi
   done < "$HERE/tools/agilexemif/faults.txt"
+  # DataFlip (D13) at every seed: the monitor attributes a mismatch only to a strobe violation it can prove (chk.rs), whatever the stimulus
+  for seed in $(seq 1 "$SEEDS"); do echo "fD13s$seed +NOPS=$NOPS +SEED=$seed +AGX_FAULT=13 $extra" >> "$J"; done
   for seed in $(seq 1 "$SEEDS"); do echo "sweep$seed +NOPS=$NOPS +SEED=$seed $extra" >> "$J"; done
   sed -i "s/ *\$//" "$J"
   cat > "$D/run_job.sh" <<EOF
@@ -87,6 +88,14 @@ EOF
     if [ $ok = 1 ]; then say "fault $kind$n $name: monitor $got; SV reference $([ $kind = D ] && echo failed || echo passed)"; else say "fault $kind$n $name: WRONG: monitor '$got' want '$pre-$rule'; SV reference fail=$sv pass=$svp (see $l)"; fail=1; fi
   done < "$HERE/tools/agilexemif/faults.txt"
   say "fault runs: $nf"
+  df=0; dff=0
+  for seed in $(seq 1 "$SEEDS"); do
+    df=$((df + 1)); l=$D/run_fD13s$seed.log
+    got=$(sed -n 's/^AGX RULES: *//p' "$l" | head -1)
+    if [ "$got" != "$pre-DATA-1" ] || ! grep -q '^AGXREF: FAIL' "$l"; then say "DataFlip seed $seed: WRONG: monitor '$got' (see $l)"; dff=$((dff + 1)); fi
+  done
+  say "DataFlip sweep: $df seeds, $dff wrong"
+  [ "$dff" = 0 ] || fail=1
   sw=0; swf=0
   for seed in $(seq 1 "$SEEDS"); do sw=$((sw + 1)); clean_ok sweep$seed || { say "seed $seed: FAILED (see $D/run_sweep$seed.log)"; swf=$((swf + 1)); }; done
   say "sweep: $sw seeds, $swf failed"

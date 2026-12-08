@@ -62,6 +62,11 @@ impl P {
         self.cyc(AxiIn { arvalid: true, arid: id, araddr: addr, arlen: len, arburst: burst, arlock: lock, ..AxiIn::default() }, ok());
         beats.iter().map(|&(data, resp, last)| self.cyc(AxiIn { rready: true, ..AxiIn::default() }, AxiOut { rvalid: true, rid, rdata: data, rresp: resp, rlast: last, ..ok() })).collect()
     }
+    /// A one-beat full-width (size 5) read: the transfer spans all 32 lanes.
+    fn rd32(&mut self, id: u32, addr: u64, data: [u8; BEAT]) {
+        self.cyc(AxiIn { arvalid: true, arid: id, araddr: addr, arsize: 5, arburst: 1, ..AxiIn::default() }, ok());
+        self.cyc(AxiIn { rready: true, ..AxiIn::default() }, AxiOut { rvalid: true, rid: id, rdata: data, rlast: true, ..ok() });
+    }
     fn plain(&mut self, id: u32, addr: u64, len: u8, burst: u8, seeds: &[u8]) -> Vec<u64> {
         let n = len as usize + 1;
         let beats: Vec<_> = (0..n).map(|k| (d(seeds[k]), 0u8, k + 1 == n)).collect();
@@ -93,6 +98,11 @@ fn resv(f: Family) -> u8 {
 /// A one-beat write of ID 1 (AW and its W beat in one clock).
 fn aw1(p: &mut P) {
     p.cyc(AxiIn { awvalid: true, awid: 1, awaddr: 0x1000, wvalid: true, wlast: true, wstrb: u32::MAX, ..AxiIn::default() }, ok());
+}
+
+/// A full-strobe one-beat write of `d(seed)` at `addr` (every lane known).
+fn base(p: &mut P, addr: u64, seed: u8) {
+    p.wr(1, addr, 0, 1, 0, &|_| (d(seed), u32::MAX), Some((1, 0)));
 }
 
 fn fill(p: &mut P) {
@@ -147,20 +157,21 @@ fn cases() -> Vec<Case> {
         Case { rule: Rule::Hold, fams: BOTH, allow: &[], narrow: true,
             neg: |p, _| { aw1(p); p.cyc(AxiIn::default(), AxiOut { bvalid: true, bid: 1, ..ok() }); p.cyc(AxiIn::default(), ok()) },
             lim: |p, _| { aw1(p); p.cyc(AxiIn::default(), AxiOut { bvalid: true, bid: 1, ..ok() }); p.cyc(AxiIn { bready: true, ..AxiIn::default() }, AxiOut { bvalid: true, bid: 1, ..ok() }); } },
+        // two masked lanes: a single corrupted lane cannot be a strobe violation (see `single_lane_coincidence_is_not_a_strobe_violation`)
         Case { rule: Rule::Strb, fams: BOTH, allow: &[], narrow: true,
             neg: |p, _| {
-                fill(p);
-                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !1u32), Some((1, 0)));
-                let mut x = d(10);
-                x[0] = d(99)[0];
-                p.rd(2, 0x1000, 0, 1, 0, &[(x, 0, true)], 2)[0]
+                base(p, 0x1000, 10);
+                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !3u32), Some((1, 0)));
+                let x = d(99);
+                { p.rd32(2, 0x1000, x); p.n - 1 }
             },
             lim: |p, _| {
-                fill(p);
-                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !1u32), Some((1, 0)));
+                base(p, 0x1000, 10);
+                p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !3u32), Some((1, 0)));
                 let mut x = d(99);
                 x[0] = d(10)[0];
-                p.rd(2, 0x1000, 0, 1, 0, &[(x, 0, true)], 2);
+                x[1] = d(10)[1];
+                p.rd32(2, 0x1000, x);
             } },
         Case { rule: Rule::Data, fams: BOTH, allow: &[], narrow: true,
             neg: |p, _| { fill(p); let mut x = d(10); x[31] ^= 0x80; p.rd(2, 0x1000, 0, 1, 0, &[(x, 0, true)], 2)[0] },
@@ -288,4 +299,30 @@ fn ids_carry_the_family_prefix() {
     assert_eq!(Rule::Cal.id(Family::Agx5), "AGX5-CAL-1");
     assert_eq!(Rule::Excl1.id(Family::Agx7M), "AGX7M-EXCL-1");
     assert!(!Rule::Excl1.applies(Family::Agx5) && !Rule::Fixed.applies(Family::Agx7M) && !Rule::Align.applies(Family::Agx7M));
+}
+
+/// The regression of the DataFlip / STRB-1 collision: a read whose one wrong lane happens to hold the value a masked write would have stored is a data error until the
+/// strobe rule is proven elsewhere (a read whose mismatch spans at least two masked lanes); then the earlier ambiguous mismatch is re-attributed.
+#[test]
+fn single_lane_coincidence_is_not_a_strobe_violation() {
+    for f in [Family::Agx5, Family::Agx7M] {
+        let one_lane_read = |p: &mut P, addr: u64| {
+            p.rd32(2, addr, d(99));
+        };
+        let mut p = P::new(Cfg::new(f), 4000);
+        for (k, a) in [0x1000, 0x1020, 0x1040].into_iter().enumerate() {
+            base(&mut p, a, 10 + k as u8);
+        }
+        p.wr(1, 0x1000, 0, 1, 0, &|_| (d(99), !1u32), Some((1, 0)));
+        one_lane_read(&mut p, 0x1000);
+        assert_eq!(p.mon.rules_hit(), vec![Rule::Data], "{f:?}");
+        // proof: a second masked write whose two masked lanes both show the written data
+        p.wr(1, 0x1020, 0, 1, 0, &|_| (d(98), !3u32), Some((1, 0)));
+        p.rd32(2, 0x1020, d(98));
+        assert_eq!(p.mon.rules_hit(), vec![Rule::Strb], "{f:?}: the earlier ambiguous report is re-attributed once the rule is proven");
+        // after the proof a single lane is attributed at once
+        p.wr(1, 0x1040, 0, 1, 0, &|_| (d(97), !1u32), Some((1, 0)));
+        p.rd32(2, 0x1040, d(97));
+        assert_eq!(p.mon.rules_hit(), vec![Rule::Strb], "{f:?}");
+    }
 }

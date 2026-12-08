@@ -1,6 +1,5 @@
 # kind n rule-suffix name families(5,7,57) extra plusargs
-# extra plusargs: comma separated; `<config>:<plusarg>` only for that configuration (DataFlip: a flipped lane value can equal the value a masked write would have stored, which the
-# monitor attributes to STRB-1; the stimulus of seed 1 has such a collision on agx5_lpddr5, seed 2 has none)
+# extra plusargs: comma separated, applied to every configuration
 # D = a shell fault (+AGX_FAULT=n, agilex_emif::Fault::ALL order); M = a master fault (+MFAULT=n, agilex_emif::MFault::ALL order)
 D 1 CAL-1 CalEarly 57 -
 D 2 BURST-1 ReservedExec 57 +RESV=1,+AGX_ALLOW=BTYPE-1
@@ -14,7 +13,7 @@ D 9 WRESP-1 BEarly 57 -
 D 10 ORD-1 OrdSwap 57 -
 D 11 HOLD-1 RStallDrop 57 -
 D 12 STRB-1 StrobeIgnored 57 -
-D 13 DATA-1 DataFlip 57 agx5_lpddr5:+SEED=2
+D 13 DATA-1 DataFlip 57 -
 D 14 RESP-1 OkayAsSlverr 57 -
 D 15 EXCL-1 ExclAlways 7 -
 D 16 EXCL-2 ExclWritesAnyway 7 -

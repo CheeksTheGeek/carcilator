@@ -81,6 +81,10 @@ pub struct Monitor {
     done_ids: HashMap<u32, (Vec<u64>, u8)>,
     w_ids: std::collections::HashSet<u32>,
     prev: Option<Snap>,
+    /// Rules whose alternative values explained a mismatch of at least two lanes at once (so the data cannot be a single-lane corruption).
+    proven: Vec<Rule>,
+    /// Mismatches reported as plain data that a single-lane alternative of the rule also explains: (index into `violations`, rule). Re-attributed once the rule is proven.
+    ambig: Vec<(usize, Rule)>,
 }
 
 fn rng(addrs: &[u64], size: u8) -> (u64, u64) {
@@ -92,7 +96,7 @@ fn rng(addrs: &[u64], size: u8) -> (u64, u64) {
 
 impl Monitor {
     pub fn new(cfg: Cfg) -> Monitor {
-        Monitor { cfg, violations: vec![], allow: vec![], allowed: 0, beats_checked: 0, reads: 0, writes: 0, mem: HashMap::new(), wbs: VecDeque::new(), wbeats: VecDeque::new(), exp_b: vec![], rbs: vec![], mon: vec![], done_ids: HashMap::new(), w_ids: Default::default(), prev: None }
+        Monitor { cfg, violations: vec![], allow: vec![], allowed: 0, beats_checked: 0, reads: 0, writes: 0, mem: HashMap::new(), wbs: VecDeque::new(), wbeats: VecDeque::new(), exp_b: vec![], rbs: vec![], mon: vec![], done_ids: HashMap::new(), w_ids: Default::default(), prev: None, proven: vec![], ambig: vec![] }
     }
 
     fn v(&mut self, rule: Rule, t: u64, what: String) {
@@ -402,22 +406,65 @@ impl Monitor {
                     }
                 }
                 let c = &self.mem[&(a / BEAT as u64)];
-                let rule = rule.unwrap_or_else(|| {
-                    // the lane holds what the latest write of its kind would have left: the latest alternative of each rule is the only candidate
+                // The masked-write (or not-to-be-executed write) hypothesis of a rule is a statement about the WHOLE beat: every lane the transfer reads holds what the latest
+                // alternative of that rule would have left. It is firm when it explains at least two lanes (a single corrupted lane cannot be that), and ambiguous when the one
+                // mismatching lane is all it explains: that is data until the rule is proven elsewhere in the run.
+                let mut ambiguous = None;
+                if rule.is_none() {
                     let mut seen: Vec<Rule> = vec![];
                     for x in c.alts[bad].iter().rev() {
                         if seen.contains(&x.1) {
                             continue;
                         }
                         seen.push(x.1);
-                        if x.0 == o.rdata[bad] {
-                            return x.1;
+                        let mut differ = 0;
+                        let mut fits = true;
+                        for l in lo..hi {
+                            if c.known >> l & 1 == 0 {
+                                continue;
+                            }
+                            let h = c.alts[l].iter().rev().find(|y| y.1 == x.1).map_or(c.data[l], |y| y.0);
+                            differ += (h != c.data[l]) as usize;
+                            fits &= h == o.rdata[l];
+                        }
+                        if !fits || differ == 0 {
+                            continue;
+                        }
+                        if differ >= 2 {
+                            if !self.proven.contains(&x.1) {
+                                self.proven.push(x.1);
+                            }
+                            rule = Some(x.1);
+                        } else if self.proven.contains(&x.1) {
+                            rule = Some(x.1);
+                        } else {
+                            ambiguous = Some(x.1);
+                        }
+                        break;
+                    }
+                }
+                let rule = rule.unwrap_or(Rule::Data);
+                let what = format!("rdata lane {bad} at {a:#x} id {id} beat {} is {:#04x}, the shadow has {:#04x}", k + 1, o.rdata[bad], c.data[bad]);
+                let n0 = self.violations.len();
+                self.v(rule, t, what);
+                if let Some(r) = ambiguous
+                    && self.violations.len() > n0
+                {
+                    self.ambig.push((n0, r));
+                }
+                {
+                    // newly proven rules take over the ambiguous reports made before
+                    let proven = self.proven.clone();
+                    let mut keep = vec![];
+                    for (ix, r) in std::mem::take(&mut self.ambig) {
+                        if proven.contains(&r) {
+                            self.violations[ix].rule = r;
+                        } else {
+                            keep.push((ix, r));
                         }
                     }
-                    Rule::Data
-                });
-                let what = format!("rdata lane {bad} at {a:#x} id {id} beat {} is {:#04x}, the shadow has {:#04x}", k + 1, o.rdata[bad], c.data[bad]);
-                self.v(rule, t, what);
+                    self.ambig = keep;
+                }
             }
         }
         let b = &mut self.rbs[p];

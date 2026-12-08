@@ -74,14 +74,20 @@ Last full run (lane tsn3, seed 0): all 11 builds, 73 runs, 73 match, 0 MISMATCH.
 
 ## Mutation
 
-`tools/tsn/mutate.sh` (every `lim()` / `within!` limit +-1, every rule id switched off, against all test binaries with `--features mutation`): `docs/ref/tsn/mutation-results/mutation.tsv`: 165 targets, 165 killed, 0 survivors,
-0 not reached. Only the limits read through `lim()` are mutated; the limits that were not wrapped are the configuration inputs (`GptpCfg` fields other than the ones listed here, `PortCfg.lat`, `PreCfg`), which
-the tests drive directly. Survivors found on the way and the tests added: A14 tolerance (a one ps deviation), A8 / A18 mean and 90 % / 30 % edges, A16 threshold, allowedFaults and allowedLostResponses, C1 credit
-threshold (a credit of exactly one unit below zero), C6 rate (one b/s over). TSN-U1 is killed by a unit test that reports the rule and by the end-to-end X fault run (gcl and cbs +FAULT=12); the monitors
-(`crates/tsn-carc`) are not mutated.
+Two drivers, both with zero unexplained survivors.
 
-The `coverage` tests of `tests/port.rs` and `tests/gptp.rs` check that every rule has a negative, at-limit and exact case; in `bmca`, `psfp`, `preempt` and `bridge` the per-rule cases are written out in the tests
-and the `coverage` test only checks the rule count.
+* Limit / rule mutation, `tools/tsn/mutate.sh` (every `lim()` / `within!` limit +-1, every rule id switched off, against all test binaries with `--features mutation`): `mutation-results/mutation.tsv`,
+  165 targets, 165 killed, 0 survivors, 0 not reached (re-run of the A8 / A18 subset in round 3: 9 of 9 killed). Only limits read through `lim()` are mutated; the unwrapped ones are configuration inputs
+  (`GptpCfg` fields other than the ones listed, `PortCfg.lat`, `PreCfg`) that the tests drive directly. Survivors found on the way and the tests added: A14 tolerance (a one ps deviation), A8 / A18 mean and
+  90 % / 30 % edges, A16 threshold, allowedFaults and allowedLostResponses, C1 credit threshold (a credit of exactly one unit below zero), C6 rate (one b/s over).
+* Source mutation of the round-2/3 code, `tools/mutate/mutate.py --pkg tsn` over `bridge`, `monitor` (the logic of the Carcilator monitors that lives in the library), `bmca`, `preempt`, `sched`:
+  `mutation-results/round4-source-mutation.md` (and the two raw `round4-*.tsv`): 405 mutants, 362 killed, 31 do not build, 12 survivors, every one argued equivalent. 153 mutants survived the first run;
+  `tests/round4.rs`, `tests/monitor.rs` and `tests/config.rs` were added for them (each test cites its clause in the report). The run was done in debug after a green `cargo test -p tsn`.
+
+Not mutated: the glue of `crates/tsn-carc` that samples pins and calls into `tsn::monitor` (covered by the 62 injected-fault end-to-end runs instead).
+
+The `coverage` tests of `tests/port.rs`, `gptp.rs`, `bmca.rs`, `bridge.rs`, `preempt.rs`, `psfp.rs` and the table in `tests/config.rs` check that every rule has a negative, at-limit and exact case;
+`rule-coverage.md` lists where.
 
 ## Seeds
 

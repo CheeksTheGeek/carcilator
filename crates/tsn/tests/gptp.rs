@@ -320,6 +320,38 @@ fn syncs_gaps(gaps: &[Ps]) -> Vec<Ev> {
     v
 }
 
+/// Announce messages separated by the given gaps (the first at 1 us).
+fn announce_gaps(gaps: &[Ps]) -> Vec<Ev> {
+    let mut v = Vec::new();
+    let mut at = 1_000_000;
+    for (i, g) in std::iter::once(&0).chain(gaps.iter()).enumerate() {
+        at += g;
+        let mut m = sync(me(), i as u16, 0, 0);
+        m.h.msg_type = ANNOUNCE;
+        m.h.flags = [0, 0];
+        m.h.len = 44;
+        v.push(tx(at, &m));
+    }
+    v.push(Ev::Fin(100 * PI));
+    v
+}
+
+#[test]
+fn a8_and_a18_the_lower_mean_edge_and_the_ninety_percent_fraction() {
+    // ten intervals, nine of 0.75 nominal (within 30 %), the last chosen so the mean is exactly 0.7 nominal: at the limit; one ps less: the mean is under 0.7 (10 sum < 7 n nom)
+    for (nom, rule, ev) in [(SI, "TSN-A8", syncs_gaps as fn(&[Ps]) -> Vec<Ev>), (PI, "TSN-A18", announce_gaps as fn(&[Ps]) -> Vec<Ev>)] {
+        let nine = nom * 75 / 100;
+        let last = 7 * nom - 9 * nine;
+        let mk = |l: Ps| ev(&[vec![nine; 9], vec![l]].concat());
+        assert!(run(cfg(), &mk(last)).is_empty(), "{rule}: mean exactly 0.7 nominal is at the limit");
+        assert_eq!(run(cfg(), &mk(last - 1)), vec![rule], "{rule}: one ps under the lower mean limit");
+    }
+    // A18 fraction: nine of ten within 30 % (the tenth at 1.4 nominal, mean 1.04) is at the limit, eight of ten is over
+    let c = |gaps: Vec<Ps>| run(cfg(), &announce_gaps(&gaps));
+    assert!(c([vec![PI; 9], vec![PI * 14 / 10]].concat()).is_empty());
+    assert_eq!(c([vec![PI; 8], vec![PI * 14 / 10; 2]].concat()), vec!["TSN-A18"]);
+}
+
 #[test]
 fn a8_the_ninety_percent_and_the_thirty_percent_edges() {
     let nom = SI;

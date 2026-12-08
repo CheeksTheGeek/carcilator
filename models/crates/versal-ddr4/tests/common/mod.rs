@@ -14,7 +14,7 @@ pub struct T {
 pub fn data(seed: u8) -> [u8; 64] {
     let mut d = [0u8; 64];
     for (i, b) in d.iter_mut().enumerate() {
-        *b = seed.wrapping_mul(31).wrapping_add(i as u8 * 7 + 1);
+        *b = seed.wrapping_mul(31).wrapping_add((i as u8).wrapping_mul(7).wrapping_add(1));
     }
     d
 }

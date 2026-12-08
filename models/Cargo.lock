@@ -531,6 +531,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "versal-uref"
+version = "0.1.0"
+dependencies = [
+ "ddr4",
+ "ddr4-dfi",
+ "ddr4-mig",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"
 

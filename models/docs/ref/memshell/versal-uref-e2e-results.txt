@@ -1,0 +1,27 @@
+check_uref_ports: 8 ports compared, 0 differences
+  missing port: detected (missing port ref_usr_port_cal_done)
+  extra port: detected (extra port surprise)
+  wrong direction: detected (ref_ack_0_0: shell ('input', 4), guide ('output', 4))
+  wrong width: detected (ref_rank_en_1_0: shell ('input', 3), guide ('input', 4))
+  renamed port: detected (extra port ref_usr_port_avail)
+check_uref_ports selftest: OK (5 damages detected)
+ran 34 jobs
+== clean run
+clean: URREF: PASS (456 checks, 45000 mc_clk cycles); UR STATS [tb.dut.core]: handshakes 114 refreshes 113 register writes 5 cycles 45001
+== fault runs (+UR_FAULT=n): the Rust monitor must name exactly the fault's rule; the SV reference must fail when the rule is visible on the ports
+fault 1 request_early: Rust monitor UR-1 ; SV reference failed (2 lines)
+fault 2 request_dropped_early: Rust monitor UR-2 ; SV reference failed (2 lines)
+fault 3 request_reasserted_early: Rust monitor UR-3 ; SV reference failed (2 lines)
+fault 4 rank_starved: Rust monitor UR-4 ; SV reference failed (2 lines)
+fault 5 mode_switched_with_refresh_on: Rust monitor UR-5 ; SV reference passes (rule not on the ports)
+fault 6 changeover_too_long: Rust monitor UR-6 ; SV reference passes (rule not on the ports)
+fault 7 ack_late: Rust monitor UR-7 ; SV reference failed (13 lines)
+fault 8 ack_held: Rust monitor UR-8 ; SV reference failed (13 lines)
+fault 9 ack_spurious: Rust monitor UR-9 ; SV reference failed (2 lines)
+fault 10 pending_counter_double: Rust monitor UR-10 ; SV reference passes (rule not on the ports)
+fault 11 request_never_serviced: Rust monitor UR-11 ; SV reference passes (rule not on the ports)
+fault 12 refresh_while_disabled: Rust monitor UR-12 ; SV reference passes (rule not on the ports)
+fault 13 available_before_cal_done: Rust monitor UR-13 ; SV reference failed (2 lines)
+== seed sweep: 20 seeds
+sweep: 20 runs, 0 failed
+ALL PASS

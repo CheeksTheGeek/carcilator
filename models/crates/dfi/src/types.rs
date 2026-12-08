@@ -49,6 +49,9 @@ pub struct McCycle {
     pub cmd: [CmdPhase; MAXP],
     pub data: [DataPhase; MAXP],
     pub init_start: bool,
+    /// `dfi_reset_n_pN` and `dfi_cke_pN` (DFI 4.0 / 5.x control interface; LPDDR4 only: the other memory types here have the PHY own reset and clock enables). Not checked.
+    pub reset_n: [bool; MAXP],
+    pub cke: [bool; MAXP],
     pub sleep: bool,
     pub cmd_freq_ratio: u8,
     pub data_freq_ratio: u8,

@@ -115,6 +115,7 @@ version = "0.1.0"
 dependencies = [
  "ddr5",
  "dfi",
+ "lpddr4",
  "lpddr5",
  "lpddr6",
 ]
@@ -214,6 +215,8 @@ version = "0.1.0"
 name = "lpddr4-mc"
 version = "0.1.0"
 dependencies = [
+ "dfi",
+ "dfi-phy",
  "lpddr4",
 ]
 

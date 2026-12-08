@@ -8,4 +8,6 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+dfi = { path = "../dfi" }
+dfi-phy = { path = "../dfi-phy" }
 lpddr4 = { path = "../lpddr4" }

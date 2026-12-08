@@ -3,15 +3,14 @@
 //! model's checker (`lpddr4::Timings`), so a clean run is a run of the checker over the controller's command stream, not a run of the controller's own opinion of the
 //! specification.
 //!
-//! There is no DFI LPDDR4 PHY in `crates/dfi-phy` (it has DDR4, DDR5, LPDDR5 and LPDDR6 PHYs only), so the controller drives the pins directly through [`link::Link`], an
-//! ideal pin driver (command bus centred on the rising edge, write strobe / data waveform, read capture) around `lpddr4::Device`. A DFI LPDDR4 PHY is a gap recorded in
-//! docs/ref/lpddr4mc/wip/STATE.md.
+//! The controller sits on a DFI link (DFI 4.0 / 5.2; DFI 6.0.1 dropped LPDDR4): [`ctrl::Lpddr4Mc::step_dfi`] is one DFI clock, and `dfi_phy::lpddr4::Lpddr4Phy` owns the pin
+//! waveform and the `lpddr4::Device`. [`link::Link`] is the closed loop (controller, PHY, `dfi::Checker`) the tests and the Agilex backend run.
 //!
 //! * [`params`]: the limits in picoseconds / nCK and the mode register values (latency band of the running clock).
 //! * [`cmd`]: the CA encoders of Table 175 (the device decodes them; nothing here is shared with the device's decoder).
 //! * [`ctrl`]: the controller ([`ctrl::Lpddr4Mc`]): per-bank request queues, an earliest-legal-time scheduler over a shadow of the bank / refresh state, the refresh manager
 //!   (REFab, or REFpb round robin, with postponement), initialization (reset, CKE, mode registers, ZQ), open page or auto-precharge policy.
-//! * [`link`]: the pin level system ([`link::Link`]).
+//! * [`link`]: the closed loop on the DFI ([`link::Link`]).
 //! * [`fault`]: controller-side fault knobs, one per checker rule.
 
 pub mod cmd;

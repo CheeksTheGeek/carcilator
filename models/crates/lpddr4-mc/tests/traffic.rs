@@ -8,10 +8,15 @@ use lpddr4_mc::Page;
 
 fn check_clean(rig: &Rig, what: &str) {
     rig.dump(what);
-    assert!(rig.link.violations.is_empty(), "{what}: device rules {:?}", rig.rule_names());
+    assert!(rig.link.violations().is_empty(), "{what}: device rules {:?}", rig.rule_names());
+    assert!(rig.dfi_rules().is_empty(), "{what}: DFI rules {:?}", rig.dfi_rules());
+    // the DFI checker saw every column command the controller issued
+    let (_, nwr, nrd) = rig.link.chk.counts();
+    let st = rig.link.mc.stats;
+    assert_eq!((nwr, nrd), (st.writes, st.reads), "{what}: DFI checker command counts differ from the controller's");
     assert_eq!(rig.reads_bad, 0, "{what}: read data mismatches");
     assert_eq!(rig.link.mc.outstanding_reads(), 0, "{what}: reads never answered");
-    assert_eq!(rig.link.short_reads, 0, "{what}: read bursts that were not 16 beats");
+    assert_eq!(rig.link.short_reads(), 0, "{what}: read bursts that were not 16 beats");
 }
 
 #[test]
@@ -31,7 +36,7 @@ fn init_programs_the_device() {
         check_clean(&rig, &s.label());
         let st = rig.link.mc.stats;
         assert_eq!((st.mode_cmds, st.zq_starts, st.zq_latches), (2, 1, 1), "{}", s.label());
-        let mr = rig.link.dev.mode_registers(0);
+        let mr = rig.link.phy.device().mode_registers(0);
         let lat = lpddr4::mr::latencies(mr, false, lpddr4::spec::band_of_tck(s.tck));
         assert_eq!((lat.rl as i64, lat.wl as i64, lat.nwr as i64), (rig.link.mc.p.rl, rig.link.mc.p.wl, rig.link.mc.p.nwr), "{}", s.label());
         assert!(lat.in_band, "{}: latency codes are not those of the clock band", s.label());

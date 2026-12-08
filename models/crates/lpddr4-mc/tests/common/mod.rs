@@ -18,14 +18,16 @@ pub struct Spec {
     pub max_postpone: u32,
     pub pb_batch: i64,
     pub fault: Fault,
+    /// DFI frequency ratio 1:`ratio` (memory clocks per DFI clock).
+    pub ratio: usize,
 }
 
 impl Spec {
     pub fn new(rate: u32, density: u32, tck: i64) -> Spec {
-        Spec { rate, density, tck, refresh: RefreshMode::AllBank, page: Page::Open, max_postpone: 2, pb_batch: 1, fault: Fault::None }
+        Spec { rate, density, tck, refresh: RefreshMode::AllBank, page: Page::Open, max_postpone: 2, pb_batch: 1, fault: Fault::None, ratio: 2 }
     }
     pub fn label(&self) -> String {
-        format!("LPDDR4-{} {}Gb {}ps {:?} {:?} postpone {} batch {} {:?}", self.rate, self.density, self.tck, self.refresh, self.page, self.max_postpone, self.pb_batch, self.fault)
+        format!("LPDDR4-{} {}Gb {}ps 1:{} {:?} {:?} postpone {} batch {} {:?}", self.rate, self.density, self.tck, self.ratio, self.refresh, self.page, self.max_postpone, self.pb_batch, self.fault)
     }
     pub fn mc_config(&self) -> McConfig {
         let mut cfg = Config::new(self.rate, self.density, 1, self.tck).unwrap();
@@ -58,7 +60,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(spec: &Spec) -> Rig {
-        Rig { link: Link::new(spec.mc_config()), spec: *spec, mem: HashMap::new(), expect: HashMap::new(), reads_ok: 0, reads_bad: 0, writes_done: 0, next_id: 1 }
+        Rig { link: Link::with_ratio(spec.mc_config(), spec.ratio), spec: *spec, mem: HashMap::new(), expect: HashMap::new(), reads_ok: 0, reads_bad: 0, writes_done: 0, next_id: 1 }
     }
 
     pub fn step(&mut self) {
@@ -80,13 +82,20 @@ impl Rig {
         self.link.rules().into_iter().collect()
     }
 
+    pub fn dfi_rules(&self) -> BTreeSet<&'static str> {
+        self.link.dfi_rules()
+    }
+
     pub fn rule_names(&self) -> BTreeSet<String> {
         self.rules().iter().map(|r| r.name().to_string()).collect()
     }
 
     pub fn dump(&self, what: &str) {
-        for v in self.link.violations.iter().take(4) {
+        for v in self.link.violations().iter().take(4) {
             eprintln!("{what}: DEVICE {v}");
+        }
+        for v in self.link.dfi_violations().iter().take(4) {
+            eprintln!("{what}: DFI {} {}", v.rule, v.detail);
         }
     }
 }

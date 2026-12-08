@@ -7,7 +7,10 @@
 //! controller picks, by priority: refresh (drain, then REFab / REFpb), column commands (same direction as the previous one first, then the oldest request), ACT, PRE.
 //! Requests of one bank are served in order, so a read can never pass an older write of the same address.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+
+use dfi::LinkCfg;
+use dfi_phy::{DfiIn, DfiOut};
 
 use crate::cmd::{self, Seq};
 use crate::fault::{Fault, Lim};
@@ -208,6 +211,31 @@ pub struct Lpddr4Mc {
     burst_done: bool,
     rfu_pending: bool,
     pub stats: Stats,
+    dfi: DfiState,
+}
+
+/// The data enables of one data clock of the DFI.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    wren: bool,
+    rden: bool,
+    wrdata: [u16; 2],
+}
+
+/// The DFI layer of the controller (`Lpddr4Mc::step_dfi`): ratio, link latencies, data enable schedule, read word collection, initialization and update handshakes.
+struct DfiState {
+    r: usize,
+    tphy_wrlat: i64,
+    trddata_en: i64,
+    /// DFI clocks stepped.
+    n: i64,
+    init_seen: bool,
+    slots: BTreeMap<i64, Slot>,
+    rd_words: Vec<[u16; 2]>,
+    rd_ptr: usize,
+    pu_ack: bool,
+    /// `reset_n` / CKE the pins had in the last clock (held while the controller is stopped for a PHY update).
+    last: (bool, bool),
 }
 
 impl Lpddr4Mc {
@@ -273,6 +301,7 @@ impl Lpddr4Mc {
             burst_done: false,
             rfu_pending: fault == Fault::Rfu,
             stats: Stats::default(),
+            dfi: DfiState { r: 1, tphy_wrlat: 0, trddata_en: 0, n: 0, init_seen: false, slots: BTreeMap::new(), rd_words: vec![], rd_ptr: 0, pu_ack: false, last: (false, false) },
         }
     }
 
@@ -796,6 +825,88 @@ impl Lpddr4Mc {
             self.pend.push_back(Cycle { reset_n: true, cke: true, cs, ca, col: None });
         }
         self.pend.pop_front()
+    }
+
+    /// Join a DFI link (ratio and the PHY's write / read latencies, `LinkCfg` of `dfi_phy::lpddr4::Lpddr4Phy::link`); [`Lpddr4Mc::step_dfi`] then drives it.
+    pub fn set_link(&mut self, link: &LinkCfg) {
+        self.dfi.r = link.cmd_ratio.phases();
+        self.dfi.tphy_wrlat = link.timing.tphy_wrlat as i64;
+        self.dfi.trddata_en = link.timing.trddata_en as i64;
+    }
+
+    /// One DFI clock (`r` memory clocks) of the controller: `phy` is what the PHY drove in the previous DFI clock. The controller waits for `dfi_init_complete`
+    /// (holding `dfi_init_start`, DFI 4.0 s4.1), then runs its own reset / CKE / mode register initialization through `dfi_reset_n` and `dfi_cke`; every memory clock it
+    /// emits goes to its command phase, and the data of a column command to the data enables `tphy_wrlat` / `trddata_en` data clocks after the 4th clock of the
+    /// command (the reference of 4.0 s4.5.1). Read words come back in order, up to `r` per clock from the word pointer (rolling order, 4.0 s4.9.4), eight to a read.
+    /// A PHY initiated update request (`dfi_phyupd_req`) is acknowledged once the commands and data enables already scheduled have gone out; the controller issues
+    /// nothing new from the request until the acknowledge drops.
+    pub fn step_dfi(&mut self, phy: &DfiOut) -> DfiIn {
+        let r = self.dfi.r;
+        let n = self.dfi.n;
+        let mut out = DfiIn::default();
+        let code = if r == 1 { dfi::Ratio::R1 } else { dfi::Ratio::R2 }.code();
+        out.mc.cmd_freq_ratio = code;
+        out.mc.data_freq_ratio = code;
+        if phy.phy.init_complete {
+            self.dfi.init_seen = true;
+        }
+        out.mc.init_start = !self.dfi.init_seen;
+        let nvalid = phy.phy.rddata_valid[..r].iter().filter(|&&v| v).count();
+        for i in 0..nvalid {
+            let w = phy.rddata[(self.dfi.rd_ptr + i) % r];
+            self.dfi.rd_words.push(w);
+            if self.dfi.rd_words.len() == 8 {
+                let mut d = [0u16; 16];
+                for (k, x) in self.dfi.rd_words.drain(..).enumerate() {
+                    d[2 * k] = x[0];
+                    d[2 * k + 1] = x[1];
+                }
+                self.read_return(d);
+            }
+        }
+        self.dfi.rd_ptr = (self.dfi.rd_ptr + nvalid) % r;
+        if phy.phy.phyupd_req {
+            self.dfi.pu_ack = self.dfi.pu_ack || (self.pend.is_empty() && self.dfi.slots.is_empty());
+        } else {
+            self.dfi.pu_ack = false;
+        }
+        out.mc.phyupd_ack = self.dfi.pu_ack;
+        let blocked = self.dfi.pu_ack || phy.phy.phyupd_req;
+        for p in 0..r {
+            let m = n * r as i64 + p as i64;
+            let c = if self.dfi.init_seen && (!blocked || !self.pend.is_empty()) {
+                self.step()
+            } else {
+                Cycle { reset_n: self.dfi.last.0, cke: self.dfi.last.1, cs: false, ca: 0, col: None }
+            };
+            self.dfi.last = (c.reset_n, c.cke);
+            out.mc.reset_n[p] = c.reset_n;
+            out.mc.cke[p] = c.cke;
+            out.mc.cmd[p].cs = c.cs as u32;
+            out.mc.cmd[p].cmdaddr = c.ca as u32;
+            if let Some(ColEv { write, data }) = c.col {
+                for j in 0..8usize {
+                    if write {
+                        let s = self.dfi.slots.entry(m + self.dfi.tphy_wrlat + j as i64).or_default();
+                        s.wren = true;
+                        s.wrdata = [data[2 * j], data[2 * j + 1]];
+                    } else {
+                        self.dfi.slots.entry(m + self.dfi.trddata_en + j as i64).or_default().rden = true;
+                    }
+                }
+            }
+        }
+        for q in 0..r {
+            let s = self.dfi.slots.remove(&(n * r as i64 + q as i64)).unwrap_or_default();
+            let d = &mut out.mc.data[q];
+            d.wrdata_en = s.wren;
+            d.wrdata_cs = s.wren as u32;
+            d.rddata_en = s.rden;
+            d.rddata_cs = s.rden as u32;
+            out.wrdata[q] = s.wrdata;
+        }
+        self.dfi.n += 1;
+        out
     }
 
     pub fn step(&mut self) -> Cycle {

@@ -5,6 +5,7 @@
 
 pub mod ddr5;
 pub mod handshakes;
+pub mod lpddr4;
 pub mod lpddr5;
 pub mod lpddr6;
 pub use handshakes::Handshakes;

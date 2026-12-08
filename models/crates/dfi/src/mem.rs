@@ -6,6 +6,10 @@
 pub enum MemType {
     /// DDR5, `rcd`: with a registering clock driver (RDIMM / LRDIMM; DFI 6.0.1 s3.1.2.3).
     Ddr5 { rcd: bool },
+    /// LPDDR4 (JESD209-4, one channel). DFI 6.0.1 removed LPDDR4; this follows DFI 4.0 / 5.x: the 6-bit SDR CA bus is mapped onto `dfi_address` (4.0 s3.1.1, 5.2 s3.1.1: "the CA bus is a SDR
+    /// CA bus and is only 6 bits wide"), here carried in the low bits of `dfi_cmdaddr`, one memory clock per command phase. The memory command is a group of two clocks with
+    /// CS high in the first; a column command is two groups, {WRITE-1 or READ-1, CAS-2} (5.2 Table 48: "4 clock SDR command {CMD-1, CMD-1, CAS-2, CAS-2}").
+    Lpddr4,
     Lpddr5,
     /// LPDDR6; `sdr`: SDR command mode (4 clocks), otherwise DDR command mode (2 clocks) (Table 54).
     Lpddr6 { sdr: bool },
@@ -16,6 +20,7 @@ impl MemType {
         match self {
             MemType::Ddr5 { rcd: false } => "DDR5",
             MemType::Ddr5 { rcd: true } => "DDR5 RCD",
+            MemType::Lpddr4 => "LPDDR4",
             MemType::Lpddr5 => "LPDDR5",
             MemType::Lpddr6 { sdr: false } => "LPDDR6 DDR",
             MemType::Lpddr6 { sdr: true } => "LPDDR6 SDR",
@@ -39,6 +44,7 @@ impl MemType {
                     2
                 }
             }
+            MemType::Lpddr4 => 2,
             MemType::Lpddr5 => 1,
             MemType::Lpddr6 { sdr } => {
                 if sdr {
@@ -61,6 +67,8 @@ impl MemType {
                     1
                 }
             }
+            // DFI 5.2 Table 48 and s4.7.6.2, 4.0 s4.5.1 / s4.7.1: "referenced from the second tick of the second command": the 2nd CAS-2 clock, three clocks after the WRITE-1 / READ-1 group starts
+            MemType::Lpddr4 => 3,
             MemType::Lpddr5 => 0,
             MemType::Lpddr6 { sdr } => {
                 if sdr {
@@ -77,6 +85,7 @@ impl MemType {
     pub fn cmdaddr_width(self) -> u32 {
         match self {
             MemType::Lpddr6 { .. } => 8,
+            MemType::Lpddr4 => 6,
             _ => 14,
         }
     }

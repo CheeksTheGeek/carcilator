@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Controller fault isolation: every controller-side fault knob (`lpddr4_mc::Fault`) must be reported by exactly its own device checker rule and by no other rule.
-//! A run that reports nothing, or another rule too, fails.
+//! A run that reports nothing, or another rule too, fails. The faults change command spacing and sequencing only, so the DFI checker (the link between the controller
+//! and the DFI LPDDR4 PHY) must stay clean in every one of them; the one exception is tCCD, whose short overlaps two data bursts (`tccd_short_overlaps_two_bursts`).
 
 mod common;
 use std::collections::BTreeSet;
@@ -9,7 +10,8 @@ use common::*;
 use lpddr4::Rule;
 use lpddr4_mc::{Fault, Lim, Page, RefreshMode};
 
-fn run(spec: &Spec, seed: u64, ops: usize, idle: u64) -> BTreeSet<Rule> {
+/// The device rules and the DFI rules the run reported.
+fn run_both(spec: &Spec, seed: u64, ops: usize, idle: u64) -> (BTreeSet<Rule>, BTreeSet<&'static str>) {
     let mut rig = Rig::new(spec);
     let mut tr = Traffic::new(seed);
     tr.write_pct = if seed.is_multiple_of(3) { 10 } else { 45 };
@@ -21,7 +23,7 @@ fn run(spec: &Spec, seed: u64, ops: usize, idle: u64) -> BTreeSet<Rule> {
     for _ in 0..idle {
         rig.step();
     }
-    rig.rules()
+    (rig.rules(), rig.dfi_rules())
 }
 
 fn expect_only(label: &str, got: &BTreeSet<Rule>, rule: Rule) {
@@ -68,13 +70,17 @@ fn short_limits(base: Spec, missed: &mut Vec<String>) {
         let s = spec_for(base, l);
         let lab = format!("{}Gb {}ps {l:?}", base.density, base.tck);
         let mut got = BTreeSet::new();
+        let mut dfi = BTreeSet::new();
         for seed in 1..=6 {
-            got = run(&s, seed, 1500, 0);
+            (got, dfi) = run_both(&s, seed, 1500, 0);
             if !got.is_empty() {
                 break;
             }
         }
         let names: Vec<_> = got.iter().map(|r| r.name()).collect();
+        if l != Lim::Tccd && !dfi.is_empty() {
+            missed.push(format!("{lab}: DFI rules {dfi:?}"));
+        }
         let tp = lpddr4_mc::Params::new(&s.mc_config().cfg);
         if l == Lim::Trrd && tp.ck(tp.trrd_ps) <= 4 {
             // tRRD of 4 nCK or less is the four cycles an ACT occupies on the command bus: one cycle short would overlap two commands, which the controller cannot send
@@ -118,7 +124,27 @@ fn short_limits(base: Spec, missed: &mut Vec<String>) {
 #[test]
 fn control_runs_are_clean() {
     for base in [Spec::new(3200, 8, 625), Spec { refresh: RefreshMode::PerBank, ..Spec::new(3200, 8, 625) }] {
-        assert!(run(&base, 1, 700, 0).is_empty());
+        let (dev, dfi) = run_both(&base, 1, 700, 0);
+        assert!(dev.is_empty() && dfi.is_empty(), "{dev:?} {dfi:?}");
+    }
+}
+
+/// tCCD is the bus time of one burst: one clock short overlaps two bursts, so the data rules of the DFI fire too (the two write data enables run into each other and
+/// the data of both is gone / late, DFI6-WR-*, DFI6-RD-*); the device reports tCCD. Pinned down here, as in lpddr5-mc, instead of being suppressed.
+#[test]
+fn tccd_short_overlaps_two_bursts() {
+    for base in configs() {
+        let s = spec_for(base, Lim::Tccd);
+        let mut seen = (BTreeSet::new(), BTreeSet::new());
+        for seed in 1..=6 {
+            seen = run_both(&s, seed, 1500, 0);
+            if !seen.0.is_empty() {
+                break;
+            }
+        }
+        assert!(seen.0.contains(&Rule::tCCD), "{}: {:?}", s.label(), seen.0);
+        assert!(!seen.1.is_empty(), "{}: the overlapped data enables were not seen by the DFI checker", s.label());
+        assert!(seen.1.iter().all(|r| r.starts_with("DFI6-WR-") || r.starts_with("DFI6-RD-")), "{}: {:?}", s.label(), seen.1);
     }
 }
 
@@ -144,13 +170,17 @@ fn protocol_faults() {
     for (name, s, f, idle) in cases {
         let s = Spec { fault: f, ..s };
         let mut got = BTreeSet::new();
+        let mut dfi = BTreeSet::new();
         for seed in 1..=4 {
-            got = run(&s, seed, 700, idle);
+            (got, dfi) = run_both(&s, seed, 700, idle);
             if !got.is_empty() {
                 break;
             }
         }
         let names: Vec<_> = got.iter().map(|r| r.name()).collect();
+        if !dfi.is_empty() {
+            bad.push(format!("{name}: DFI rules {dfi:?}"));
+        }
         if names != vec![f.rule().unwrap().name()] {
             bad.push(format!("{name}: want {} got {names:?}", f.rule().unwrap().name()));
         }

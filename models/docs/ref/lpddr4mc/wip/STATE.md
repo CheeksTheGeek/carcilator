@@ -4,12 +4,14 @@
 Crate `crates/lpddr4-mc` (x16, one channel, 8 banks, BL16, one rank) against `crates/lpddr4` (JESD209-4E device model + checker). Structural twin of `crates/lpddr5-mc`.
 Agilex backend: `crates/agilex-emif/src/back.rs` `Lpddr4Back`, `bench::run_lpddr4(_h)`, `crates/agilex-emif/tests/lpddr4.rs`.
 
-## The DFI gap
+## The DFI link (lane lp4phy, done)
 
-`crates/dfi-phy` has DDR4, DDR5, LPDDR5 and LPDDR6 PHYs and NO LPDDR4 PHY, and no DFI LPDDR4 link description exists in `crates/dfi`. So the controller does not sit on a DFI. It returns
-the command bus pins of one CK cycle (`Lpddr4Mc::step() -> Cycle`) and `link::Link` is an ideal pin driver around `lpddr4::Device` (CKE / CS / CA centred on the rising edge, the write
-waveform (two clocks of DQS preamble, DQ / DMI centred on every DQS edge, releases cancelled when the next burst is chained), the read capture at every CK edge while the device drives
-DQ and DQS). A DFI LPDDR4 PHY (and a DFI 4.0 / 5.x LPDDR4 mapping) would be a new `dfi_phy::lpddr4` module; the controller would then stop owning the waveform.
+DFI 6.0.1 dropped LPDDR4, so the link follows DFI 4.0 / 5.2 (docs/ref/dfi/versions.md, "LPDDR4"). `crates/dfi`: `MemType::Lpddr4` (2-clock command groups, CS high in the first, reference clock = 3 after the WRITE-1 / READ-1 group, 6-bit CA in `dfi_cmdaddr[5:0]`),
+`McCycle::{reset_n, cke}` (per phase, unchecked). `crates/dfi-phy/src/lpddr4.rs` `Lpddr4Phy` (ratios 1:1 and 1:2; `new(lpddr4::Config, r)`, `link()`, `classify`): pass-through PHY, the controller does the reset / CKE / MRW initialization over `dfi_reset_n` / `dfi_cke`;
+write data = a delay line (`tphy_wrlat = WL + 1 - 2`, strobe waveform with chained-burst release cancel per data clock), reads collected from the device per RD command and always returned as 8 words (zeros when the device is silent, `short_reads`), `tphy_rdlat` 24, rolling word pointer.
+`Lpddr4Mc::step_dfi(&DfiOut) -> DfiIn` (+ `set_link`) is the DFI layer over the unchanged pin-level scheduler (`Lpddr4Mc::step() -> Cycle`); `link::Link` is now the closed loop controller + PHY + `dfi::Checker` (`Link::new` 1:2, `with_ratio`, `tick` = one DFI clock).
+Agilex backend runs it at 1:1 (`bench::run_lpddr4_h` returns DFI rule ids as `DFI:<rule>` next to the device rules).
+Tests: `tests/traffic.rs` (device AND DFI clean, DFI command counts = controller stats; 7 configs x 4 modes x 20 seeds at 1:2), `tests/dfi_link.rs` (1:1 sweeps, checker liveness, PHY update under load), `tests/faults.rs` (every fault caught by exactly its device rule with the DFI checker clean; tCCD pinned: device tCCD + DFI WR/RD data rules).
 
 ## Done
 
@@ -42,7 +44,6 @@ DQ and DQS). A DFI LPDDR4 PHY (and a DFI 4.0 / 5.x LPDDR4 mapping) would be a ne
    read / write DBI, ODT, data bus inversion, PPR, tRAS(max) forced close (the idle close at `close_after` cycles keeps rows far below it).
 3. Mutation testing of `ctrl.rs` (tools/mutate/mutate.py), an SV reference controller (`rtl/lpddr4mc_ref*`), a rule-ID table per scheduler constraint with clause citations, version
    history, `docs/design/lpddr4-mc.md`.
-4. A DFI LPDDR4 PHY in `crates/dfi-phy` (see above).
 
 Commands (from `models/`): `export CARGO_TARGET_DIR=/mnt/bulk/carc-target/agx-lp4 TMPDIR=/mnt/bulk/carc-scratch-models/agx-lp4/tmp; taskset -c 1-15,17-31 prlimit --as=$((16*1024*1024*1024)) -- timeout 1500 cargo test --release -p lpddr4-mc -p agilex-emif`;
 `cargo clippy --release -p lpddr4-mc -p agilex-emif --all-targets -- -D warnings`.

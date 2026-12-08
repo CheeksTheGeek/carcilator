@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The word backends behind the front end: 32-byte beats in, 32-byte beats out (reads come back in the order they were pushed).
 //! `MemBack` (a flat memory, for the fast tests), `Ddr4Back` (the MIG-shaped controller of `ddr4-mig`), `Ddr5Back` (`ddr5-mc`), `Lpddr5Back` (`lpddr5-mc`) and
-//! `Lpddr4Back` (`lpddr4-mc` on its pin level link).
+//! `Lpddr4Back` (`lpddr4-mc` on the DFI LPDDR4 PHY).
 
 use crate::BEAT;
 use ddr4_dfi::{CtlCycle, PhyCycle};
@@ -416,8 +416,8 @@ enum L4Rmw {
     Wait(u32, BeatOp),
 }
 
-/// The LPDDR4 backend (`lpddr4-mc`, one x16 channel, BL16): one 32-byte beat is one BL16 burst. There is no DFI LPDDR4 PHY, so the controller runs on its pin level
-/// link ([`lpddr4_mc::Link`]: controller, ideal pin driver, device model with its checker), one `tick` = one CK cycle. A write with partial strobes is a read-modify-write
+/// The LPDDR4 backend (`lpddr4-mc`, one x16 channel, BL16): one 32-byte beat is one BL16 burst. The controller runs on the DFI LPDDR4 PHY of `crates/dfi-phy`
+/// ([`lpddr4_mc::Link`]: controller, PHY with the device model and its checker, DFI checker) at the 1:1 ratio, one `tick` = one DFI clock = one CK cycle. A write with partial strobes is a read-modify-write
 /// (the controller has no byte mask: MWR is not used), a refused request is retried the next clock, and read responses are released in issue order.
 pub struct Lpddr4Back {
     pub link: L4Link,

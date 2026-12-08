@@ -102,3 +102,11 @@ So at 4:1 the sequence keeps its codes ('b10 then 'b11) and only the names chang
 that drives 'b10 at 2:1 into a 6.0.1 PHY makes the PHY drive a half-rate WCK. No DFI rule is broken by that (both values are legal), which is why the note says
 "care must be taken when using an MC and PHY implementing different DFI versions": `crates/dfi-phy/tests/lpddr5_e2e.rs` (`Toggle5x`) shows the device side of it
 (the LPDDR5 model reports WCK_toggle on every write burst and every read returns wrong data). The PHYs of `crates/dfi-phy` implement the 6.0.1 encoding.
+
+## LPDDR4 (`MemType::Lpddr4`, `dfi_phy::lpddr4::Lpddr4Phy`)
+
+DFI 6.0.1 removed LPDDR4 (its revision history), so the LPDDR4 link follows DFI 4.0 and 5.2, and the checker's rules (written against 6.0.1 numbering) apply to it as follows. Read from
+the text extracts: CA mapping 4.0 / 5.2 s3.1.1 ("For LPDDR4, the CA bus is a SDR ... CA bus and is only 6 bits wide"; carried in `dfi_cmdaddr[5:0]`, one memory clock per command phase);
+`dfi_reset_n` / `dfi_cke` 4.0 / 5.2 s3.1 (carried as `McCycle::reset_n` / `cke`, unchecked); timing reference 4.0 s4.5.1 / s4.7.1 and 5.2 s4.7.6.2 / Table 48 ("referenced from the second tick of the second
+command"; a column command is {CMD-1, CMD-1, CAS-2, CAS-2}, so `cmd_phases` is 2 (one two-clock group, CS high in the first) and `cmd_ref_offset` 3 from the start of the WRITE-1 / READ-1 group).
+Frequency ratios 1:1 and 1:2 (4.0 Figures 45 / 51, 5.2 Figures 28 / 84). Not modelled: CA training, DFI training interface (4.0 only), dfi_lvl_pattern, DBI, channel combining (4.0 s4.19).

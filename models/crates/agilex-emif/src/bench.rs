@@ -385,13 +385,13 @@ pub fn run_lpddr5_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
     (Run { h, done }, dev)
 }
 
-/// The LPDDR4 controller (`lpddr4-mc`, x16, LPDDR4-3200 8 Gb, 625 ps) on its pin level link to the LPDDR4 device model, on a prepared harness. The device model's
+/// The LPDDR4 controller (`lpddr4-mc`, x16, LPDDR4-3200 8 Gb, 625 ps) on the DFI LPDDR4 PHY (1:1) and its device model, on a prepared harness. The device model's
 /// power-up delays are shortened for simulation (`t_init1` / `t_init3`, defined by the integrator, as in the device crate's own tests). Returns the run and the device
-/// checker's violations.
+/// checker's violations plus the DFI checker's (as `DFI:<rule>`).
 pub fn run_lpddr4_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
     let mut dcfg = lpddr4::Config::new(3200, 8, 1, 625).unwrap();
     dcfg.opts = lpddr4::Options { t_init1_ps: 50_000, t_init3_ps: 100_000, ..lpddr4::Options::default() };
-    let mut be = Lpddr4Back::new(lpddr4_mc::Link::new(lpddr4_mc::McConfig::new(dcfg)));
+    let mut be = Lpddr4Back::new(lpddr4_mc::Link::with_ratio(lpddr4_mc::McConfig::new(dcfg), 1));
     let mut idle = 0u32;
     for _ in 0..max {
         h.cycle(&mut be);
@@ -404,7 +404,8 @@ pub fn run_lpddr4_h(mut h: Harness, max: u64) -> (Run, Vec<String>) {
     let t = h.n * h.period_ps;
     h.mon.finish(t);
     let done = h.finished();
-    let dev: Vec<String> = be.link.violations.iter().map(|v| v.rule.name().to_string()).collect();
+    let mut dev: Vec<String> = be.link.violations().iter().map(|v| v.rule.name().to_string()).collect();
+    dev.extend(be.link.dfi_rules().iter().map(|r| format!("DFI:{r}")));
     (Run { h, done }, dev)
 }
 

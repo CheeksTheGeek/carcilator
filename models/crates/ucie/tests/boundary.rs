@@ -176,6 +176,7 @@ fn pm_response_at(resp_t: u64) -> Vec<&'static str> {
     let rs = ucie::sb::msg_hdr(ucie::sb::SRC_ADAPTER, ucie::sb::DST_REMOTE | 1, r.code, r.sub, 0, None);
     let _ = Checker::new(Geometry::STD16, MS);
     let mut s = Syn::new();
+    s.pm_adapter(0, ucie::phy::RDI_L1);
     s.state(5, 0, S_ACTIVE, true).state(5, 1, S_ACTIVE, true);
     s.tweak(|_, _, d| d.trk = ucie::pins::Level::Lo);
     s.pkt(100, 0, rq, None).pkt(resp_t, 1, rs, None);
@@ -197,6 +198,7 @@ fn pm_retry_at(again_t: u64) -> Vec<&'static str> {
         ucie::sb::msg_hdr(ucie::sb::SRC_ADAPTER, ucie::sb::DST_REMOTE | 1, m.code, m.sub, 0, None)
     };
     let mut s = Syn::new();
+    s.pm_adapter(0, ucie::phy::RDI_L1);
     s.state(5, 0, S_ACTIVE, true).state(5, 1, S_ACTIVE, true);
     s.tweak(|_, _, d| d.trk = ucie::pins::Level::Lo);
     s.pkt(100, 0, mk("LinkMgmt.RDI.Req.L1"), None).pkt(900, 1, mk("LinkMgmt.RDI.Rsp.PMNAK"), None).pkt(again_t, 0, mk("LinkMgmt.RDI.Req.L1"), None);

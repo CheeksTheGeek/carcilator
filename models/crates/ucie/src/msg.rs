@@ -43,6 +43,10 @@ impl Msg {
 
     /// The response of a request, if it has one in the table (`X req` -> `X resp`, `.Req.` -> `.Rsp.`).
     pub fn resp_of_req(&self) -> Option<&'static Msg> {
+        // {ParityFeature.Req} is answered by {ParityFeature.Ack} or {ParityFeature.Nak} (3.9): the Ack is its listed response
+        if self.name == "ParityFeature.Req" {
+            return MSGS.iter().find(|m| m.name == "ParityFeature.Ack");
+        }
         let n = if let Some(b) = self.name.strip_suffix(" req") { format!("{b} resp") } else if self.name.contains(".Req.") { self.name.replacen(".Req.", ".Rsp.", 1) } else { return None };
         MSGS.iter().find(|m| m.name == n)
     }

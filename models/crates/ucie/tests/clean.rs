@@ -92,6 +92,9 @@ fn pm_roundtrip(kind: u8) {
         chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
         match phase {
             0 if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE => {
+                // (no Adapters in this harness: the Adapter LSM handshake that precedes the RDI request, UC-PM6, is not part of what it exercises)
+                chk.assume_pm_adapter(0, kind);
+                chk.assume_pm_adapter(1, kind);
                 l.a.rdi_req = kind;
                 l.b.rdi_req = kind;
                 phase = 1;
@@ -232,9 +235,12 @@ fn run_checked_ad_pm(l: &mut ucie::link::Link, max: u64) -> (bool, Vec<&'static 
             break;
         }
     }
-    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    let mut text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
     let mut ids = chk.rule_ids();
     for c in &ifcs {
+        for v in &c.v {
+            text.push_str(&format!("\n{v}"));
+        }
         ids.extend(c.rule_ids());
     }
     ids.sort_unstable();

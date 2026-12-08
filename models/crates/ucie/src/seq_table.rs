@@ -49,26 +49,37 @@ pub const P_LS_DECIDE: u8 = 14;
 pub const P_APPLY_DONE: u8 = 15;
 pub const P_EXIT_REPAIR: u8 = 16;
 pub const P_RESULT: u8 = 17;
+pub const P_CLK_APPLY: u8 = 18;
+pub const P_CLK_CHK_PAT: u8 = 19;
+pub const P_CLK_CHK_RES: u8 = 20;
+pub const P_VAL_APPLY: u8 = 21;
 
 /// Program labels (indices of `PROGRAM`).
 pub const L_SBFE: usize = 1;
-pub const L_REV_TEST: usize = 10;
-pub const L_REV_DONE: usize = 12;
-pub const L_RMB_TEST: usize = 14;
-pub const L_RMB_DEGRADE: usize = 18;
-pub const L_RMB_REPAIR: usize = 19;
-pub const L_RMB_END: usize = 20;
-pub const L_MBT_START: usize = 23;
-pub const L_SPEEDIDLE: usize = 25;
-pub const L_TXSELFCAL: usize = 26;
-pub const L_RXCLKCAL: usize = 27;
-pub const L_LINKSPEED: usize = 49;
-pub const L_LS_DONE: usize = 54;
-pub const L_REPAIR: usize = 55;
-pub const L_REPAIR_END: usize = 58;
-pub const L_LS_ERROR: usize = 59;
-pub const L_LS_TO_REPAIR: usize = 60;
-pub const L_LS_TO_DEGRADE: usize = 61;
+pub const L_CLK_INIT: usize = 3;
+pub const L_CLK_APPLY: usize = 5;
+pub const L_CLK_CHK: usize = 6;
+pub const L_CLK_DONE: usize = 8;
+pub const L_VAL_INIT: usize = 9;
+pub const L_VAL_APPLY: usize = 11;
+pub const L_VAL_DONE: usize = 12;
+pub const L_REV_TEST: usize = 14;
+pub const L_REV_DONE: usize = 16;
+pub const L_RMB_TEST: usize = 18;
+pub const L_RMB_DEGRADE: usize = 22;
+pub const L_RMB_REPAIR: usize = 23;
+pub const L_RMB_END: usize = 24;
+pub const L_MBT_START: usize = 27;
+pub const L_SPEEDIDLE: usize = 29;
+pub const L_TXSELFCAL: usize = 30;
+pub const L_RXCLKCAL: usize = 31;
+pub const L_LINKSPEED: usize = 53;
+pub const L_LS_DONE: usize = 58;
+pub const L_REPAIR: usize = 59;
+pub const L_REPAIR_END: usize = 62;
+pub const L_LS_ERROR: usize = 63;
+pub const L_LS_TO_REPAIR: usize = 64;
+pub const L_LS_TO_DEGRADE: usize = 65;
 
 /// One step of the training program: the state, the request message (name), the post action.
 pub struct Step { pub state: u8, pub req: &'static str, pub post: u8 }
@@ -79,9 +90,13 @@ pub const PROGRAM: &[Step] = &[
     Step { state: S_MBINIT_CAL, req: "MBINIT.CAL Done req", post: P_NONE },
     Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK init req", post: P_CLK_PAT },
     Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK result req", post: P_CLK_CHECK },
+    Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK apply repair req", post: P_CLK_APPLY },
+    Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK check repair init req", post: P_CLK_CHK_PAT },
+    Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK check results req", post: P_CLK_CHK_RES },
     Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK done req", post: P_NONE },
     Step { state: S_MBINIT_REPAIRVAL, req: "MBINIT.REPAIRVAL init req", post: P_VAL_PAT },
     Step { state: S_MBINIT_REPAIRVAL, req: "MBINIT.REPAIRVAL result req", post: P_VAL_CHECK },
+    Step { state: S_MBINIT_REPAIRVAL, req: "MBINIT.REPAIRVAL apply repair req", post: P_VAL_APPLY },
     Step { state: S_MBINIT_REPAIRVAL, req: "MBINIT.REPAIRVAL done req", post: P_NONE },
     Step { state: S_MBINIT_REVERSALMB, req: "MBINIT.REVERSALMB init req", post: P_NONE },
     Step { state: S_MBINIT_REVERSALMB, req: "MBINIT.REVERSALMB clear error req", post: P_ID_PAT },

@@ -240,6 +240,12 @@ pub enum MpgFlt {
     Reserved,
     /// A credit return of 3FFh (infinite credits) after Init Done, which is legal only during initialization (UC-MG3).
     InfiniteLate,
+    /// No heartbeat: the gateway sends no Management Port Message when it has nothing else to send (UC-MG5; the partner's receiver times out at 8 ms).
+    NoHeartbeat,
+    /// The gateway keeps scheduling Management Port Messages after its Heartbeat / Init Done timeout (UC-MG6 / UC-MG7).
+    KeepSending,
+    /// The gateway never sends its Init Done (the partner's 16 ms 'Init Done' timeout flow runs; not a defect of a rule by itself).
+    NoInitDone,
 }
 
 /// Configuration of a gateway.
@@ -255,6 +261,16 @@ pub struct MpgCfg {
     /// MTPs the stub sends per VC and response type.
     pub per_type: u64,
 }
+
+/// A Management Port Message is sent at least every 3 ms when nothing else is scheduled (UCIe 4.0 8.2.5.1.3 allows 4 ms: "the MPG must guarantee an MPM transmission of no more than 4 ms
+/// apart"; the margin of 1 ms, defined here, covers the sideband word time and the queue).
+pub const HB_SEND_MS: u64 = 3;
+/// The receiver's Heartbeat timer (8.2.5.1.3) in ms: 8 ms without a Management Port Message.
+pub const HB_RX_MS: u64 = 8;
+/// The 'Init Done' timeout (8.2.4.4) in ms: 16 ms from the start of initialization.
+pub const INIT_DONE_MS: u64 = 16;
+/// The Management Port Gateway de-asserts `mp_mgmt_up` this many ms after a Heartbeat timeout (8.2.5.1.3).
+pub const MGMT_UP_CLEAR_MS: u64 = 16;
 
 impl MpgCfg {
     pub fn new(vcs: u8) -> MpgCfg {
@@ -292,6 +308,18 @@ pub struct Mpg {
     /// QWORDs received per VC / response type with the stub pattern intact: (ok, bad).
     pub pat_ok: u64,
     pub pat_bad: u64,
+    /// Sideband path with the Heartbeat mechanism (8.2.5.1.3), ticks in one ms (set by the Adapter from the Physical Layer's scaled timers), the tick of the last step, of the last
+    /// message handed to the line and of the last one received, the start of initialization, and the tick at which the path went down (Heartbeat or 'Init Done' timeout, or a control
+    /// parity error on a received message): the gateway then schedules nothing and discards what it receives.
+    pub hb: bool,
+    pub ms: u64,
+    now: u64,
+    last_out: u64,
+    last_rx: u64,
+    init_t0: Option<u64>,
+    pub down: Option<u64>,
+    pub down_init: bool,
+    pub hb_sent: u64,
 }
 
 impl Mpg {
@@ -320,6 +348,15 @@ impl Mpg {
             overflow: 0,
             pat_ok: 0,
             pat_bad: 0,
+            hb: false,
+            ms: 20_000,
+            now: 0,
+            last_out: 0,
+            last_rx: 0,
+            init_t0: None,
+            down: None,
+            down_init: false,
+            hb_sent: 0,
         }
     }
 
@@ -335,13 +372,49 @@ impl Mpg {
 
     /// Everything the stub wanted to send was sent, everything received was drained and the credits returned.
     pub fn idle(&self) -> bool {
+        if self.down.is_some() || self.flt == Some(MpgFlt::NoInitDone) {
+            return true;
+        }
         let want = u64::from(self.enabled.unwrap_or(0)) * 2 * self.cfg.per_type;
         self.running() && self.mtp_tx >= want && self.fifo.is_empty() && self.pending.iter().all(|p| p.iter().all(|c| *c == 0)) && self.out.is_empty()
     }
 
+    /// This gateway never sends its Init Done (the fault `NoInitDone`).
+    pub fn flt_is_noinit(&self) -> bool {
+        self.flt == Some(MpgFlt::NoInitDone)
+    }
+
     /// The next message to transmit, if any.
     pub fn take(&mut self) -> Option<Mpm> {
-        self.out.pop_front()
+        let m = self.out.pop_front();
+        if m.is_some() {
+            self.last_out = self.now;
+        }
+        m
+    }
+
+    /// The path went down: no new message is scheduled, the credit counters and the queues are reset (8.2.4.4).
+    fn go_down(&mut self, now: u64, init: bool) {
+        if self.down.is_none() {
+            self.down = Some(now);
+            self.down_init = init;
+            self.out.clear();
+            self.avail = [[0; 2]; 8];
+            self.fifo.clear();
+            self.pending = [[0; 2]; 8];
+        }
+    }
+
+    /// A control parity error on a received message invokes the Heartbeat timeout flow (8.2.5.1.3).
+    pub fn parity_error(&mut self, now: u64) {
+        if self.hb {
+            self.go_down(now, false);
+        }
+    }
+
+    /// `mp_mgmt_up`: the path is up until 16 ms after its timeout.
+    pub fn mgmt_up(&self, now: u64) -> bool {
+        self.down.is_none_or(|t| now - t < MGMT_UP_CLEAR_MS * self.ms)
     }
 
     /// The next message without removing it.
@@ -355,8 +428,29 @@ impl Mpg {
 
     /// One tick: queue what the protocol wants to send.
     pub fn step(&mut self, now: u64) {
+        self.now = now;
         if !self.started {
             return;
+        }
+        let t0 = *self.init_t0.get_or_insert(now);
+        if self.hb {
+            if self.down.is_none() {
+                // 8.2.4.4: no Init Done within 16 ms of the start of initialization; 8.2.5.1.3: no message for 8 ms once the path is initialized
+                if !self.init_done_rx && now - t0 >= INIT_DONE_MS * self.ms {
+                    self.go_down(now, true);
+                } else if self.running() && now - self.last_rx >= HB_RX_MS * self.ms {
+                    self.go_down(now, false);
+                }
+            }
+            if self.down.is_some() && self.flt != Some(MpgFlt::KeepSending) {
+                return;
+            }
+            // 8.2.5.1.3: after Init Done "an MPM transmission of no more than 4 ms apart": a credit return of VC0, response 0 with cr_ret 0 when nothing else is scheduled
+            if self.init_done_sent && self.out.is_empty() && self.flt != Some(MpgFlt::NoHeartbeat) && now - self.last_out >= HB_SEND_MS * self.ms {
+                self.out.push_back(Mpm::Credit { rxq: 0, a: None, b: None });
+                self.hb_sent += 1;
+                self.last_out = now;
+            }
         }
         if !self.cap_sent {
             self.cap_sent = true;
@@ -381,7 +475,7 @@ impl Mpg {
             for pair in rets.chunks(2) {
                 self.out.push_back(Mpm::Credit { rxq: 0, a: Some(pair[0]), b: pair.get(1).copied() });
             }
-            if !self.init_done_sent {
+            if !self.init_done_sent && self.flt != Some(MpgFlt::NoInitDone) {
                 self.out.push_back(Mpm::InitDone { rxq: 0 });
                 self.init_done_sent = true;
             }
@@ -455,6 +549,11 @@ impl Mpg {
 
     /// A Management Port Message arrived.
     pub fn on_mpm(&mut self, m: &Mpm, now: u64) {
+        if self.down.is_some() && self.hb {
+            // "silently discards any MPMs received"
+            return;
+        }
+        self.last_rx = now;
         match m {
             Mpm::Cap { num_vc, port_id } => {
                 self.remote_port = Some(*port_id);

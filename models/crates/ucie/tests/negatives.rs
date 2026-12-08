@@ -6,6 +6,7 @@
 mod common;
 use common::*;
 use ucie::chk::Checker;
+use ucie::ckrepair::{self, ClockTrace};
 use ucie::d2d::{self, Adapter, F2Flt};
 use ucie::ifc::{self, IfcChecker, Kind, Sample};
 use ucie::lane;
@@ -16,6 +17,14 @@ use ucie::pins::{Dir, Geometry, Level};
 use ucie::rules::Rule;
 use ucie::sb;
 use ucie::seq_table::*;
+
+fn ckr_runs() -> [[u32; 4]; 4] {
+    let mut r = [[0u32; 4]; 4];
+    for (i, row) in r.iter_mut().enumerate() {
+        row[i] = ckrepair::ITERS;
+    }
+    r
+}
 
 fn oor() -> u64 {
     sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, 0x91, 0, 0, None)
@@ -221,6 +230,58 @@ fn s(req: u8, sts: u8) -> Sample {
     Sample { req, sts, ..Sample::default() }
 }
 
+/// The sideband Management Port Gateway timing rules on injected messages; both modules sit in L1 (tri-stated mainband, the sideband stays up, 4.5.3.9) so no state rule interferes.
+fn mg_timing_case(r: Rule) -> Vec<&'static str> {
+    use ucie::mpg::{Mpm, Ret};
+    let g = Geometry::STD16;
+    let idle = Dir::reset(g);
+    let mut c = Checker::new(g, MS);
+    c.sb_mgmt = true;
+    c.assume_state(0, S_L1);
+    c.assume_state(1, S_L1);
+    let rets = Mpm::Credit { rxq: 0, a: Some(Ret { vc: 0, resp: false, cr: 12 }), b: Some(Ret { vc: 0, resp: true, cr: 12 }) };
+    let run = |c: &mut Checker, n: u64| {
+        for _ in 0..n {
+            c.tick(&idle, &idle, S_L1, S_L1);
+        }
+    };
+    for i in 0..2 {
+        c.inject_mpm(i, &Mpm::Cap { num_vc: 0, port_id: 1 });
+    }
+    match r {
+        Rule::MpgHeartbeat => {
+            for i in 0..2 {
+                c.inject_mpm(i, &rets);
+                c.inject_mpm(i, &Mpm::InitDone { rxq: 0 });
+            }
+            run(&mut c, 4 * MS + 2);
+        }
+        Rule::MpgDown => {
+            for i in 0..2 {
+                c.inject_mpm(i, &rets);
+                c.inject_mpm(i, &Mpm::InitDone { rxq: 0 });
+            }
+            c.declare_line_error(1);
+            c.inject_mpm_cp_error(1);
+            run(&mut c, 3500);
+            c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+        }
+        _ => {
+            c.inject_mpm(0, &rets);
+            c.inject_mpm(0, &Mpm::InitDone { rxq: 0 });
+            c.inject_mpm(1, &rets);
+            // module 0 keeps its heartbeat while it waits for the partner's Init Done (it is not down before the 16 ms are over)
+            for _ in 0..5 {
+                run(&mut c, 3 * MS);
+                c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+            }
+            run(&mut c, MS + 4000);
+            c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+        }
+    }
+    c.rule_ids()
+}
+
 fn case(r: Rule) -> Vec<&'static str> {
     match r {
         Rule::SbWordLen => {
@@ -265,6 +326,13 @@ fn case(r: Rule) -> Vec<&'static str> {
         }
         Rule::SbCp => one_packet(oor() ^ (1 << 62)),
         Rule::SbDp => one_packet(oor() | 1 << 63),
+        Rule::SbUie => {
+            // a packet with a wrong Control Parity arrives (a line error) at module 1, which is in SBINIT and never goes to TRAINERROR
+            let mut s = Syn::new();
+            s.state(5, 0, S_SBINIT, true).state(5, 1, S_SBINIT, true).line_error(0);
+            s.pkt(100, 0, oor() ^ (1 << 62), None);
+            s.run(8 * MS + 2000)
+        }
         Rule::SbOpcode => one_packet(sb::seal((oor() & !0x1f) | 0b01110, None)),
         Rule::SbReserved => one_packet(sb::seal(oor() | 1 << 27, None)),
         Rule::SbIds => one_packet(sb::seal((oor() & !(7 << 56)) | 1 << 56, None)),
@@ -445,6 +513,71 @@ fn case(r: Rule) -> Vec<&'static str> {
         ),
         Rule::PdsIdle => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::NoPds(3, 200)), |_| {}),
         Rule::RawData => ad_case_f(1, |a, _| a.flt2 = Some(F2Flt::RawByte(10)), |_| {}),
+        Rule::NrHdr => ad_case_f(
+            3,
+            |a, _| {
+                a.adv &= !d2d::ADV_RETRY;
+                a.flt_nr_hdr = Some((0, 1));
+            },
+            |_| {},
+        ),
+        Rule::NrCrc => nr_crc_run(3, true, 2_000_000).0,
+        Rule::RlParity => {
+            let (mut a, b) = pair(0x30, 0x30, 700);
+            a.flt_rlt = Some(d2d::RltFlt::BadByte);
+            run_with(a, b, (0x30, 0x30), false).ids
+        }
+        Rule::RlOrder => {
+            let (mut a, mut b) = pair(0x30, 0x30, 300);
+            a.flt_rlt = Some(d2d::RltFlt::EarlyExit);
+            b.flt_rlt = Some(d2d::RltFlt::Mute);
+            run_with(a, b, (0x30, 0x30), false).ids
+        }
+        Rule::RlLog => {
+            let (mut a, mut b) = pair(0x30, 0x30, 700);
+            a.rlt_inject_bad = true;
+            b.flt_rlt = Some(d2d::RltFlt::NoLog);
+            run_with(a, b, (0x30, 0x30), true).ids
+        }
+        Rule::CrPattern => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.driven[2].0 = vec![ckrepair::Pin::Rdck, ckrepair::Pin::Ckn];
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrDetect => {
+            let r = ckr_runs();
+            let mut logged = ClockTrace::conforming(r).logged;
+            logged[0].0[3] = true;
+            ckrepair::check_clock(&ClockTrace::acting_on(r, logged)).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrPlan => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.trainerror = true;
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrRemap => {
+            let mut t = ClockTrace::conforming(ckr_runs());
+            t.remap = ckrepair::derive_remap(Some(ckrepair::Pin::Ckp));
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrCheck => {
+            let mut r = ckr_runs();
+            r[1] = [0; 4];
+            let mut t = ClockTrace::conforming(r);
+            t.checks[1].2 = false;
+            ckrepair::check_clock(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrValPattern => {
+            let mut t = ckrepair::ValidTrace::conforming((ckrepair::ITERS, 0), (0, ckrepair::ITERS));
+            t.tvld_round = (true, true, ckrepair::ITERS);
+            ckrepair::check_valid(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::CrValDecide => {
+            let mut t = ckrepair::ValidTrace::conforming((0, 0), (0, ckrepair::ITERS));
+            t.check = None;
+            ckrepair::check_valid(&t).iter().map(|r| r.id()).collect()
+        }
+        Rule::NoFormat => nofmt_run(2, 3, true, 6 * 8 * MS).0,
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),
@@ -480,10 +613,79 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RdEntry => ifc_run(Kind::Rdi, &[s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
         Rule::RdIrdy => ifc_run(Kind::Rdi, &[Sample { irdy: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::RdTrdy => ifc_run(Kind::Rdi, &[Sample { trdy: true, ..s(ifc::RESET, ifc::RESET) }]),
-        Rule::RdPm => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::L1)]),
+        Rule::RecalTrack => link_with(
+            Geometry::STD16,
+            |l| {
+                l.a.recal_plan = 1;
+                l.b.mbtx.flt_recal_no_pattern = true;
+            },
+            false,
+        ),
+        Rule::RecalIdle => link_with(
+            Geometry::STD16,
+            |l| {
+                l.a.recal_plan = 1;
+                l.b.mbtx.flt_recal_no_flip = true;
+            },
+            false,
+        ),
+        Rule::MpgHeartbeat | Rule::MpgDown | Rule::MpgInitTimeout => mg_timing_case(r),
+        // a read of the Uncorrectable Error Status returns the Internal Error bit although no LinkError was seen
+        Rule::RgHw => {
+            // module 1 is in ACTIVE with Format 3 and answers a read of its Link Status with 0 (not up)
+            let (r, rd) = reg_req(sb::OP_CFG_RD32, 1, 0x14, None);
+            let c = sb::cpl_hdr(sb::OP_CPL32, 1, 0xf, sb::ST_SC, Some(0));
+            let mut s = reg_syn();
+            s.fin(1, d2d::ADV_STREAM | d2d::ADV_RETRY | d2d::FIN_STD_END);
+            s.pkt(100, 0, r, rd).pkt(1000, 1, c, Some(0));
+            s.run(3000)
+        }
+        Rule::RgLink => {
+            let mut c = Checker::new(Geometry::STD16, MS);
+            c.set_link_control(0, 0x0000_2000);
+            c.inject(0, "AdvCap.Adapter", 0, 0x0100_00b0);
+            c.rule_ids()
+        }
+        Rule::PmAdapter => {
+            // the RDI PM request without the Adapter LSM handshake
+            let mut c = Checker::new(Geometry::STD16, MS);
+            c.assume_state(0, S_ACTIVE);
+            c.assume_state(1, S_ACTIVE);
+            c.inject(0, "LinkMgmt.RDI.Req.L1", 0, 0);
+            c.rule_ids()
+        }
+        Rule::PmAdapterUp => {
+            let (h, d) = req_hdr("LinkMgmt.Adapter0.Req.Active", None);
+            let mut s = assumed(0, S_MBTRAIN_SPEEDIDLE);
+            s.state(5, 1, S_MBTRAIN_SPEEDIDLE, true);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.pkt(100, 0, h, d);
+            s.run(3000)
+        }
+        Rule::RdStall => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), Sample { stallack: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::RdStallUse => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::RETRAIN)]),
+        Rule::FdStall => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { stallack: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::FdStallUse => {
+            let rx = |q: u8, st: u8| Sample { rx_req: true, rx_sts: true, ..s(q, st) };
+            ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_req: true, ..s(ifc::RESET, ifc::RESET) }, rx(ifc::RESET, ifc::RESET), rx(ifc::ACTIVE, ifc::ACTIVE), rx(ifc::L1, ifc::L1)])
+        }
+        Rule::RdPm => ifc_run(
+            Kind::Rdi,
+            &[
+                s(ifc::RESET, ifc::RESET),
+                s(ifc::ACTIVE, ifc::RESET),
+                s(ifc::ACTIVE, ifc::ACTIVE),
+                Sample { stallreq: true, ..s(ifc::ACTIVE, ifc::ACTIVE) },
+                Sample { stallreq: true, stallack: true, ..s(ifc::ACTIVE, ifc::ACTIVE) },
+                Sample { stallreq: true, stallack: true, ..s(ifc::ACTIVE, ifc::L1) },
+                Sample { stallack: true, ..s(ifc::ACTIVE, ifc::L1) },
+                s(ifc::ACTIVE, ifc::L1),
+            ],
+        ),
         Rule::PmRequest => {
             let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let mut s = assumed(0, S_LINKINIT);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.tweak(|_, i, d| {
                 if i == 0 {
                     d.trk = Level::Lo;
@@ -495,6 +697,7 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::PmResponse => {
             let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let mut s = assumed(0, S_ACTIVE);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.state(5, 1, S_ACTIVE, true);
             s.tweak(|_, _, d| d.trk = Level::Lo);
             s.pkt(100, 0, h, d);
@@ -524,6 +727,7 @@ fn case(r: Rule) -> Vec<&'static str> {
             let (rq, rd) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let (nk, nd) = req_hdr("LinkMgmt.RDI.Rsp.PMNAK", None);
             let mut s = assumed(0, S_ACTIVE);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.state(5, 1, S_ACTIVE, true);
             s.tweak(|_, _, d| d.trk = Level::Lo);
             s.pkt(100, 0, rq, rd);
@@ -534,11 +738,11 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RgRead => reg_read_case(false, 0x30, 0x0000_0001),
         Rule::RgRo => reg_read_case(false, 0x00, 0),
         Rule::RgW1c => {
-            // write 1 to the write-1-to-clear bit 9 of the Error and Link Testing Control register, then a read that still shows it set
-            let (w, wd) = reg_req(sb::OP_MEM_WR32, 1, 0x30, Some(0x200));
+            // write 1 to the write-1-to-clear bit 2 (Correctable Internal Error) of the Correctable Error Status register, then a read that still shows it set
+            let (w, wd) = reg_req(sb::OP_MEM_WR32, 1, 0x1c, Some(0x4));
             let (c, cd) = (sb::cpl_hdr(sb::OP_CPL, 1, 0xf, sb::ST_SC, None), None);
-            let (r, rd) = reg_req(sb::OP_MEM_RD32, 2, 0x30, None);
-            let (rc, rcd) = (sb::cpl_hdr(sb::OP_CPL32, 2, 0xf, sb::ST_SC, Some(0x0000_0200)), Some(0x0000_0200));
+            let (r, rd) = reg_req(sb::OP_MEM_RD32, 2, 0x1c, None);
+            let (rc, rcd) = (sb::cpl_hdr(sb::OP_CPL32, 2, 0xf, sb::ST_SC, Some(0x0000_0004)), Some(0x0000_0004));
             let mut s = reg_syn();
             s.pkt(100, 0, w, wd).pkt(2200, 1, c, cd).pkt(3200, 0, r, rd).pkt(4400, 1, rc, rcd);
             s.run(7000)
@@ -564,9 +768,82 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::CpMode => comp_case(1, Some(d2d::CompFlt::InjectInPhyOnly), 3000, |l, c| {
             creg(l, c, 0, d2d::CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 10 << 6);
         }),
+        Rule::CpFlr => comp_case(2, Some(d2d::CompFlt::IgnoreFlr), 3000, |l, c| {
+            creg(l, c, 0, d2d::CI_ACM, 2 | 4);
+            comp_steps(l, c, 8 * MS + 100);
+        }),
+        Rule::LdOrder => {
+            let g = Geometry::STD16;
+            let mut c = Checker::new(g, MS);
+            c.assume_state(0, S_ACTIVE);
+            c.inject(0, "LinkMgmt.RDI.Req.LinkReset", 0, 0);
+            c.rule_ids()
+        }
+        Rule::LdDown => {
+            // die A asks for Disabled, the RDI handshake completes and A's Link stays in ACTIVE (and ignores the partner's TRAINERROR request)
+            let (a, b) = cfgs(Geometry::STD16);
+            let mut l = Link::new(a, b, false);
+            l.ada = Some(Adapter::new(100).with_link_down(ucie::phy::RDI_DISABLED));
+            l.adb = Some(Adapter::new(100));
+            l.a.rdi_req = ucie::phy::RDI_ACTIVE;
+            l.b.rdi_req = ucie::phy::RDI_ACTIVE;
+            l.a.flt_ld_stay = true;
+            let mut chk = Checker::new(l.g, MS);
+            for _ in 0..2_400_000u64 {
+                l.step();
+                chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+            }
+            chk.rule_ids()
+        }
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
+        Rule::LnApply => lane_case(
+            Geometry::ADV32,
+            |c| {
+                // lane 3 failed in the partner's results, the repair names lane 5 (the pins follow the announcement, so UC-LN2 stays quiet)
+                c.inject(0, "Tx Init D to C results req", 0, 0);
+                c.inject(1, "Tx Init D to C results resp", 0, 0xFFFF_FFFF & !(1 << 3));
+                c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, 0xFFFF_FFFF_FFFF_FF05);
+                c.inject(1, "MBINIT.REPAIRMB Apply repair resp", 0, 0);
+            },
+            |tx| tx.map.bad = vec![5],
+        ),
+        Rule::SbMirror => {
+            let g = Geometry::ADV64;
+            let mut c = Checker::new(g, MS);
+            let mut a = Dir::reset(g);
+            a.sb_drd = Level::Hi;
+            c.tick(&a, &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.rule_ids()
+        }
+        Rule::SbResult => {
+            let mut c = Checker::new(Geometry::ADV64, MS);
+            c.inject(0, "SBINIT out of Reset", 0b0001, 0);
+            c.rule_ids()
+        }
+        Rule::SbFunctional => {
+            let g = Geometry::ADV64;
+            let mut c = Checker::new(g, MS);
+            c.tick(&Dir::reset(g), &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.inject(0, "SBINIT out of Reset", 0b1111, 0);
+            c.inject(1, "SBINIT out of Reset", 0b1111, 0);
+            for _ in 0..30 {
+                c.tick(&Dir::reset(g), &Dir::reset(g), S_SBINIT, S_SBINIT);
+            }
+            let mut a = Dir::reset(g);
+            a.sb_drd = Level::Hi;
+            c.tick(&a, &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.rule_ids()
+        }
+        Rule::LnRetest => {
+            let mut c = Checker::new(Geometry::ADV32, MS);
+            c.assume_state(0, S_MBINIT_REPAIRMB);
+            c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, 0xFFFF_FFFF_FFFF_FF05);
+            c.inject(1, "MBINIT.REPAIRMB Apply repair resp", 0, 0);
+            c.inject(0, "MBINIT.REPAIRMB end req", 0, 0);
+            c.rule_ids()
+        }
         Rule::LnDegrade => lane_case(
             Geometry::STD16,
             |c| {

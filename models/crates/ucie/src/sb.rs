@@ -209,6 +209,8 @@ pub struct SbTx {
     tick: u64,
     /// Packets (header word counts as one) completely handed to the line.
     pub sent_words: u64,
+    /// UI played out so far (a running count: the point at which a queued word is through is `popped() + backlog()` at its queuing, less the gap behind it).
+    popped: u64,
 }
 
 impl SbTx {
@@ -238,6 +240,11 @@ impl SbTx {
         self.ui.is_empty()
     }
 
+    /// UI played out so far.
+    pub fn popped(&self) -> u64 {
+        self.popped
+    }
+
     /// UI still queued.
     pub fn backlog(&self) -> usize {
         self.ui.len()
@@ -256,6 +263,7 @@ impl SbTx {
             self.tick += 1;
             if self.tick.is_multiple_of(SB_UI_TICKS) {
                 self.ui.pop_front();
+                self.popped += 1;
                 self.sent_words += 0;
             }
         }

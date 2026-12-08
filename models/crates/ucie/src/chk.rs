@@ -13,8 +13,10 @@ use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
 use crate::phy::state_final;
-use crate::pins::{Dir, Geometry, Level, Lv, TICK_PS};
+use crate::rlt;
+use crate::pins::{Dir, Geometry, Level, Lv, SB_UI_TICKS, TICK_PS};
 use crate::regs::{self, RegFile};
+use crate::sbrepair;
 use crate::rules::Rule;
 use crate::sb::{self, PATTERN};
 use crate::seq_table::*;
@@ -122,6 +124,20 @@ struct Win {
     bad_iter: bool,
 }
 
+/// Management Port Gateway timing of the sideband path (UC-MG5 .. MG7), per module: the tick of its Capabilities message and of its Init Done, of its last message, and the tick at which
+/// the module's own gateway went down (Heartbeat or 'Init Done' timeout, or a control parity error received) with the cause (true: 'Init Done' timeout).
+#[derive(Clone, Copy, Debug, Default)]
+struct MgTime {
+    cap_t: Option<u64>,
+    idone_t: Option<u64>,
+    last_tx: Option<u64>,
+    down: Option<(u64, bool)>,
+    hb_flag: bool,
+}
+
+/// Ticks after the tick a gateway went down in which a message it handed to the sideband transmitter earlier may still appear (defined here: two serial words with their gaps).
+const MG_FLIGHT_TICKS: u64 = 3000;
+
 /// What the checker keeps per module (per transmit direction).
 struct Side {
     // sideband framing
@@ -142,6 +158,53 @@ struct Side {
     got_final: bool,
     exit_hs: bool,
     te_req_t: Option<u64>,
+    /// Tick of the write of 1 to Force Link Reset that the module has not yet answered with TRAINERROR (UC-CP6).
+    flr_t: Option<u64>,
+    /// Tick of a sideband packet with a wrong parity that this module received and has not yet answered with TRAINERROR (UC-SB16).
+    uie_t: Option<u64>,
+    /// Runtime Link Testing (3.9): the strap of the Error and Link Testing Control register, this module's {ParityFeature.Req} that has no response yet, the Link
+    /// negotiated for its transmit direction (Ack seen) for the next Active period, the model of its transmitter in this one, the declared injection of one bad parity byte, and
+    /// what its receiver has to show in the registers (the Parity Log, Correctable Error Status bit 4, bit 9 of the Control register).
+    rlt_ctl: Option<u32>,
+    pf_req: bool,
+    pf_ok: bool,
+    rlt_tx: Option<rlt::Tx>,
+    rlt_decl: bool,
+    rlt_late: bool,
+    rlt_log: u64,
+    rlt_log_pending: u64,
+    rlt_ce: bool,
+    rlt_nak: bool,
+    /// Bits a host wrote 1 to (write-1-to-clear) in the Correctable Error Status (0x1c): a hardware-driven bit that then reads 1 although the model expects 0 is the write's doing (UC-RG3).
+    w1_ce: u32,
+    /// Same for the Error and Link Testing Control (0x30, Nak bit 9).
+    w1_ctl: u32,
+    /// Tick at which this module's Adapter must have taken the Link to TRAINERROR: a flit CRC error without Retry (UC-AD18, declared by `declare_flit_error`) or a parameter exchange
+    /// without a common format (UC-AD19).
+    crc_uie_t: Option<u64>,
+    /// The next flit of this module with a wrong CRC is a declared line error (the transmitter is not at fault, `declare_flit_error_at_tx`).
+    line_flit: bool,
+    nf_t: Option<u64>,
+    /// Tick at which the Adapter has to answer a line error: the two CRC / format deadlines are judged in `tick`.
+    /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
+    /// at which the RDI handshake was complete.
+    ld_adapter: Option<u8>,
+    /// The Adapter LSM PM handshake that is through ({LinkMgmt.Adapter0.Rsp.L1 / L2} seen), RDI encoding (UC-PM6).
+    pm_adapter: Option<u8>,
+    /// The UCIe Link Control register of this module as the harness wrote it before the Link trained (UC-RG6).
+    lc: Option<u32>,
+    /// The Link went up (RDI Active) since the last RESET: a TRAINERROR then is a LinkError of the RDI that sets Internal Error (UC-RG5).
+    rdi_up: bool,
+    /// Runtime Recalibration (UC-RC1, UC-RC2): the Track pattern of this module runs (init resp sent), the tick of the last change, the done req of the partner that ends it, iterations served.
+    rc: bool,
+    rc_t: u64,
+    rc_stop: Option<u64>,
+    rc_served: u32,
+    /// Advanced Package clock / track / Valid repair flow of this module as the Transmitter of the rounds (UC-CR1 .. UC-CR7).
+    ck: crate::ckchk::CkTrack,
+    ld_rsp_sent: bool,
+    ld_rsp_got: bool,
+    ld_down_t: Option<u64>,
     /// The retrain encoding of the {PHYRETRAIN.retrain start req} this module sent in the current PHYRETRAIN visit.
     rt_req: Option<u8>,
     /// Sideband Feature Extensions: SFES / MTP bits of the requests this module sent, and whether its transmit direction negotiated Management Port Messages.
@@ -176,7 +239,20 @@ struct Side {
     lfsr_armed_lf: bool,
     orient: Option<bool>,
     map_logical: Vec<Option<usize>>,
+    /// Physical lanes of a Standard Package Transmitter that took a width degrade and must stay tri-stated (UC-LN3), set at the start of each LFSR window.
+    tri_exp: Vec<bool>,
     bad: Vec<usize>,
+    /// Receiver lanes (bit q) that failed in the last Per Lane ID test of this module as the Transmitter of MBINIT.REPAIRMB (from the partner's results response; UC-LN5).
+    res_fail: Option<u64>,
+    /// Per Lane ID windows this module completed in MBINIT.REPAIRMB, and the count when its {Apply repair req} went out (UC-LN6).
+    rmb_ids: u32,
+    rmb_apply: Option<u32>,
+    /// Advanced Package sideband repair (4.5.3.2): the Result[3:0] this module sent in {SBINIT Out of Reset}, the pair (data redundant, clock redundant) it drives its words on once
+    /// both Out of Reset messages are through (step 8), and which of UC-SR1 / UC-SR3 were reported for this die in this training (once each).
+    oor_res: Option<u8>,
+    sb_pair: Option<(bool, bool)>,
+    sb_pend: Option<((bool, bool), u64)>,
+    sb_rep: u8,
     code: u8,
     id_done_in_state: bool,
     regs: Vec<(u8, u8, u64, u32, u32, u8)>,
@@ -268,6 +344,35 @@ impl Side {
             got_final: false,
             exit_hs: false,
             te_req_t: None,
+            flr_t: None,
+            uie_t: None,
+            rlt_ctl: None,
+            pf_req: false,
+            pf_ok: false,
+            rlt_tx: None,
+            rlt_decl: false,
+            rlt_late: false,
+            rlt_log: 0,
+            rlt_log_pending: 0,
+            rlt_ce: false,
+            rlt_nak: false,
+            w1_ce: 0,
+            w1_ctl: 0,
+            crc_uie_t: None,
+            line_flit: false,
+            nf_t: None,
+            ld_adapter: None,
+            pm_adapter: None,
+            lc: None,
+            rdi_up: false,
+            rc: false,
+            rc_t: 0,
+            rc_stop: None,
+            rc_served: 0,
+            ck: crate::ckchk::CkTrack::new(),
+            ld_rsp_sent: false,
+            ld_rsp_got: false,
+            ld_down_t: None,
             rt_req: None,
             sfes_req: false,
             sfes_resp: false,
@@ -298,7 +403,15 @@ impl Side {
             lfsr_armed_lf: false,
             orient: None,
             map_logical: (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect(),
+            tri_exp: vec![false; g.lanes()],
             bad: Vec::new(),
+            res_fail: None,
+            rmb_ids: 0,
+            rmb_apply: None,
+            oor_res: None,
+            sb_pair: None,
+            sb_pend: None,
+            sb_rep: 0,
             code: lane::LM_ALL16,
             id_done_in_state: false,
             regs: Vec::new(),
@@ -347,7 +460,15 @@ pub struct Checker {
     /// Ticks in one millisecond of the timers (the scaled value shared with the modules, or 8,000,000).
     pub ms: u64,
     t: u64,
+    /// Declared line errors (`declare_line_error`).
+    line_err: [bool; 2],
+    /// Management Port Gateway timing of the sideband path.
+    mgt: [MgTime; 2],
+    /// Heartbeat messages seen (credit returns without credits).
+    pub mg_hb: u64,
     s: [Side; 2],
+    /// Declared defects of the clock, track and Valid pins of the channel module `i` -> its partner.
+    pin_def: [crate::pindef::PinDefects; 2],
     pub v: Vec<V>,
     neg_rate: u8,
     cont: bool,
@@ -367,6 +488,12 @@ pub struct Checker {
     pub raw_words: u64,
     /// L1 / L2 entries and exits seen on the pins (LTSM states).
     pub pm_l1_in: u64,
+    /// Runtime Recalibration iterations completed (the {RECAL.track pattern done resp} seen).
+    pub recals: u64,
+    /// Adapter LSM PM handshakes seen: {Rsp.L1 / L2} (both Adapters in PM), {Rsp.PMNAK}, and PM exits ({Rsp.Active} of an L1 exit).
+    pub pm_ad_rsp: u64,
+    pub pm_ad_nak: u64,
+    pub pm_ad_exit: u64,
     /// Entries of either module into PHYRETRAIN.
     pub retrains: u64,
     /// Entries of either module into MBTRAIN.REPAIR.
@@ -406,6 +533,40 @@ fn msg_resp(name: &str) -> Option<&'static str> {
     msg::all().iter().find(|m| m.name == name).and_then(|m| m.resp_of_req()).map(|m| m.name)
 }
 
+/// Runtime Link Testing at the pins (UC-RL1): the chunk `chunk` (one byte per functional Lane) of module `i` is either data (counted into the running parity, left in `chunk`) or, when
+/// the interval of 256 * 256 * N data bytes is full, a chunk of the 64 * N parity bytes (compared with the parity the checker computed, taken out of `chunk`). A chunk that cannot be
+/// parity (a byte with bits 7:1 set) where the insert is due is data: the insert is late or missing, reported once per insert (the bytes that went out meanwhile count into the parity).
+/// An insert that is early looks like data (its bytes are 0 and 1): "defined here", the framing rules see it.
+fn rlt_filter(s: &mut Side, i: usize, chunk: &mut Vec<u8>, vs: &mut Vec<(Rule, String)>) {
+    let Some(tx) = s.rlt_tx.as_mut() else { return };
+    if !tx.due() {
+        tx.data(chunk);
+        return;
+    }
+    if chunk.iter().any(|b| *b > 1) {
+        if !s.rlt_late {
+            s.rlt_late = true;
+            vs.push((Rule::RlParity, format!("module {i}: data where the parity insert is due after {} bytes", tx.count())));
+        }
+        tx.data(chunk);
+        return;
+    }
+    s.rlt_late = false;
+    let x0 = tx.next_x();
+    let want = tx.parity(chunk.len()).unwrap_or_default();
+    let bad_bytes: Vec<usize> = chunk.iter().enumerate().filter(|(k, b)| **b != want[*k]).map(|(k, _)| x0 + k).collect();
+    if !bad_bytes.is_empty() {
+        // the receiver sees a parity error whatever the cause and logs it (UC-RL3); only an undeclared one is the transmitter's fault
+        for x in &bad_bytes {
+            s.rlt_log_pending |= 1 << (x % chunk.len());
+        }
+        if !std::mem::take(&mut s.rlt_decl) {
+            vs.push((Rule::RlParity, format!("module {i}: parity bytes {bad_bytes:?} of the insert differ from the data of the interval")));
+        }
+    }
+    chunk.clear();
+}
+
 fn clock_pattern_state_of(st: u8) -> bool {
     st == S_MBINIT_REPAIRCLK
 }
@@ -421,13 +582,19 @@ fn is_training_clock_state(s: u8) -> bool {
     (S_MBINIT_REPAIRVAL..=S_MBTRAIN_REPAIR).contains(&s) && s != S_MBINIT_REPAIRCLK && !(0x26..0x30).contains(&s) || s == S_LINKINIT || s == S_PHYRETRAIN
 }
 
+/// Ticks between the decode of {RECAL.track pattern init resp} and the first tick the Track pattern is judged (defined here: the Transmitter starts the pattern when the response word
+/// is out, 5 ticks after the checker decodes it at the last falling clock edge, plus a margin).
+const RC_GRACE_TICKS: u64 = 16;
+/// Ticks between the arrival of the later {SBINIT Out of Reset} and the earliest apply of the functional sideband (defined here: the line delay plus the Receiver detecting the message).
+const SB_APPLY_TICKS: u64 = 2;
+
 fn track_low_state(s: u8) -> bool {
     (S_MBINIT_REVERSALMB..=S_MBTRAIN_REPAIR).contains(&s) && !(0x26..0x30).contains(&s) || matches!(s, S_LINKINIT | S_ACTIVE | S_PHYRETRAIN)
 }
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], mgt: [MgTime::default(); 2], mg_hb: 0, s: [Side::new(g), Side::new(g)], pin_def: Default::default(), v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -466,6 +633,13 @@ impl Checker {
         }
         for i in 0..2 {
             self.state_track(i, sts[i]);
+            if self.g.adv() {
+                let mut rx = *dirs[i];
+                self.pin_def[i].apply(&mut rx);
+                let u = self.ui_ticks(i);
+                let t = self.t;
+                self.s[i].ck.tick(t, u, dirs[i], &rx);
+            }
             self.mainband(i, dirs[i]);
         }
         self.timeouts();
@@ -487,6 +661,10 @@ impl Checker {
             }
             if st == S_TRAINERROR {
                 self.trainerrors += 1;
+                // 9.5.3.2: "Internal Error: ... if LinkError state was detected on the RDI" (not when the Link goes down through the RDI LinkReset / Disabled handshake)
+                if self.s[i].rdi_up && self.s[i].ld_down_t.is_none() {
+                    self.s[i].shadow.hw_write(1, 0x10, 1 << 2, 1 << 2);
+                }
             }
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
@@ -495,7 +673,9 @@ impl Checker {
                 self.report(Rule::LtResetDwell, format!("module {i}: RESET for {age} ticks"));
             }
             if st == S_TRAINERROR && !matches!(old, S_SBINIT | S_RESET) {
-                let timed_out = self.s[i].te_req_t.is_some_and(|t0| t - t0 >= limu("timeout_ms", 8) * ms);
+                // the requester counts the 8 ms from the start of its request word, the checker sees the word one sideband word later: that word time is allowed on top
+                let word = u64::from(lim_ui("sb_word_ui", 64)) * 10;
+                let timed_out = self.s[i].te_req_t.is_some_and(|t0| t + word - t0 >= limu("timeout_ms", 8) * ms);
                 if !self.s[i].te_hs && !timed_out {
                     self.report(Rule::LtTrainerror, format!("module {i}: {} -> TRAINERROR without the handshake", state_name(old)));
                 }
@@ -509,6 +689,12 @@ impl Checker {
             }
             if old == S_MBINIT_PARAM {
                 self.param_check(i);
+            }
+            if st == S_MBINIT_REPAIRCLK && self.g.adv() {
+                self.s[i].ck.begin();
+            }
+            if st == S_RESET {
+                self.s[i].ck = crate::ckchk::CkTrack::new();
             }
             if st == S_MBTRAIN_SPEEDIDLE {
                 // the rate switches at the end of SPEEDIDLE; see `resp_seen`
@@ -529,12 +715,56 @@ impl Checker {
             let g = self.g;
             let acm_now = self.cview(i, d2d::CI_ACM);
             let s = &mut self.s[i];
+            if matches!(st, S_L1 | S_L2) {
+                s.pm_adapter = None;
+            }
+            if st == S_ACTIVE {
+                s.rdi_up = true;
+                // 3.9: "When entering Active state with Parity insertion enabled, the number of data bytes elapsed begins counting from 0"; the negotiation is gone with the Active period
+                s.rlt_tx = if s.pf_ok { s.rlt_ctl.and_then(rlt::n_of).map(rlt::Tx::new) } else { None };
+                s.pf_ok = false;
+                s.pf_req = false;
+            } else if old == S_ACTIVE {
+                s.rlt_tx = None;
+            }
+            if st == S_ACTIVE || old == S_ACTIVE {
+                s.rc = false;
+                s.rc_stop = None;
+                s.rc_served = 0;
+                s.rc_t = self.t;
+            }
             if matches!(old, S_L1 | S_L2) || st == S_ACTIVE {
                 s.pm_rsp_sent = false;
                 s.pm_rsp_rx = false;
                 s.pm_req = None;
             }
+            if matches!(st, S_RESET | S_TRAINERROR) {
+                // a Runtime Link Testing handshake does not survive the Link going down
+                s.pf_req = false;
+                s.pf_ok = false;
+            }
             if st == S_RESET {
+                // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): with the Compliance Mode field at 00b / 11b the
+                // Adapter reinitialises (registers at their reset values, normal mode), otherwise the registers, the mode and the negotiated format are kept
+                let keep = matches!(s.shadow.read(2, d2d::CI_ACM) & 3, 1 | 2);
+                s.rdi_up = false;
+                if !keep {
+                    // (the error status bits are sticky: they survive the Link going down)
+                    let ue = s.shadow.read(1, 0x10);
+                    s.shadow = RegFile::new();
+                    s.shadow.hw_write(1, 0x10, u32::MAX, ue);
+                    s.acm = 0;
+                    s.lsi_sent = [0; 2];
+                }
+                s.flr_t = None;
+                s.uie_t = None;
+                s.crc_uie_t = None;
+                s.nf_t = None;
+                s.ld_adapter = None;
+                s.ld_rsp_sent = false;
+                s.ld_rsp_got = false;
+                s.ld_down_t = None;
+                let keep_fmt = keep && s.acm != 0;
                 // the Link goes through RESET (L2 exit, TRAINERROR): the Adapters start again with sequence number 1 and a new parameter exchange
                 s.last_new = 0;
                 s.acked = 255;
@@ -545,12 +775,15 @@ impl Checker {
                 s.r2.clear();
                 s.raw_buf.clear();
                 s.raw_n = 0;
-                s.adv = None;
-                s.fin = None;
-                s.cxl_adv = None;
-                s.fin_adapter_sent = false;
+                if !keep_fmt {
+                    s.adv = None;
+                    s.fin = None;
+                    s.cxl_adv = None;
+                    s.fin_adapter_sent = false;
+                }
                 self.mg[0].reset();
                 self.mg[1].reset();
+                self.mgt = [MgTime::default(); 2];
             }
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
@@ -606,6 +839,13 @@ impl Checker {
             if st == S_TRAINERROR {
                 // keep te_hs for the check above; cleared on RESET
             }
+            if matches!(st, S_RESET | S_SBINIT) {
+                // the sideband repair of the training that ends (4.5.3.2) does not carry into the next one
+                s.oor_res = None;
+                s.sb_pair = None;
+                s.sb_pend = None;
+                s.sb_rep = 0;
+            }
             if st == S_RESET {
                 s.sfes_req = false;
                 s.sfes_resp = false;
@@ -614,10 +854,18 @@ impl Checker {
                 s.te_req_t = None;
                 s.te_hs = false;
                 s.orient = None;
+                s.res_fail = None;
+                s.rmb_ids = 0;
+                s.rmb_apply = None;
+                s.oor_res = None;
+                s.sb_pair = None;
+                s.sb_pend = None;
+                s.sb_rep = 0;
                 s.bad.clear();
                 s.code = lane::LM_ALL16;
                 s.rate = 0;
                 s.map_logical = (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect();
+                s.tri_exp = vec![false; g.lanes()];
             }
         }
     }
@@ -637,6 +885,71 @@ impl Checker {
                 self.report(Rule::SbTimeout, format!("module {i}: register access unanswered for more than 12 ms"));
                 self.s[i].regs.retain(|r| t - r.2 <= limit);
             }
+            if let Some(t0) = self.s[i].ld_down_t {
+                if st == S_RESET {
+                    self.s[i].ld_down_t = None;
+                } else if t - t0 > limu("ld_ms", 8) * ms {
+                    self.s[i].ld_down_t = None;
+                    self.report(Rule::LdDown, format!("module {i}: the RDI LinkReset / Disabled handshake is through {} ticks ago and the Link is still in {}", t - t0, state_name(st)));
+                }
+            }
+            // Management Port Gateway timing of the sideband path (8.2.4.4, 8.2.5.1.3)
+            {
+                let j = 1 - i;
+                let (m, o) = (self.mgt[i], self.mgt[j]);
+                if m.down.is_none() {
+                    if let (Some(c), None) = (m.cap_t, o.idone_t)
+                        && t > c + limu("mg_init_ms", 16) * ms
+                    {
+                        self.mgt[i].down = Some((c + limu("mg_init_ms", 16) * ms, true));
+                    } else if let (Some(_), Some(b)) = (m.idone_t, o.idone_t) {
+                        let last = o.last_tx.unwrap_or(0).max(b);
+                        if t > last + limu("mg_rx_ms", 8) * ms {
+                            self.mgt[i].down = Some((last + limu("mg_rx_ms", 8) * ms, false));
+                        }
+                    }
+                }
+                if let (Some(_), Some(last)) = (m.idone_t, m.last_tx)
+                    && m.down.is_none()
+                    && !m.hb_flag
+                    && t > last + limu("mg_hb_ms", 4) * ms
+                {
+                    self.mgt[i].hb_flag = true;
+                    self.report(Rule::MpgHeartbeat, format!("module {i}: no Management Port Message for {} ticks after its Init Done", t - last));
+                }
+            }
+            if let Some(t0) = self.s[i].uie_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].uie_t = None;
+                } else if t - t0 > limu("sb_uie_ms", 8) * ms {
+                    self.s[i].uie_t = None;
+                    self.report(Rule::SbUie, format!("module {i}: a sideband packet with a wrong parity was received {} ticks ago, the Link has not gone to TRAINERROR", t - t0));
+                }
+            }
+            if let Some(t0) = self.s[i].crc_uie_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].crc_uie_t = None;
+                } else if t - t0 > limu("sb_uie_ms", 8) * ms {
+                    self.s[i].crc_uie_t = None;
+                    self.report(Rule::NrCrc, format!("module {i}: a flit with a CRC error (no Retry) was received {} ticks ago, the Link has not gone to TRAINERROR", t - t0));
+                }
+            }
+            if let Some(t0) = self.s[i].nf_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].nf_t = None;
+                } else if t - t0 > limu("pe_timeout_ms", 12) * ms {
+                    self.s[i].nf_t = None;
+                    self.report(Rule::NoFormat, format!("module {i}: the two {{AdvCap.Adapter}} have no common format, {} ticks later the Link has not gone to TRAINERROR", t - t0));
+                }
+            }
+            if let Some(t0) = self.s[i].flr_t {
+                if st == S_TRAINERROR {
+                    self.s[i].flr_t = None;
+                } else if t - t0 > limu("flr_ms", 8) * ms {
+                    self.s[i].flr_t = None;
+                    self.report(Rule::CpFlr, format!("module {i}: Force Link Reset written {} ticks ago, the Link has not gone through TRAINERROR", t - t0));
+                }
+            }
             if let Some((_, t0)) = self.s[i].pm_req
                 && t - t0 > limu("pm_rsp_us", 2) * PM_US_TICKS
             {
@@ -652,11 +965,114 @@ impl Checker {
         }
     }
 
+    /// LinkReset / Disabled (UC-LD1, UC-LD2): the Adapter LSM handshake ({LinkMgmt.Adapter0.Rsp.LinkReset / Disable}) must precede the RDI handshake of the same state, and a completed
+    /// RDI handshake takes the Link down.
+    fn ld_msg(&mut self, i: usize, m: &'static Msg, t: u64) {
+        let j = 1 - i;
+        let kind = |n: &str| if n.ends_with(".LinkReset") { Some(crate::phy::RDI_LINKRESET) } else if n.ends_with(".Disable") { Some(crate::phy::RDI_DISABLED) } else { None };
+        match m.name {
+            "LinkMgmt.Adapter0.Rsp.LinkReset" | "LinkMgmt.Adapter0.Rsp.Disable" => {
+                let k = kind(m.name);
+                self.s[0].ld_adapter = k;
+                self.s[1].ld_adapter = k;
+            }
+            "LinkMgmt.RDI.Req.LinkReset" | "LinkMgmt.RDI.Req.Disable" => {
+                if self.s[i].ld_adapter != kind(m.name) {
+                    self.report(Rule::LdOrder, format!("module {i}: `{}` before the Adapter LSM handshake of that state", m.name));
+                }
+            }
+            "LinkMgmt.RDI.Rsp.LinkReset" | "LinkMgmt.RDI.Rsp.Disable" => {
+                self.s[i].ld_rsp_sent = true;
+                self.s[j].ld_rsp_got = true;
+                for x in [i, j] {
+                    if self.s[x].ld_rsp_sent && self.s[x].ld_rsp_got && self.s[x].ld_down_t.is_none() {
+                        self.s[x].ld_down_t = Some(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// {ParityFeature.*} (3.9): Req only outside Active, the requester does not ask for the RDI to leave Retrain / L1 before the response; Ack arms the transmit direction of the
+    /// requester for the next Active period, Nak is what its Control register shows in bit 9.
+    fn rlt_msg(&mut self, i: usize, m: &'static Msg) {
+        let j = 1 - i;
+        match m.name {
+            "ParityFeature.Req" => {
+                if self.s[i].st == S_ACTIVE {
+                    self.report(Rule::RlOrder, format!("module {i}: {{ParityFeature.Req}} while the RDI is Active"));
+                }
+                self.s[i].pf_req = true;
+            }
+            "ParityFeature.Ack" | "ParityFeature.Nak" => {
+                if self.s[j].pf_req {
+                    self.s[j].pf_req = false;
+                    if m.name.ends_with("Ack") {
+                        self.s[j].pf_ok = true;
+                    } else {
+                        self.s[j].rlt_nak = true;
+                    }
+                }
+            }
+            "LinkMgmt.RDI.Req.Active" if self.s[i].pf_req => {
+                self.report(Rule::RlOrder, format!("module {i}: {{LinkMgmt.RDI.Req.Active}} before the response to its {{ParityFeature.Req}}"));
+                self.s[i].pf_req = false;
+            }
+            _ => {}
+        }
+    }
+
     /// The RDI PM handshake of 10.1.7: request only from ACTIVE with no traffic (every flit of both modules acknowledged), responses, PMNAK spacing, {Rsp.Active} only once retrained.
     fn pm_msg(&mut self, i: usize, m: &'static Msg, t: u64) {
         let j = 1 - i;
         match m.name {
+            "LinkMgmt.Adapter0.Rsp.L1" | "LinkMgmt.Adapter0.Rsp.L2" => {
+                let k = if m.name.ends_with("L1") { crate::phy::RDI_L1 } else { crate::phy::RDI_L2 };
+                self.s[0].pm_adapter = Some(k);
+                self.s[1].pm_adapter = Some(k);
+                self.pm_ad_rsp += 1;
+            }
+            "LinkMgmt.Adapter0.Rsp.PMNAK" => self.pm_ad_nak += 1,
+            "RECAL.track pattern init resp" => {
+                self.s[i].rc = true;
+                self.s[i].rc_t = t;
+                self.s[i].rc_stop = None;
+            }
+            "RECAL.track pattern done req" => {
+                if self.s[j].rc {
+                    self.s[j].rc_stop = Some(t);
+                }
+            }
+            "RECAL.track pattern done resp" => {
+                let s = &mut self.s[i];
+                if s.rc {
+                    s.rc = false;
+                    s.rc_t = t;
+                    s.rc_stop = None;
+                    s.rc_served += 1;
+                    self.recals += 1;
+                }
+            }
+            "LinkMgmt.Adapter0.Rsp.Active" if self.s[i].st == S_ACTIVE && self.pm_l1_out > self.pm_ad_exit => self.pm_ad_exit += 1,
+            "LinkMgmt.Adapter0.Req.Active" if self.s[i].st != S_ACTIVE => {
+                let st = self.s[i].st;
+                self.report(Rule::PmAdapterUp, format!("module {i}: {{LinkMgmt.Adapter0.Req.Active}} in {} (the RDI is not Active)", state_name(st)));
+            }
+            "LinkMgmt.Adapter0.Req.L1" | "LinkMgmt.Adapter0.Req.L2" => {
+                // Figure 3-28: "Once both vLSMs are in PM, Retry buffer empty, then do Adapter LSM handshake"
+                let (a, b) = (&self.s[i], &self.s[j]);
+                let quiet = (a.last_new == 0 || a.acked == a.last_new) && (b.last_new == 0 || b.acked == b.last_new);
+                if a.st != S_ACTIVE || !quiet {
+                    let (st, ai, bi) = (a.st, a.acked, b.acked);
+                    self.report(Rule::PmRequest, format!("module {i}: {} in {} with unacknowledged flits (acked {ai} / {bi})", m.name, state_name(st)));
+                }
+            }
             "LinkMgmt.RDI.Req.L1" | "LinkMgmt.RDI.Req.L2" => {
+                let k = if m.name.ends_with("L1") { crate::phy::RDI_L1 } else { crate::phy::RDI_L2 };
+                if self.s[i].pm_adapter != Some(k) {
+                    self.report(Rule::PmAdapter, format!("module {i}: {} before the Adapter LSM handshake of that state", m.name));
+                }
                 let (a, b) = (&self.s[i], &self.s[j]);
                 let quiet = (a.last_new == 0 || a.acked == a.last_new) && (b.last_new == 0 || b.acked == b.last_new);
                 if a.st != S_ACTIVE || !quiet {
@@ -705,14 +1121,68 @@ impl Checker {
 
     // ---- sideband -------------------------------------------------------------------------------------------------------------------
 
+    /// Module `i` sent {SBINIT Out of Reset} with `Result[3:0]` in MsgInfo (Advanced Package, 4.5.3.2 step 6): the Result is what its Receivers saw of the partner's pattern on the
+    /// channel with the declared defects (UC-SR2); once both Results are out the Transmitters apply the functional sideband (step 8).
+    fn oor_seen(&mut self, i: usize, info: u16) {
+        let j = 1 - i;
+        let want = sbrepair::expected_result(&self.pin_def[j]);
+        if (info & 0xf) as u8 != want {
+            self.report(Rule::SbResult, format!("module {i}: {{SBINIT Out of Reset}} Result[3:0] = {:04b}, its Receivers saw {:04b}", info & 0xf, want));
+        }
+        self.s[i].oor_res = Some((info & 0xf) as u8);
+        if let (Some(a), Some(b)) = (self.s[i].oor_res, self.s[j].oor_res)
+            && self.s[j].st == S_SBINIT
+        {
+            // the functional sideband takes hold at the first gap between words after the later message arrived (a repeat of the message that was already on its way is still sent on
+            // both pairs: a module repeats {SBINIT Out of Reset} until it has received the partner's, step 7)
+            let ta = self.t + SB_APPLY_TICKS;
+            self.s[i].sb_pend = sbrepair::tx_pair(b).map(|p| (p, ta));
+            self.s[j].sb_pend = sbrepair::tx_pair(a).map(|p| (p, ta));
+        }
+    }
+
+    /// Sideband register 9.5.3.39 bits 23:16 as module `i` must read them: its Transmitter field is the partner's Result, its Receiver field its own.
+    fn sb_reg(&self, i: usize) -> u32 {
+        match (self.s[1 - i].oor_res, self.s[i].oor_res, self.s[i].sb_pair) {
+            (Some(p), Some(r), Some(_)) => sbrepair::reg_bits(p, r),
+            _ => 0,
+        }
+    }
+
     fn sideband(&mut self, i: usize, d: &Dir) {
         let t = self.t;
-        if matches!(d.sb_d, Level::X | Level::Z) || matches!(d.sb_ck, Level::X | Level::Z) {
-            self.report(Rule::PnX, format!("module {i}: sideband pin {:?} / {:?}", d.sb_d, d.sb_ck));
+        let adv = self.g.adv();
+        let known = |l: Level| !matches!(l, Level::X | Level::Z);
+        if !known(d.sb_d) || !known(d.sb_ck) || (adv && (!known(d.sb_drd) || !known(d.sb_ckrd))) {
+            self.report(Rule::PnX, format!("module {i}: sideband pin {:?} / {:?} / {:?} / {:?}", d.sb_d, d.sb_ck, d.sb_drd, d.sb_ckrd));
             return;
         }
-        let ck = d.sb_ck.is_hi();
-        let dat = d.sb_d.is_hi();
+        if let Some((p, ta)) = self.s[i].sb_pend
+            && self.t >= ta
+            && self.s[i].low_run >= 2 * SB_UI_TICKS
+            && !d.sb_ck.is_hi()
+        {
+            self.s[i].sb_pair = Some(p);
+            self.s[i].sb_pend = None;
+        }
+        // the redundant pair: a copy of the main pair until the functional sideband is applied (steps 1, 7), then low unless it is the functional one (step 9)
+        let pair = self.s[i].sb_pair.filter(|_| adv);
+        if adv {
+            let (flag, bad, why) = match pair {
+                None => (1u8, d.sb_drd != d.sb_d || d.sb_ckrd != d.sb_ck, "differs from the main pair before the functional sideband is applied"),
+                Some((rd, rk)) => (2u8, (rd && d.sb_d != Level::Lo) || (!rd && d.sb_drd != Level::Lo) || (rk && d.sb_ck != Level::Lo) || (!rk && d.sb_ckrd != Level::Lo), "is not held low after the apply"),
+            };
+            if bad && self.s[i].sb_rep & flag == 0 {
+                self.s[i].sb_rep |= flag;
+                self.report(
+                    if flag == 1 { Rule::SbMirror } else { Rule::SbFunctional },
+                    format!("module {i}: the sideband pin pair that carries no message {why} (pins {:?} {:?} {:?} {:?}, state {}, own Result {:?}, partner's {:?})", d.sb_d, d.sb_ck, d.sb_drd, d.sb_ckrd, state_name(self.s[i].st), self.s[i].oor_res, self.s[1 - i].oor_res),
+                );
+            }
+        }
+        let (rd, rk) = pair.unwrap_or((false, false));
+        let ck = (if rk { d.sb_ckrd } else { d.sb_ck }).is_hi();
+        let dat = (if rd { d.sb_drd } else { d.sb_d }).is_hi();
         let ui = 10u64;
         let mut vs: Vec<(Rule, String)> = Vec::new();
         let mut done: Option<u64> = None;
@@ -864,7 +1334,11 @@ impl Checker {
             self.report(Rule::SbPriority, format!("module {i}: priority packet opcode {op:05b} (word {h:016x})"));
             return;
         }
-        for f in sb::faults(h, d) {
+        let fl = sb::faults(h, d);
+        if self.parity_error(i, &fl) {
+            return;
+        }
+        for f in fl {
             let (r, m) = match f {
                 sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
                 sb::Fault::DataParity => (Rule::SbDp, "data parity"),
@@ -910,13 +1384,168 @@ impl Checker {
         self.msg(i, m, sb::msginfo(h), d.unwrap_or(0), t);
     }
 
+    /// A packet of module `i` with a wrong Control or Data Parity: its receiver must take the Link to TRAINERROR (UC-SB16, 7.1.3.1 / 7.1.3.2). Returns true when the packet was a declared
+    /// line error (`declare_line_error`): the transmitter is not at fault (no UC-SB5 / UC-SB6) and the receiver discards the packet, so nothing else is judged about it.
+    fn parity_error(&mut self, i: usize, faults: &[sb::Fault]) -> bool {
+        if !faults.iter().any(|f| matches!(f, sb::Fault::ControlParity | sb::Fault::DataParity)) {
+            return false;
+        }
+        let j = 1 - i;
+        if !matches!(self.s[j].st, S_RESET | S_TRAINERROR) && self.s[j].uie_t.is_none() {
+            self.s[j].uie_t = Some(self.t);
+        }
+        std::mem::take(&mut self.line_err[i])
+    }
+
+    /// Test hook: the Finalized Configuration of module `i` (as after its parameter exchange).
+    /// Declare the defects of the clock, track and Valid pins of the channel from module `i` to its partner (what the harness injected): the checker applies them to the pins the
+    /// module drives to see what the partner's Receivers saw (UC-CR2).
+    pub fn declare_pin_defects(&mut self, i: usize, d: crate::pindef::PinDefects) {
+        self.pin_def[i] = d;
+    }
+
+    pub fn assume_fin(&mut self, i: usize, fin: u64) {
+        self.s[i].fin = Some(fin);
+    }
+
+    /// The UCIe Link Control register of module `i` was written with `lc` before the Link trained.
+    pub fn set_link_control(&mut self, i: usize, lc: u32) {
+        self.s[i].lc = Some(lc);
+    }
+
+    /// Test hook: the Adapter LSM PM handshake of state `k` (RDI encoding) is through for module `i` (UC-PM6).
+    pub fn assume_pm_adapter(&mut self, i: usize, k: u8) {
+        self.s[i].pm_adapter = Some(k);
+    }
+
+    /// The Runtime Link Testing registers of module `i` as software wrote them before the Link trained (the harness stands for software, 9.5.3.9): the checker needs N.
+    pub fn set_rlt_control(&mut self, i: usize, ctl: u32) {
+        self.s[i].rlt_ctl = Some(ctl);
+        self.s[i].shadow.write(1, 0x30, ctl, 0xf);
+    }
+
+    /// Module `tx` corrupts one parity byte on purpose (a bit error of the Link seen by its partner's Receiver): the transmitter is not at fault (no UC-RL1), the partner has to log it.
+    pub fn declare_parity_error_at_tx(&mut self, tx: usize) {
+        self.s[tx].rlt_decl = true;
+    }
+
+    /// Test hook: the Runtime Link Testing Transmitter of module `i` is on for N (the negotiation and the Active entry as the checker would have seen them).
+    pub fn assume_rlt(&mut self, i: usize, n: u32) {
+        self.s[i].rlt_tx = Some(rlt::Tx::new(n));
+    }
+
+    /// Test hook: one chunk (a byte per functional Lane) of module `i` in ACTIVE goes through the Runtime Link Testing filter; returns the chunk that is data (empty for parity).
+    pub fn feed_rlt_chunk(&mut self, i: usize, chunk: &[u8]) -> Vec<u8> {
+        let mut c = chunk.to_vec();
+        let mut vs: Vec<(Rule, String)> = Vec::new();
+        rlt_filter(&mut self.s[i], i, &mut c, &mut vs);
+        for (r, m) in vs {
+            self.report(r, m);
+        }
+        let add = std::mem::take(&mut self.s[i].rlt_log_pending);
+        if add != 0 {
+            self.s[1 - i].rlt_log |= add;
+            self.s[1 - i].rlt_ce = true;
+        }
+        c
+    }
+
+    /// Test hook / harness: a flit with a CRC error (a line error) arrives at module `rx`, which has no Retry: its Adapter has to take the Link to TRAINERROR (UC-AD18).
+    pub fn declare_flit_error(&mut self, rx: usize) {
+        if !matches!(self.s[rx].st, S_RESET | S_TRAINERROR) && self.s[rx].crc_uie_t.is_none() {
+            self.s[rx].crc_uie_t = Some(self.t);
+        }
+    }
+
+    /// Module `tx` sends a flit with a wrong CRC as a line error (a bit error of the Link): the transmitter is not at fault (no UC-AD1 / UC-AD8), its partner's Adapter has to take the Link
+    /// to TRAINERROR (UC-AD18).
+    pub fn declare_flit_error_at_tx(&mut self, tx: usize) {
+        self.s[tx].line_flit = true;
+        self.declare_flit_error(1 - tx);
+    }
+
+    /// Test hook: the two {AdvCap.Adapter} have no common format as of now (UC-AD19).
+    pub fn assume_no_format(&mut self) {
+        self.s[0].nf_t = Some(self.t);
+        self.s[1].nf_t = Some(self.t);
+    }
+
+    /// Test hook: module `i` has sent a packet with a wrong Control Parity (a line error when `declare_line_error` came first).
+    pub fn inject_parity_error(&mut self, i: usize) {
+        self.parity_error(i, &[sb::Fault::ControlParity]);
+    }
+
+    /// The next packet of module `i` with a wrong parity is an error of the line, not of the transmitter (a harness flipped a bit): no UC-SB5 / UC-SB6 for it.
+    pub fn declare_line_error(&mut self, i: usize) {
+        self.line_err[i] = true;
+    }
+
+    /// The timing rules of the sideband Management Port Gateway for a message of module `i` (UC-MG6, UC-MG7) and the bookkeeping of the others.
+    fn mg_time_tx(&mut self, i: usize, m: &Mpm) -> Vec<Finding> {
+        let t = self.t;
+        let mut out = Vec::new();
+        if let Some((td, init)) = self.mgt[i].down
+            && t > td + MG_FLIGHT_TICKS
+        {
+            let (r, why) = if init { (Rule::MpgInitTimeout, "'Init Done' timeout") } else { (Rule::MpgDown, "Heartbeat timeout") };
+            out.push((r, format!("module {i}: a Management Port Message {} ticks after its {why}", t - td)));
+        }
+        if matches!(m, Mpm::Credit { a: None, b: None, .. }) {
+            self.mg_hb += 1;
+        }
+        let s = &mut self.mgt[i];
+        match m {
+            Mpm::Cap { .. } => {
+                s.cap_t.get_or_insert(t);
+            }
+            Mpm::InitDone { .. } => {
+                s.idone_t.get_or_insert(t);
+            }
+            _ => {}
+        }
+        s.last_tx = Some(t);
+        s.hb_flag = false;
+        out
+    }
+
+    /// Test hook: module `i` sent the Management Port Message `m` on the sideband (encoded and sealed like a gateway would).
+    pub fn inject_mpm(&mut self, i: usize, m: &Mpm) {
+        let (h, pl) = mpg::sb_encode(m);
+        let d = if pl.is_empty() { None } else { Some(pl.iter().fold(0, |a, w| a ^ w)) };
+        let h = sb::seal(h, d);
+        self.mpm_packet(i, h, &pl);
+    }
+
+    /// Test hook: module `i` sent a Management Port Message without credits whose Control Parity is wrong (the gateway of the receiver invokes the Heartbeat timeout flow).
+    pub fn inject_mpm_cp_error(&mut self, i: usize) {
+        let (h, pl) = mpg::sb_encode(&Mpm::Credit { rxq: 0, a: None, b: None });
+        let h = sb::seal(h, None) ^ (1 << 62);
+        self.mpm_packet(i, h, &pl);
+    }
+
     /// A Management Port Message of module `i` on the sideband (header and payload QWORDs): the packet format (Parity, Ids, reserved bits), UC-MT1 when the path was not negotiated, else
     /// UC-MG1 for the message format and the Management Transport rules of `MgPath`.
     fn mpm_packet(&mut self, i: usize, h: u64, payload: &[u64]) {
         self.msgs += 1;
         self.mg_sb_msgs += 1;
         let d = if payload.is_empty() { None } else { Some(payload.iter().fold(0, |a, w| a ^ w)) };
-        for f in sb::faults(h, d) {
+        let fl = sb::faults(h, d);
+        // a wrong Control Parity of an MPM is the Management Port Gateway's (Heartbeat timeout flow, 8.2.5.1.3), a wrong Data Parity is the UIE of 7.1.3.2
+        let dp_only: Vec<sb::Fault> = fl.iter().copied().filter(|f| *f == sb::Fault::DataParity).collect();
+        if self.parity_error(i, &dp_only) {
+            return;
+        }
+        if fl.contains(&sb::Fault::ControlParity) {
+            // the receiver's gateway invokes the Heartbeat timeout flow
+            let j = 1 - i;
+            if self.mgt[j].down.is_none() {
+                self.mgt[j].down = Some((self.t, false));
+            }
+            if std::mem::take(&mut self.line_err[i]) {
+                return;
+            }
+        }
+        for f in fl {
             let (r, m) = match f {
                 sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
                 sb::Fault::DataParity => (Rule::SbDp, "data parity"),
@@ -931,11 +1560,60 @@ impl Checker {
             return;
         }
         let found: Vec<Finding> = match mpg::sb_decode(h, payload) {
-            Ok(m) => self.mg[0].mpm(i, &m),
+            Ok(m) => {
+                let mut v = self.mg[0].mpm(i, &m);
+                v.extend(self.mg_time_tx(i, &m));
+                v
+            }
             Err(b) => vec![(Rule::MpmFormat, format!("module {i}: Management Port Message {h:016x}: {b:?}"))],
         };
         for (r, m) in found {
             self.report(r, m);
+        }
+    }
+
+    /// The bits of a register of module `i` that the hardware drives and the checker predicts from what it saw on the pins: (mask, value, bits to leave unjudged). Only while the module is
+    /// in ACTIVE (a Link in training or in PM has no single answer here).
+    fn hw_bits(&self, i: usize, blk: u8, off: u32) -> (u32, u32, u32) {
+        let s = &self.s[i];
+        let fmt = s.fin.map_or(0, |f| u32::from(d2d::fmt_of(f)));
+        let lanes = match self.tx_code(i) {
+            lane::LM_ALL16 => self.g.n,
+            c => lane::std_map_lanes(c).map_or(self.g.n, |(_, n)| n),
+        };
+        let width = match lanes {
+            8 => 1u32,
+            16 => 2,
+            32 => 3,
+            64 => 4,
+            _ => 0,
+        };
+        match (blk, off) {
+            (0, 0x14) => {
+                let mask = 1 | 0xf << 7 | 0xf << 11 | 1 << 15 | 1 << 16 | 0xf << 22;
+                if s.st == S_ACTIVE && fmt != 0 {
+                    (mask, u32::from(fmt == 1) | width << 7 | u32::from(s.rate) << 11 | 1 << 15 | fmt << 22, 0)
+                } else {
+                    (0, 0, mask)
+                }
+            }
+            // (the Adapter Timeout encoding in bits 3:0 is the hardware's, not judged here)
+            (1, 0x2c) => {
+                if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0xf) } else { (0, 0, 1 << 13 | 0xf << 14 | 0xf) }
+            }
+            // Adapter Timeout (bit 0 of the Uncorrectable Error Status) is set by the hardware after a handshake that ran out of time: not judged
+            (1, 0x10) => (0, 0, 0x1),
+            // CRC Error Detected / Adapter LSM transition to Retrain depend on bit errors the checker does not see: not judged
+            (1, 0x1c) => {
+                if s.st == S_ACTIVE { (1 << 4, u32::from(s.rlt_ce) << 4, 0x3) } else { (0, 0, 0x13) }
+            }
+            // Runtime Link Testing Parity Log (9.5.3.10) and the Nak received bit of the Error and Link Testing Control register (9.5.3.9)
+            (1, 0x34) => if s.st == S_ACTIVE { (u32::MAX, s.rlt_log as u32, 0) } else { (0, 0, u32::MAX) },
+            (1, 0x38) => if s.st == S_ACTIVE { (u32::MAX, (s.rlt_log >> 32) as u32, 0) } else { (0, 0, u32::MAX) },
+            (1, 0x30) => if s.st == S_ACTIVE { (1 << 9, u32::from(s.rlt_nak) << 9, 0) } else { (0, 0, 1 << 9) },
+            // 9.5.3.39 Clock, Track, Valid and Sideband Repair (Advanced Package): the result of the repair flow the checker followed (the sideband fields are not driven)
+            (1, 0x1134) if self.g.adv() => if s.st == S_ACTIVE && s.ck.run { (0xff_0fff, s.ck.reg() | self.sb_reg(i), 0) } else { (0, 0, 0xff_0fff) },
+            _ => (0, 0, 0),
         }
     }
 
@@ -965,7 +1643,17 @@ impl Checker {
         let (blk, off) = d2d::reg_target(cfg_op, raddr).unwrap_or((9, 0));
         if blk != 9 && st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
             let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
+            let flr_before = self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
+            if blk == 1 && off == 0x1c {
+                self.s[i].w1_ce |= wdata;
+            }
+            if blk == 1 && off == 0x30 {
+                self.s[i].w1_ctl |= wdata;
+            }
+            if blk == 2 && off == d2d::CI_ACM && flr_before == 0 && self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1 != 0 && self.s[i].st != S_TRAINERROR {
+                self.s[i].flr_t = Some(self.t);
+            }
             if blk == 2 && (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && self.s[i].shadow.read(2, off) & 1 == 0 {
                 self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
             }
@@ -997,9 +1685,30 @@ impl Checker {
         }
         let volatile = blk == 0 && (d2d::MBX_DATA_LOW..=d2d::MBX_STATUS).contains(&off) && (self.s[i].mbx_t >= rt || self.s[i].mbx.is_some() || self.s[i].mbx_tag.is_some()) || (blk == 2 && off == d2d::CI_TEST_STATUS);   // the Adapter Test Status is driven by the hardware
         if blk != 9 && !volatile && st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
-            let expect = self.s[i].shadow.read(blk, off);
+            let (hw_mask, hw_val, ignore) = self.hw_bits(i, blk, off);
+            let expect = (self.s[i].shadow.read(blk, off) & !hw_mask) | (hw_val & hw_mask);
             let got = d.unwrap_or(0) as u32;
-            let diff = got ^ expect;
+            let mut diff = (got ^ expect) & !ignore;
+            // Internal Error (a LinkError of the RDI sets it, a write of 1 clears it): the shadow has the events; a bit the hardware should have set that reads 0 is the hardware's (UC-RG5)
+            if blk == 1 && off == 0x10 && expect & !got & (1 << 2) != 0 {
+                self.report(Rule::RgHw, format!("module {i}: Internal Error of {off:#x} reads {got:08x}, a LinkError of the RDI was seen"));
+                diff &= !(1 << 2);
+            }
+            if diff & hw_mask != 0 {
+                // the Runtime Link Testing registers are UC-RL3, the others UC-RG5
+                let w1 = if off == 0x1c { self.s[i].w1_ce } else if off == 0x30 { self.s[i].w1_ctl } else { 0 };
+                let set_by_write = blk == 1 && w1 != 0 && diff & hw_mask & !(got & !expect & w1) == 0;
+                let w1_set = set_by_write;
+                let rule = if w1_set {
+                    Rule::RgW1c
+                } else if blk == 1 && matches!(off, 0x34 | 0x38 | 0x1c | 0x30) {
+                    Rule::RlLog
+                } else {
+                    Rule::RgHw
+                };
+                self.report(rule, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
+                diff &= !hw_mask;
+            }
             if diff != 0 {
                 match regs::dword(blk, off) {
                     None => self.report(Rule::RgUndef, format!("module {i}: read of the undefined dword {off:#x} returned {got:08x}")),
@@ -1052,17 +1761,44 @@ impl Checker {
         self.s[i].acm = m;
     }
 
+    /// The tick the checker stands at (125 ps ticks since its first `tick`).
+    pub fn now(&self) -> u64 {
+        self.t
+    }
+
     /// Test hook: arm the Per Lane ID window of module `i`.
     pub fn arm_id(&mut self, i: usize) {
         self.s[i].lfsr_armed_id = true;
         self.s[i].id = Win::default();
     }
 
+    /// The Advanced Package repair flow (UC-CR1 .. UC-CR7): module `i` sent `m`.
+    fn ck_msg(&mut self, i: usize, m: &'static Msg, info: u16) {
+        let j = 1 - i;
+        if m.is_resp() {
+            self.s[j].ck.resp(m.name, info);
+        } else {
+            self.s[j].ck.partner_applied(m.name, info);
+        }
+        if m.is_req() || m.name == "TRAINERROR Entry req" {
+            let found = self.s[i].ck.send(m.name, info);
+            for (r, text) in found {
+                self.report(r, format!("module {i}: {text}"));
+            }
+        }
+    }
+
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        self.rlt_msg(i, m);
+        self.ld_msg(i, m, t);
         self.comp_msg(i, m);
+        if self.g.adv() {
+            self.ck_msg(i, m, info);
+        }
         match m.name {
+            "SBINIT out of Reset" if self.g.adv() => self.oor_seen(i, info),
             "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,
             "MBINIT.PARAM configuration resp" => {
                 // 4.5.3.3.1.1: SFES is set in the response when the request had it and this module advertised it in its own request
@@ -1094,7 +1830,7 @@ impl Checker {
             }
         }
         if m.is_resp() {
-            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")));
+            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")) || (m.name == "LinkMgmt.Adapter0.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.Adapter0.Req.L")) || (o.m.name == "ParityFeature.Req" && matches!(m.name, "ParityFeature.Ack" | "ParityFeature.Nak")));
             match pos {
                 Some(p) => {
                     let o = self.s[j].out.remove(p);
@@ -1104,7 +1840,7 @@ impl Checker {
                 None => {
                     // a request abandoned at a state change may still be answered (4.5.3.4.12)
                     let limit = limu("timeout_ms", 8) * self.ms * 3 / 2;
-                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| msg_resp(n) == Some(m.name) && t - ta <= limit);
+                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| (msg_resp(n) == Some(m.name) || (*n == "ParityFeature.Req" && m.name == "ParityFeature.Nak")) && t - ta <= limit);
                     match ab {
                         Some(p) => {
                             self.s[j].abandoned.remove(p);
@@ -1145,6 +1881,11 @@ impl Checker {
                 self.cxl_fin = Some(data);
             }
             "AdvCap.Adapter" => {
+                if let Some(lc) = self.s[i].lc
+                    && data & (0x1f << 23) & !(u64::from(lc >> 13 & 0x1f) << 23) != 0
+                {
+                    self.report(Rule::RgLink, format!("module {i}: {{AdvCap.Adapter}} {data:x} advertises a flit format whose enable bit of the Link Control register ({lc:08x}) is clear"));
+                }
                 self.s[i].adv = Some(data);
                 self.s[i].adv_t = t;
                 let cxl_caps = data & (d2d::ADV_CXL256 | d2d::ADV_68B) != 0 && data & (d2d::ADV_STREAM | d2d::ADV_PCIE) == 0;
@@ -1154,6 +1895,11 @@ impl Checker {
                 }
                 if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
                     let f = d2d::resolve(a0, a1);
+                    if d2d::fmt_of(f) == 0 && f & (d2d::ADV_CXL256 | d2d::ADV_68B) == 0 {
+                        // 3.2.1.2, 9.5.3.2: no valid protocol or Flit Format: the parameter exchange does not complete and times out (UC-AD19)
+                        self.s[0].nf_t = Some(t);
+                        self.s[1].nf_t = Some(t);
+                    }
                     if f & d2d::ADV_STREAM != 0 {
                         // Streaming: no FinCap is exchanged, the format follows from the two AdvCaps (Table 3-10)
                         self.s[0].fin = Some(f);
@@ -1220,13 +1966,13 @@ impl Checker {
                 self.s[i].clk_edges = 0;
             }
             "MBINIT.REPAIRVAL init req" => self.s[i].val_frames = 0,
-            "MBINIT.REPAIRCLK result req" => {
+            "MBINIT.REPAIRCLK result req" if !self.g.adv() => {
                 let n = self.s[i].clk_bursts;
                 if n != lim_ui("iter", 128) {
                     self.report(Rule::TrClock, format!("module {i}: {n} clock repair iterations"));
                 }
             }
-            "MBINIT.REPAIRVAL result req" => {
+            "MBINIT.REPAIRVAL result req" if !self.g.adv() => {
                 let n = self.s[i].val_frames;
                 if n != lim_ui("iter", 128) {
                     self.report(Rule::TrValid, format!("module {i}: {n} VALTRAIN iterations"));
@@ -1241,7 +1987,36 @@ impl Checker {
                         bad.push(a);
                     }
                 }
+                if m.name == "MBINIT.REPAIRMB Apply repair req" {
+                    // 4.5.3.3.6 (REPAIRMB step 4): the repair names the Transmitter lanes whose Receiver lanes failed, the lower of a group in TRD_P[0] / [2], the upper in TRD_P[1] / [3]
+                    let n = self.g.n;
+                    let rev = self.s[i].orient.unwrap_or(false);
+                    let failed: Vec<usize> = (0..n).filter(|q| self.s[i].res_fail.is_some_and(|f| f >> q & 1 != 0)).map(|q| if rev { n - 1 - q } else { q }).collect();
+                    let repairable = (0..n / 32).all(|gi| failed.iter().filter(|&&x| x / 32 == gi).count() <= 2);
+                    let mut want = failed;
+                    want.sort_unstable();
+                    let mut got = bad.clone();
+                    got.sort_unstable();
+                    if self.g.adv() && repairable && self.s[i].res_fail.is_some() && want != got {
+                        self.report(Rule::LnApply, format!("module {i}: {{MBINIT.REPAIRMB Apply repair req}} names Transmitter lanes {got:?}, the failed Receiver lanes of the partner's results are {want:?}"));
+                    }
+                    self.s[i].rmb_apply = Some(self.s[i].rmb_ids);
+                }
                 self.s[i].bad = bad;
+                if self.g.adv() {
+                    // the lanes of the data tests and of ACTIVE follow the repair from now on (a late repair of MBTRAIN.REPAIR has no Per Lane ID window to learn it from)
+                    let mut map = LaneMap::new(self.g);
+                    map.reversed = self.s[i].orient.unwrap_or(false);
+                    map.bad = self.s[i].bad.clone();
+                    let tl = map.tx_logical();
+                    self.s[i].map_logical = tl;
+                }
+            }
+            "MBINIT.REPAIRMB end req" => {
+                // step 6: an applied repair is checked by repeating the test (a new Per Lane ID window) before the substate ends
+                if self.s[i].rmb_apply.take().is_some_and(|c| c == self.s[i].rmb_ids) {
+                    self.report(Rule::LnRetest, format!("module {i}: {{MBINIT.REPAIRMB end req}} after an Apply repair without a repeated test"));
+                }
             }
             "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => {
                 self.s[i].code = (info & 7) as u8;
@@ -1262,6 +2037,10 @@ impl Checker {
         match req.name {
             "MBINIT.PARAM configuration req" => self.s[i].resp_rate = Some(((data & 0xf) as u8, data >> 9 & 1 != 0)),
             "MBTRAIN.SPEEDIDLE done req" => self.s[j].rate = self.neg_rate,
+            "Tx Init D to C results req" if self.s[j].st == S_MBINIT_REPAIRMB && self.g.adv() => {
+                let n = self.g.n;
+                self.s[j].res_fail = Some(!data & if n >= 64 { u64::MAX } else { (1u64 << n) - 1 });
+            }
             "LFSR_clear_error req" => {
                 let sj = self.s[j].st;
                 if sj == S_MBINIT_REPAIRMB {
@@ -1294,7 +2073,10 @@ impl Checker {
 
     // ---- mainband -------------------------------------------------------------------------------------------------------------------
 
-    fn mainband(&mut self, i: usize, d: &Dir) {
+    fn mainband(&mut self, i: usize, d_phys: &Dir) {
+        // the pins as the logical lanes of the repaired Transmitter (4.3.4, 4.3.7)
+        let dl = self.s[i].ck.unmap_dir(d_phys);
+        let d = &dl;
         let t = self.t;
         let g = self.g;
         let u = self.ui_ticks(i);
@@ -1316,13 +2098,30 @@ impl Checker {
                 vs.push((Rule::PnTri, format!("module {i}: mainband Transmitter driven in {}", state_name(st))));
             }
         }
-        if track_low_state(st) && age > 8 && d.trk != Level::Lo {
+        if track_low_state(st) && st != S_ACTIVE && age > 8 && d.trk != Level::Lo {
             vs.push((Rule::PnTrack, format!("module {i}: track {:?} in {}", d.trk, state_name(st))));
         }
-        let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
+        if st == S_ACTIVE && age > 8 {
+            // Runtime Recalibration (4.6): the pattern while an iteration runs, else the level the iterations alternate to (low until the first one)
+            let s = &self.s[i];
+            if s.rc {
+                if s.rc_stop.is_none_or(|ts| t + 4 < ts) && t > s.rc_t + RC_GRACE_TICKS && d.trk.known() && d.ckp.known() && d.trk != d.ckp {
+                    vs.push((Rule::RecalTrack, format!("module {i}: Track {:?} while the forwarded clock is {:?} during a Runtime Recalibration iteration", d.trk, d.ckp)));
+                }
+            } else if t > s.rc_t + 8 {
+                let want = if s.rc_served % 2 == 1 { Level::Hi } else { Level::Lo };
+                if d.trk != want {
+                    let r = if s.rc_served == 0 { Rule::PnTrack } else { Rule::RecalIdle };
+                    vs.push((r, format!("module {i}: Track {:?} in ACTIVE after {} iterations, expected {:?}", d.trk, s.rc_served, want)));
+                }
+            }
+        }
+        // an Advanced Package module sends the clock repair pattern on one pin at a time (UC-CR1 judges it): no forwarded clock edges to follow
+        let adv_rounds = g.adv() && st == S_MBINIT_REPAIRCLK;
+        let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev && !adv_rounds;
         // the falling edge of a restart from a clock parked high is the start of the differential-low preamble, not a sampling edge
         let edge = raw_edge && !(self.s[i].gated && self.s[i].ckp_prev == Level::Hi && d.ckp == Level::Lo && !clock_pattern_state_of(st));
-        let clock_pattern_state = st == S_MBINIT_REPAIRCLK;
+        let clock_pattern_state = st == S_MBINIT_REPAIRCLK && !adv_rounds;
         let diff_low = d.ckp == Level::Lo && d.ckn == Level::Hi;
         {
             let s = &mut self.s[i];
@@ -1355,7 +2154,7 @@ impl Checker {
         }
         // gating event: the clock stopped
         let quiet_now = t - self.s[i].last_edge;
-        if !self.s[i].gated && quiet_now == 4 * u && self.s[i].last_edge > 0 {
+        if !adv_rounds && !self.s[i].gated && quiet_now == 4 * u && self.s[i].last_edge > 0 {
             self.s[i].gated = true;
             let parked = d.ckp.is_hi();
             if clock_pattern_state {
@@ -1398,6 +2197,12 @@ impl Checker {
         for (r, m) in vs {
             self.report(r, m);
         }
+        let add = std::mem::take(&mut self.s[i].rlt_log_pending);
+        if add != 0 {
+            // module `i` sent a parity byte that is not the parity of its data: its partner's Receiver logs it (UC-RL3)
+            self.s[1 - i].rlt_log |= add;
+            self.s[1 - i].rlt_ce = true;
+        }
         self.s[i].ckp_prev = d.ckp;
     }
 
@@ -1438,7 +2243,7 @@ impl Checker {
                     fpos_start = true;
                 } else {
                     s.edges_after_frame += 1;
-                    if !cont && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
+                    if !cont && !s.rc && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
                         vs.push((Rule::MbStrobe, format!("module {i}: clock keeps toggling {} UI after the last frame in strobe mode", s.edges_after_frame)));
                     }
                 }
@@ -1518,9 +2323,32 @@ impl Checker {
             if !s.lf.on {
                 s.lf = Win { on: true, uis: 0, cur: Vec::new(), first: Vec::new(), zlane: vec![false; n], bad_iter: false };
             }
+            if s.lf.uis == 0 {
+                // the functional set at the start of the window: a Standard Package Transmitter that took a width degrade (in MBINIT.REPAIRMB or in MBTRAIN.REPAIR, so also one
+                // that no Per Lane ID window followed) keeps the lanes outside it tri-stated (UCIe 4.0 4.3.7, 4.5.3.3.6, Table 4-9); `tri_exp[p]` = lane p must stay tri-stated
+                if !g.adv() && tcode != lane::LM_ALL16 {
+                    let mut m = LaneMap::new(g);
+                    m.reversed = s.orient.unwrap_or(false);
+                    let func: Vec<usize> = lane::std_map_lanes(tcode).map(|(f, c)| (f..f + c).filter(|l| *l < g.n).collect()).unwrap_or_else(|| (0..g.n).collect());
+                    let tl = m.tx_logical();
+                    for p in 0..n {
+                        let off = !tl[p].is_some_and(|l| func.contains(&l));
+                        s.tri_exp[p] = off;
+                        if off {
+                            s.map_logical[p] = None;
+                        }
+                    }
+                } else {
+                    s.tri_exp = vec![false; n];
+                }
+            }
             let tl: Vec<Option<usize>> = s.map_logical.clone();
             for p in 0..n {
                 let b = d.data.bit(p);
+                if s.tri_exp[p] && b != Level::Z {
+                    vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in an LFSR pattern test", tcode)));
+                    s.tri_exp[p] = false;
+                }
                 let Some(l) = tl[p] else { continue };
                 if !b.known() {
                     continue;
@@ -1544,7 +2372,13 @@ impl Checker {
                 s.act_byte = vec![0; n];
             }
             for p in 0..n {
-                let Some(l) = s.map_logical[p] else { continue };
+                let Some(l) = s.map_logical[p] else {
+                    if s.tri_exp[p] && d.data.bit(p) != Level::Z {
+                        vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in ACTIVE", tcode)));
+                        s.tri_exp[p] = false;
+                    }
+                    continue;
+                };
                 let b = d.data.bit(p);
                 if !b.known() {
                     continue;
@@ -1555,7 +2389,9 @@ impl Checker {
                 }
             }
             if kpos == 7 {
-                let chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
+                let mut chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
+                // Runtime Link Testing (3.9): when the Transmitter inserts parity the checker takes the parity chunks out of the stream and judges them (UC-RL1)
+                rlt_filter(s, i, &mut chunk, vs);
                 let fmt = d2d::fmt_of(s.fin.unwrap_or(d2d::FIN_STD_END));
                 match fmt {
                     1 => {
@@ -1612,11 +2448,18 @@ impl Checker {
                     self.s[i].pay_since_pds = false;
                     let (b0, b1) = (hdr[0], hdr[1]);
                     let seq = (b0 & 0xf) << 4 | (b1 & 0xf);
-                    if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
-                        self.report(Rule::PdsHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x}"));
-                    }
-                    if b1 & 0x30 != 0 || seq != fmt2::pds_seq_field(next_new) {
-                        self.report(Rule::PdsSeq, format!("module {i}: PDS sequence field {seq:02x}, expected {:02x}", fmt2::pds_seq_field(next_new)));
+                    if self.nr(i) {
+                        // Table 3-2: a PDS Flit Header without Retry drives byte 0 bit 4 and byte 1 bit 7; the other bits are reserved
+                        if b0 & 0xf != 0 || b1 & 0x7f != 0 {
+                            self.report(Rule::NrHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x} without Retry"));
+                        }
+                    } else {
+                        if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
+                            self.report(Rule::PdsHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x}"));
+                        }
+                        if b1 & 0x30 != 0 || seq != fmt2::pds_seq_field(next_new) {
+                            self.report(Rule::PdsSeq, format!("module {i}: PDS sequence field {seq:02x}, expected {:02x}", fmt2::pds_seq_field(next_new)));
+                        }
                     }
                     match body {
                         PdsBody::Short => self.report(Rule::PdsLen, format!("module {i}: data resumes inside the PDS token")),
@@ -1638,18 +2481,38 @@ impl Checker {
         }
     }
 
+    /// Retry was not negotiated for a flit format (2 .. 6): the flits have the headers of Tables 3-2 / 3-4 and the sequence numbers are implicit.
+    fn nr(&self, i: usize) -> bool {
+        self.caps(i).is_some_and(|c| {
+            let f = d2d::fmt_of(c);
+            f >= 2 && c & d2d::ADV_RETRY == 0
+        })
+    }
+
+    /// The implicit sequence number of the next new protocol flit of module `i` (the count of its protocol flits so far, wrapping 255 -> 1).
+    fn next_new(&self, i: usize) -> u8 {
+        if self.s[i].last_new == 0 { 1 } else { d2d::next_seq(self.s[i].last_new) }
+    }
+
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
         let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
         let cxl = self.is_cxl(i);
         let mg_on = self.mgmt_main(i);
         let lay = self.caps(i).and_then(|c| flit256::layout(d2d::fmt_of(c), Class::Stream)).unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
         let (b0, b1) = lay.header(f);
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let mut h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if self.nr(i) {
+            // Table 3-4: byte 0 bits 3:0 and byte 1 bits 5:0 are reserved (no Ack / Nak and sequence number fields)
+            if b0 & 0xf != 0 || b1 & 0x3f != 0 {
+                self.report(Rule::NrHdr, format!("module {i}: Format {} flit header {b0:02x}{b1:02x} without Retry", lay.fmt));
+            }
+            (h.an, h.seq) = (d2d::AN_EXPLICIT, if h.is_nop() { 0 } else { self.next_new(i) });
+        }
         // CXL.io flits have the DLP bytes (Figures 3-18, 3-20, 3-23): the class of the flit follows from its protocol identifier
         let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
         // Management flits (flit type 10b) have their own layout with the CRD bytes
         let lay = if mg_on && h.ftype == d2d::FT_MGMT { flit256::layout(lay.fmt, Class::Mgmt).unwrap_or(lay) } else { lay };
-        if !lay.crc_ok(f) && !self.ri_ok(i) {
+        if !lay.crc_ok(f) && !self.ri_ok(i) && !std::mem::take(&mut self.s[i].line_flit) {
             self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
         if cxl && !h.is_nop() && h.an == d2d::AN_EXPLICIT && h.ftype == d2d::FT_PAYLOAD {
@@ -1685,7 +2548,11 @@ impl Checker {
 
     /// Test hook: a write of the harness to a register of the Test/Compliance Register Block of module `i` (nothing the checker could see on the sideband).
     pub fn local_write(&mut self, i: usize, off: u32, val: u32) {
+        let flr_before = self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1;
         self.s[i].shadow.write(2, off, val, 0xf);
+        if off == d2d::CI_ACM && flr_before == 0 && val >> 2 & 1 != 0 && self.s[i].st != S_TRAINERROR {
+            self.s[i].flr_t = Some(self.t);
+        }
         if (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && val & 1 == 0 {
             self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
         }
@@ -1860,14 +2727,23 @@ impl Checker {
 
     /// A 68B flit of module `i`; `off` is the stream offset (bytes since the last 256B boundary) at which it started.
     fn flit2(&mut self, i: usize, f: &[u8; F2_FLIT], off: usize) {
-        if !fmt2::crc_ok2(f) {
+        if !fmt2::crc_ok2(f) && !std::mem::take(&mut self.s[i].line_flit) {
             self.report(Rule::AdCrc2, format!("module {i}: 68B flit CRC"));
         }
         let (b0, b1) = (f[0], f[1]);
-        if b1 >> 6 != 0 || (b1 >> 4) & 3 == 3 {
+        let nr = self.nr(i);
+        if nr {
+            // Table 3-2: byte 0 bits 3:0 and byte 1 bits 6:0 are reserved, byte 1 bit 7 = 0 for a regular flit header
+            if b0 & 0xf != 0 || b1 != 0 {
+                self.report(Rule::NrHdr, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x} without Retry"));
+            }
+        } else if b1 >> 6 != 0 || (b1 >> 4) & 3 == 3 {
             self.report(Rule::AdHdr2, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x}"));
         }
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let mut h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if nr {
+            (h.an, h.seq) = (d2d::AN_EXPLICIT, if h.is_nop() { 0 } else { self.next_new(i) });
+        }
         self.stack_route(i, h, &f[2..66]);
         let zero = f[2..66].iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, Some(off));
@@ -2060,6 +2936,9 @@ impl Checker {
         let st = self.s[i].st;
         if self.s[i].id.on && (st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB) {
             self.id_windows += 1;
+            if st == S_MBINIT_REPAIRMB {
+                self.s[i].rmb_ids += 1;
+            }
             let w = self.s[i].id.clone();
             self.s[i].id.on = false;
             self.s[i].lfsr_armed_id = false;

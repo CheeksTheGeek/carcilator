@@ -26,7 +26,7 @@ SC = dict(STATES)
 
 # post actions: what the sender does after the response to the request arrives
 POST = ['NONE', 'CLK_PAT', 'VAL_PAT', 'ID_PAT', 'LFSR_PAT', 'PARAM', 'CLK_CHECK', 'VAL_CHECK', 'REV_DECIDE', 'RMB_RESULT', 'RMB_DECIDE', 'DEGRADE', 'SPEED',
-        'LS_RESULT', 'LS_DECIDE', 'APPLY_DONE', 'EXIT_REPAIR', 'RESULT']
+        'LS_RESULT', 'LS_DECIDE', 'APPLY_DONE', 'EXIT_REPAIR', 'RESULT', 'CLK_APPLY', 'CLK_CHK_PAT', 'CLK_CHK_RES', 'VAL_APPLY']
 PC = {n: i for i, n in enumerate(POST)}
 
 
@@ -42,10 +42,15 @@ def d2c(state, post_after_clear, post_after_results, post_after_end='NONE', poin
 PROG = []
 PROG += [('MBINIT_PARAM', 'MBINIT.PARAM configuration req', 'PARAM', None), ('MBINIT_PARAM', 'MBINIT.PARAM SBFE req', 'NONE', 'SBFE')]
 PROG += [('MBINIT_CAL', 'MBINIT.CAL Done req', 'NONE', None)]
-PROG += [('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK init req', 'CLK_PAT', None), ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK result req', 'CLK_CHECK', None),
-         ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK done req', 'NONE', None)]
-PROG += [('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL init req', 'VAL_PAT', None), ('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL result req', 'VAL_CHECK', None),
-         ('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL done req', 'NONE', None)]
+# Standard Package: init, result, done. Advanced Package (4.5.3.3.3, 4.5.3.3.4): the init / result pair is repeated for every pattern round (labels CLK_INIT, VAL_INIT), then
+# apply repair, the check repair rounds (CLK_CHK) and done.
+PROG += [('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK init req', 'CLK_PAT', 'CLK_INIT'), ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK result req', 'CLK_CHECK', None),
+         ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK apply repair req', 'CLK_APPLY', 'CLK_APPLY'),
+         ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK check repair init req', 'CLK_CHK_PAT', 'CLK_CHK'), ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK check results req', 'CLK_CHK_RES', None),
+         ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK done req', 'NONE', 'CLK_DONE')]
+PROG += [('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL init req', 'VAL_PAT', 'VAL_INIT'), ('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL result req', 'VAL_CHECK', None),
+         ('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL apply repair req', 'VAL_APPLY', 'VAL_APPLY'),
+         ('MBINIT_REPAIRVAL', 'MBINIT.REPAIRVAL done req', 'NONE', 'VAL_DONE')]
 PROG += [('MBINIT_REVERSALMB', 'MBINIT.REVERSALMB init req', 'NONE', None), ('MBINIT_REVERSALMB', 'MBINIT.REVERSALMB clear error req', 'ID_PAT', 'REV_TEST'),
          ('MBINIT_REVERSALMB', 'MBINIT.REVERSALMB result req', 'REV_DECIDE', None), ('MBINIT_REVERSALMB', 'MBINIT.REVERSALMB done req', 'NONE', 'REV_DONE')]
 PROG += [('MBINIT_REPAIRMB', 'MBINIT.REPAIRMB start req', 'NONE', None)]

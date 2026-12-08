@@ -86,5 +86,14 @@ pub fn render() -> String {
             s.push_str(&format!("| {id} | {rev} | {what} |\n"));
         }
     }
+    s.push_str(MODEL_ROUNDS);
     s
 }
+
+/// The history of this model library (not of the standards): what each round added or corrected. Rule ids are stable across rounds.
+const MODEL_ROUNDS: &str = "\n## Model rounds (this library)\n\n\
+| Round | Added or corrected |\n|-------|--------------------|\n\
+| 1 | the port, gate control list, credit-based shaper, VLAN tables, PSFP, preemption, gPTP, BMCA, Bridge Port composition and Talker models and checkers with every rule; end-to-end `tb_port` (gcl, prio, cbs, cbsgate) and `tb_gptp` (gptp, gptpfar); a model bug fixed: a configuration that has not taken effect is overwritten by the next ConfigChange, and STAGE_WAIT, once entered, persists (G10) |\n\
+| 2 | end-to-end for PSFP + bridge port ingress (`psfp`: F1 .. F8, BR1, BR2), the Talker (`talker`: E1 .. E4), frame preemption (`pre`: P1 .. P5), the BMCA with Announce exchange and A17 (`bmca`), run-time reconfiguration with the literal Figures 8-19 .. 8-21 reference (`reconf`: G10); model bugs fixed: P4 ignored the wait behind a preemptable fragment (`express_busy_until`), P3 lead for frames ready just before a hold (`hold_advance` + latency); `decide_with` / `check_*_with` compare the DUT-observed vectors in the BMCA; `tsn::monitor` (decision, choice_cmp, Reassembler) shared by the Carcilator monitors; generated 8 x 20 seed variants (`tools/tsn/gen_seeds.py`) |\n\
+| 3 | A8 / A18 lower-mean edge and ninety percent fraction test (killed four mutation survivors); all 11 end-to-end configurations, 73 runs, every one matches |\n\
+| 4 | source mutation of `bridge`, `monitor`, `bmca`, `preempt`, `sched` (see `mutation-results/round4-source-mutation.md`), documentation of the known limitations |\n";

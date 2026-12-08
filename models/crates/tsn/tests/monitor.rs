@@ -164,3 +164,73 @@ fn a_continuation_without_a_frame_is_a_fragment_and_a_new_frame_replaces_an_inte
     assert!(matches!(r.mpacket(&h0, &q), Pkt::Fragment), "a new frame starts before the interrupted one completed");
     assert!(matches!(r.mpacket(&h1, &q), Pkt::Frame { .. }));
 }
+
+#[test]
+fn a_final_mpacket_of_exactly_the_four_fcs_octets_completes_the_frame_and_one_of_three_octets_does_not() {
+    // the preemptable frame is cut four octets before its end: the continuation carries the FCS alone (n = 4, the smallest body that can complete a frame)
+    let q = enq(&[]);
+    let mut r = Reassembler::new(0);
+    let (f0, f1) = fragments(20_000, 200_000, 0, 7, 0, 100, 96);
+    assert_eq!(f1.body.len(), 4);
+    assert!(matches!(r.mpacket(&f0, &q), Pkt::Fragment));
+    assert!(matches!(r.mpacket(&f1, &q), Pkt::Frame { .. }), "n = 4 completes the frame");
+    // an mPacket body of three octets cannot hold an FCS: it is a fragment (and must not underflow the split)
+    let mut r = Reassembler::new(0);
+    let (f0, _) = fragments(20_000, 200_000, 0, 7, 0, 100, 60);
+    assert!(matches!(r.mpacket(&f0, &q), Pkt::Fragment));
+    let short = wire(200_000, SMD_C[0], FRAG[0], vec![1, 2, 3]);
+    assert!(matches!(r.mpacket(&short, &q), Pkt::Fragment));
+}
+
+#[test]
+fn the_reassembled_wire_frame_has_a_standard_preamble_and_an_unknown_id_has_availability_zero() {
+    let q = enq(&[]);
+    let mut r = Reassembler::new(0);
+    let o = sched::frame_octets(0, 9, 2, 100);
+    let Pkt::Frame { tx, wire: w, .. } = r.mpacket(&wire(5_000, 0x55, SMD_S[0], o), &q) else { panic!("frame") };
+    assert_eq!(w.pre, vec![0x55; 7], "seven preamble octets of 0x55");
+    assert_eq!(w.sfd, 0xD5);
+    assert!(!w.err);
+    assert_eq!(tx.available, 0, "a frame id that was never queued");
+    assert_eq!(tx.express_busy_until, 0);
+}
+
+#[test]
+fn pending_is_true_while_either_the_frame_or_the_merge_judge_is_interrupted() {
+    let q = enq(&[]);
+    let mut r = Reassembler::new(0);
+    let (f0, _) = fragments(20_000, 200_000, 0, 7, 0, 100, 60);
+    assert!(!r.pending());
+    let _ = r.mpacket(&f0, &q);
+    assert!(r.pending());
+    // a frame that arrives whole with a bad FCS stays open in the Reassembler (cur) while the merge judge sees an mPacket too: record the pair
+    let mut r = Reassembler::new(0);
+    let mut o = sched::frame_octets(0, 8, 0, 100);
+    let n = o.len();
+    o[n - 1] ^= 0xFF;
+    let _ = r.mpacket(&wire(1_000, 0x55, SMD_S[0], o), &q);
+    assert_eq!(r.pending(), r.merge.pending(), "badfcs: the two views of an interrupted frame agree");
+    let mut r = Reassembler::new(0);
+    let o = sched::frame_octets(0, 8, 0, 100);
+    let _ = r.mpacket(&wire(1_000, 0x55, SMD_S[0], o), &q);
+    assert_eq!(r.pending(), r.merge.pending(), "whole: the two views of an interrupted frame agree");
+    let mut r = Reassembler::new(0);
+    let (_, f1) = fragments(20_000, 200_000, 0, 7, 0, 100, 60);
+    let _ = r.mpacket(&f1, &q);
+    assert_eq!(r.pending(), r.merge.pending(), "orphan: the two views of an interrupted frame agree");
+    let mut r = Reassembler::new(0);
+    let (mut f0, f1) = fragments(20_000, 200_000, 0, 7, 0, 100, 60);
+    let n = f0.body.len();
+    f0.body[n - 1] ^= 0xFF;
+    let _ = r.mpacket(&f0, &q);
+    assert_eq!(r.pending(), r.merge.pending(), "badmcrc1: the two views of an interrupted frame agree");
+    let _ = r.mpacket(&f1, &q);
+    assert_eq!(r.pending(), r.merge.pending(), "badmcrc2: the two views of an interrupted frame agree");
+    let mut r = Reassembler::new(0);
+    let (f0, mut f1) = fragments(20_000, 200_000, 0, 7, 0, 100, 60);
+    let _ = r.mpacket(&f0, &q);
+    let n = f1.body.len();
+    f1.body[n - 1] ^= 0xFF;
+    let _ = r.mpacket(&f1, &q);
+    assert_eq!(r.pending(), r.merge.pending(), "badfcs2: the two views of an interrupted frame agree");
+}

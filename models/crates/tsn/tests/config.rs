@@ -164,4 +164,77 @@ fn the_pin_rule_reports() {
     let mut l: Log<tsn::rules::PinRule> = Log::default();
     l.report(tsn::rules::PinRule::Unknown, 5, "x".into());
     assert_eq!(l.ids(), vec!["TSN-U1"]);
+    // negative: no report without an unknown pin value (U1 has no numeric limit)
+    let l: Log<tsn::rules::PinRule> = Log::default();
+    assert!(l.ids().is_empty());
+}
+
+/// One table of the three required cases of every configuration rule, so that a rule that lost one of them fails here: neg = grossly wrong, limit = the legal extreme (no report),
+/// exact = one unit beyond (a picosecond, a list entry, a b/s). Clauses: G6 .. G9 8.6.9.4 / 12.29 and Qcw-2023 YANG, C2 .. C6 8.6.8.2 / 34.3 / Annex L.
+#[test]
+fn every_configuration_rule_has_its_negative_limit_and_exact_case() {
+    let op = |ps: u64| GateOp { kind: tsn::gcl::OpKind::SetGateStates, states: 0xFF, interval: ps };
+    let g8 = |ps: u64| {
+        let mut log: Log<GclRule> = Log::default();
+        GateList::new(0, 100_000_000, vec![op(ps)]).check(&GclCaps { list_max: 4, interval_max: 5_000_000, tick: 1 }, &mut log);
+        log.ids()
+    };
+    let big = |c: &mut CbsPortCfg, v: u64| {
+        c.delta_pct[7] = 500;
+        c.delta_pct[6] = 500;
+        c.idle[7] = Some(v);
+        c.idle[6] = Some(0);
+    };
+    let c6 = |open: u64| {
+        let mut c = CbsPortCfg { rate_bps: 1_000_000_000, idle: [None; 8], max_frame_bits: [0; 8], max_interf_bits: [0; 8], delta_pct: [0; 8], lock: [false; 8], send_slope: [None; 8] };
+        c.idle[7] = Some(500_000_000);
+        let mut log: Log<CbsRule> = Log::default();
+        c.check_gated(7, 1_000_000, open, &mut log);
+        log.ids()
+    };
+    let only7 = |c: &mut CbsPortCfg| {
+        c.idle = [None; 8];
+        c.idle[7] = Some(1);
+    };
+    let cases: Vec<(&str, &str, Vec<&'static str>)> = vec![
+        ("TSN-G6", "neg", gl(0, vec![op(6_400)])),
+        ("TSN-G6", "limit", gl(6_400, vec![op(6_400)])),
+        ("TSN-G6", "exact", gl(6_399, vec![op(6_400)])),
+        ("TSN-G7", "neg", gl(100_000, vec![op(6_400); 40])),
+        ("TSN-G7", "limit", gl(100_000, vec![op(6_400); 4])),
+        ("TSN-G7", "exact", gl(100_000, vec![op(6_400); 5])),
+        ("TSN-G8", "neg", g8(50_000_000)),
+        ("TSN-G8", "limit", g8(5_000_000)),
+        ("TSN-G8", "exact", g8(5_000_001)),
+        ("TSN-G9", "neg", gl(100_000, vec![op(3_200)])),
+        ("TSN-G9", "limit", gl(100_000, vec![op(12_800)])),
+        ("TSN-G9", "exact", gl(100_000, vec![op(6_401)])),
+        ("TSN-C2", "neg", cc(|c| big(c, 4_000_000_000))),
+        ("TSN-C2", "limit", cc(|c| big(c, 1_000_000_000))),
+        ("TSN-C2", "exact", cc(|c| big(c, 1_000_000_001))),
+        ("TSN-C3", "neg", cc(|c| c.send_slope[7] = Some(500_000_000))),
+        ("TSN-C3", "limit", cc(|c| c.send_slope[7] = Some(-500_000_000))),
+        ("TSN-C3", "exact", cc(|c| c.send_slope[7] = Some(-499_999_999))),
+        ("TSN-C4", "neg", cc(|c| c.idle = [Some(1); 8])),
+        ("TSN-C4", "limit", cc(only7)),
+        ("TSN-C4", "exact", cc(|c| c.idle[3] = Some(1))),
+        ("TSN-C5", "neg", cc(|c| c.idle[7] = Some(900_000_000))),
+        ("TSN-C5", "limit", cc(|c| c.idle[7] = Some(500_000_000))),
+        ("TSN-C5", "exact", cc(|c| c.idle[7] = Some(500_000_001))),
+        ("TSN-C6", "neg", c6(0)),
+        ("TSN-C6", "limit", c6(500_000)),
+        ("TSN-C6", "exact", c6(499_999)),
+    ];
+    for (rule, kind, got) in &cases {
+        let want: Vec<&str> = if *kind == "limit" { vec![] } else { vec![*rule] };
+        assert_eq!(got, &want, "{rule} {kind}");
+    }
+    let cfg = ["TSN-G6", "TSN-G7", "TSN-G8", "TSN-G9", "TSN-C2", "TSN-C3", "TSN-C4", "TSN-C5", "TSN-C6"];
+    let known: Vec<&str> = GclRule::ALL.iter().map(|r| r.id()).chain(CbsRule::ALL.iter().map(|r| r.id())).collect();
+    for r in cfg {
+        assert!(known.contains(&r), "{r} is not in the catalogue");
+        for kind in ["neg", "limit", "exact"] {
+            assert_eq!(cases.iter().filter(|c| c.0 == r && c.1 == kind).count(), 1, "{r} {kind}");
+        }
+    }
 }

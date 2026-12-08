@@ -48,28 +48,29 @@ earlier and is attributed to that instant. The PTP time of the end-to-end runs i
 ## Test, end-to-end and fault evidence
 
 `tools/tsn/test.sh` (cargo test, clippy -D warnings for both crates, generator check). Every rule has a negative, an at-limit and an exact (one unit beyond: ps, octet, ppt) test in `crates/tsn/tests/*.rs`;
-`tests/port.rs` and `tests/gptp.rs` have `coverage` tests that fail when a rule lacks one of the three. `tests/gcl.rs` compares the closed form with a literal tick execution of Figures 8-19 .. 8-21 on 200 random schedules
-including reconfiguration (this found and fixed a model bug: a configuration that has not taken effect is overwritten by the next ConfigChange, and STAGE_WAIT, once entered, persists).
+the `coverage` tests of `tests/port.rs`, `gptp.rs`, `bmca.rs`, `bridge.rs`, `preempt.rs`, `psfp.rs` fail when a rule lacks one of the three, and `docs/ref/tsn/rule-coverage.md` lists, per rule, where each of the three is (including the
+configuration, VLAN and pin rules). `tests/gcl.rs` compares the closed form with a literal tick execution of Figures 8-19 .. 8-21 on 200 random schedules including reconfiguration (this found and fixed a model bug: a configuration
+that has not taken effect is overwritten by the next ConfigChange, and STAGE_WAIT, once entered, persists).
 
-End-to-end under Carcilator (`tools/tsn/run_all.sh`): `tb_port` (reference port: queues, strict priority, CBS, gates from `tsn_gcl.sv`, XGMII) judged by `TsnPortMon`; `tb_gptp` (two reference gPTP ports with a link delay,
-a 37 ppm peer clock error, Pdelay and Sync) judged by `TsnGptpMon`. Each fault run must end with exactly its own rule id on the single `TSN RULES` line:
+End-to-end under Carcilator (`tools/tsn/run_all.sh`, 11 configurations, 73 runs; reference in `rtl/tsn_ref`, monitors in `crates/tsn-carc`). The port benches `tb_port` (reference port `tsn_port.sv`: ingress stage, queues, strict priority,
+CBS, gates from `tsn_gcl.sv`, XGMII, mPackets) are judged by `TsnPortMon`; the gPTP benches `tb_gptp` (two reference ports, link delay, a peer clock error, Pdelay, Sync, Announce) by `TsnGptpMon`. Each fault run must end with exactly its
+own rule id on the single `TSN RULES` line (a timeout or watchdog is never a pass):
 
-| Fault | Rule | Fault | Rule |
+| Config | Scenario (`tools/tsn/sched.txt` index / bench parameter) | Clean | Faults -> rule |
 |---|---|---|---|
-| gcl 1 | TSN-G1 | gptp 20 | TSN-A1 |
-| gcl 2 | TSN-G2 | gptp 21 | TSN-A2 |
-| gcl 3 | TSN-G3 | gptp 22 | TSN-A3 |
-| gcl 4 | TSN-G4 | gptp 23 | TSN-A4 |
-| gcl 5 | TSN-G5 | gptp 24 | TSN-A5 |
-| gcl / prio 6 | TSN-S1 | gptp 25 | TSN-A6 |
-| gcl / prio 7 | TSN-S2 | gptp 26 | TSN-A7 |
-| gcl / prio 8 | TSN-S3 | gptp 27 | TSN-A8 |
-| gcl / prio 9 | TSN-S4 | gptp 28 | TSN-A9 |
-| cbs / cbsgate 10, cbsgate 11 | TSN-C1 | gptp 29 .. 36 | TSN-A10 .. A16, A18 (see tb_gptp.sv) |
+| gcl | SCN=0 gate schedule | 1 | 1 G1, 2 G2, 3 G3, 4 G4, 5 G5, 6 S1, 7 S2, 8 S3, 9 S4, 12 U1 |
+| prio | SCN=1 strict priority | 1 | 6 S1, 7 S2, 8 S3, 9 S4 |
+| cbs | SCN=2 credit-based shaper | 1 | 10 C1, 12 U1 |
+| cbsgate | SCN=3 shaper under gates | 1 | 10 C1, 11 C1 |
+| psfp | SCN=4 PSFP + bridge port ingress | 1 | 40 F1, 41 F2, 42 F3, 43 F4, 44 F5, 45 F6, 46 F7, 47 F8, 48 BR1, 49 BR2, 50 F6 |
+| talker | SCN=5 Talker | 1 | 51 E1, 52 E2, 53 E3, 54 E4 |
+| pre | SCN=6 preemption (hold / release windows) | 1 | 60 P1, 61 P2, 62 P3, 63 P4, 64 P5 |
+| reconf | SCN=7 run-time reconfiguration (Figures 8-19 .. 8-21 literal in `tsn_gcl.sv`) | 1 | 70 G10 |
+| gptp | `LINK=100` | 1 | 20 .. 34 A1 .. A15, 36 A18 |
+| gptpfar | `LINK=160` (link above the threshold) | 1 | 35 A16 |
+| bmca | `BM=1`: Announce exchange, one port | 1 | 37 A17, 38 B1, 39 B2, 40 B3, 41 B4, 42 B5 |
 
-Not exercised end-to-end (unit tests only, each with negative / at-limit / exact cases): PSFP (F1 .. F8), frame preemption (P1 .. P5), BMCA (B1 .. B5), the Bridge Port composition and the Talker (BR, E), the VLAN tables (V1 .. V5),
-the configuration rules (G6 .. G9, C2 .. C6) and A17 (time error, needs a time receiver). TSN-G10 (ConfigChangeError) is judged by the port monitor only when a scenario changes the configuration at run time; the reference
-`tsn_gcl.sv` has a static list, so G10 is covered by `tests/port.rs` and the state machine tests.
+Last full run (lane tsn3, seed 0): all 11 builds, 73 runs, 73 match, 0 MISMATCH. Not exercised end-to-end: the VLAN tables (V1 .. V5) and the configuration rules (G6 .. G9, C2 .. C6; configuration inputs of the DUT, unit tests only).
 
 ## Mutation
 
@@ -84,15 +85,40 @@ and the `coverage` test only checks the rule count.
 
 ## Seeds
 
-`tools/tsn/sweep.sh 20`: every run of run_all.sh once per seed 1 .. 20 (459 runs, all matched; `mutation-results/sweep-20-seeds.txt`). What a seed varies is limited and should be read as such: the whole port scenario is
-shifted by 5 x (seed mod 7) columns (seven distinct phases against the gate cycle, equal relative timing of all frames) and the payload octets change. The gPTP benches are deterministic and are not repeated per seed.
-A sweep that varies enqueue jitter, frame lengths and the peer's ppm / offset / turnaround is not done.
+Round 1: `tools/tsn/sweep.sh 20` ran every run of run_all.sh once per seed 1 .. 20 on the four port configs and the two gPTP benches (459 runs, all matched; `mutation-results/sweep-20-seeds.txt`); there a seed only shifted the
+whole port scenario by 5 x (seed mod 7) columns and changed the payload octets.
+Round 2 replaced this with generated variants: `tools/tsn/gen_seeds.py` writes `tools/tsn/sched_seeds.txt` (8 scenarios x 20 variants: gate schedule, shaper rates, stream sets, meters, hold / release windows,
+re-configurations and traffic differ per seed; `tests/sched.rs` checks that every variant loads, that frames are one per column and that the variants differ), and the gPTP / BMCA benches take the link delay, the peer's ppm
+error and offset from the seed (`seedargs` in `run_all.sh`). **The 20-seed sweep of these generated variants over all 11 configs has NOT been run yet** (builds take about ten minutes per config on the shared machine);
+the recorded sweep is the round-1 one. The command to run it is in `wip/STATE.md`. Every end-to-end run of round 3 is seed 0.
 
-## What is not done (the lane does not meet the full bar for these)
+## Known limitations (what this family does not claim)
 
-* No SystemVerilog reference and no Carcilator end-to-end run for: per-stream filtering and policing (F1 .. F8), frame preemption (P1 .. P5), the BMCA (B1 .. B5, no Announce vector exchange in `tsn_gptp.sv`), the Bridge
-  Port composition (BR1, BR2) and the Talker (E1 .. E4). Their models, checkers, negative / at-limit / exact tests, mutation and version history exist.
-* `tsn_gcl.sv` has a static list (no reconfiguration), so TSN-G10 (ConfigChangeError) and the STAGE_WAIT behaviour have no independent RTL reference; they are checked against the literal tick execution in `tests/gcl.rs`.
-* The flow meter algorithm (F6) is not verified against MEF 10.3 (not in the specification set; not fetched).
-* A17 (time error) is not end-to-end: no reference time receiver.
+Not verified against a primary source:
+* The flow meter (F6, 8.6.5.5) is written from the description in 8.6.5.5 and the general two-bucket structure; its algorithm is defined by MEF 10.3 Section 12 (Bandwidth Profile Algorithm, 12.2; 8.6.5.5 NOTE 2 refers to it),
+  which is not in the specification set (searched `/root/hw-specs` and `Standards_Specs.zip`). F6 is "defined here", not verified.
+* Table 11-1 `80010` (meanLinkDelayThresh) is read as 800 ns plus a note marker (see above); the page image was not inspected.
+
+Not expressible or not driven in the SystemVerilog references (so these are judged by Rust unit tests only):
+* Picosecond-exact boundaries. The reference runs on the 6400 ps XGMII column: events and pin samples sit on column edges, so an end-to-end run cannot place an event at one picosecond beyond a limit. The faults
+  injected end to end are gross (a frame a column or more over the guard band, a wrong priority, a missing interval); the ps-exact and at-limit cases of every timing rule are in `tests/*.rs`.
+* The reference starts a frame only in lane 0 of a column and updates the credit octet time by octet time as integers (picobits for the Talker streams); the Rust checker evaluates the same quantities in closed form
+  from the pins. Differences below one selection latency (2 columns) are therefore absorbed by the defined-here latency (S1, S2, P3, P4) and are not visible end to end.
+* The VLAN tables (V1 .. V5) and the configuration rules (G6 .. G9, C2 .. C6) judge configuration inputs; no run drives them (unit tests only).
+* A port with several Passive states: the `bmca` bench is a single-port system, so the Passive state (B4) is not seen end to end. The reference exchanges Announce, Sync and Pdelay on one link.
+* Relay / multi-hop correction (residence time, rateRatio accumulation) is not modelled (the reference has two stations).
+
+Known differences between the reference and the Rust model that the tests do not hide:
+* The Talker per-stream shaper reference (`tsn_port.sv`, scenario `talker`) clamps the credit as the real credit-based shaper does; `TalkerChecker` keeps it unbounded. They agree on the bursts of the scenarios
+  (credit never reaches the clamp), not in general.
+* The preemption bench (`pre`) disables the `PortChecker` gate and selection rules (G, S, C) for the run: with mPackets on the wire the port judge's frame model does not apply; the gate and selection rules are
+  judged by the `gcl`, `prio`, `cbs` and `cbsgate` benches, preemption by `PreChecker` and `eth::merge` in `pre`.
+* `tsn_gcl.sv` implements Figures 8-19 .. 8-21 literally (for `reconf`); the Rust gate machine is the closed form. They are compared by the 200 random schedules of `tests/gcl.rs` and by the run of `reconf`, not by an
+  equivalence proof.
+
+Scope:
+* Not modelled: Table 6-5 SRP domain-boundary priority regeneration override (FQTSSE3 / E6), the extra FTM / 802.11, CMLDS, one-step, multi-domain, external port configuration and Signaling TLV parts of 802.1AS, the
+  amendment 802.1ASed-2026, the management entities and MIBs (SCHED2 / 3, PSFP2 / 3), the YANG modules beyond their ranges.
 * Of the amendments only the YANG groupings and Qdx's editing instructions were read in detail (`history.md`).
+* The Carcilator monitors in `crates/tsn-carc` are covered end to end (73 runs, 62 of them injected faults, each caught by exactly its rule); the logic in them that does not depend on the simulator (`tsn::monitor`) is
+  mutated and unit tested (below). The thin glue that samples pins into those functions is not mutated.

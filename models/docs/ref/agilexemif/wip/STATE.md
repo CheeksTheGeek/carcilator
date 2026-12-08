@@ -14,10 +14,13 @@ tools: `tools/agilexemif/{gen_shell.py,check_ports.py,agx_widths.py,build.sh,run
 * Command: `CARC_TAG=agilexemif POOL=3-10 JOBS=6 tools/agilexemif/run_all.sh /mnt/bulk/carc-scratch-models/agilexemif` (builds four models, ~15 min each in parallel when started by hand with
   `tools/agilexemif/build.sh <config> <dir>`; then `SKIP_BUILD=1` with the SAME scratch dir).
 
+* LPDDR5 (lane lpddr5e2e): `agx5_lpddr5` (242 ports, four AXI channels s0..s3, one LPDDR5 controller + `dfi_phy` MEM 1 per channel; only s0 is driven) and `agx7m_lpddr5` (77 ports); `check_ports.py`: 0 differences for all six configs; widths of the LPDDR5 `mem_*` pins in agx_widths.py (`LPDDR5_MEM`, defined here);
+  `crates/lpddr5-mc-carc/src/agilex.rs` (`AgxLpddr5Core`), `rtl/agilex_emif/agilex_lpddr5_core.sv`, `tools/agilexemif/build.sh` LPDDR5 branch (agx5: BG 1:4 6400 Mbps, agx7m: 16B 1:2). E2E: 89 runs, ALL PASS (clean, reserved-burst, 20-seed sweeps, 22 / 23 fault runs each caught by exactly their rule, 0 DFI / device violations), docs/ref/agilexemif/e2e-results.txt.
+  Trap: D13 DataFlip can also hit AGX-STRB-1 when the flipped lane value equals the value a masked write would have stored (the monitor attributes by value): seed 1 collides on agx5_lpddr5 and seed 2 on agx7m_lpddr5, so faults.txt gives `agx5_lpddr5:+SEED=2` (per-configuration plusargs `<config>:<plusarg>`).
+
 ## Not done (resume here)
 
-1. LPDDR4 / LPDDR5 variants of both families (Agilex 5 has LPDDR4 / LPDDR5 sections of 238 / 242 ports, four AXI channels s0..s3; M-Series LPDDR5, 77 ports, with `s0_axi4lite_clk/rst_n`): there is
-   no LPDDR4 / LPDDR5 controller crate (`dfi-phy` has an LPDDR5 PHY only). The front end is protocol independent: a new `Backend` (beat <-> controller) is all it needs.
+1. LPDDR4 variants (Agilex 5 LPDDR4 section, 238 ports): no LPDDR4 controller crate exists (LPDDR5 is done, see above). The front end is protocol independent: a new `Backend` is all it needs.
 2. Agilex 5 second DDR5 channel is instantiated (s1 pins, mem_1 outputs tied) but only s0 is driven by the testbench; no run exercises s1.
 3. ECC: not modelled. Agilex 5: ECC error buffer through the IOSSM mailbox (Chapter 13, Tables 252-253), x32 + ECC components, in-line ECC for LPDDR (Table 29 area); M-Series: ECC events and
    source IDs (around the "Source ID" text, M-Series line ~2690), x40 / x72 lockstep with `wuser` / `ruser`. `ddr4-mig`'s SECDED(72,64) is NOT the guides' ECC and was not relabelled.

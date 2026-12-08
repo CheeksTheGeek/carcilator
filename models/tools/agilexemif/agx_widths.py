@@ -23,6 +23,11 @@ DDR4_MEM = {'cke': 1, 'odt': 1, 'cs_n': 1, 'a': 17, 'ba': 2, 'bg': 2, 'act_n': 1
 # DDR5: x16 devices (one BL16 burst = one 256-bit beat). The device model sits behind the DFI inside the PHY module, so these pins are not driven by a device model.
 DDR5_MEM = {'cs_n': 1, 'ca': 7, 'dq': 16, 'dqs_t': 2, 'dqs_c': 2, 'alert_n': 1, 'ck_t': 1, 'ck_c': 1, 'reset_n': 1, 'par': 1, 'dm_n': 2, 'lbd': 1, 'lbs': 1}
 
+# LPDDR5: one x16 channel per memory port (mem_N_* on Agilex 5, four channels; mem_* on the M-Series, one): CA 7 (JESD209-5C), DQ 16, two bytes so two RDQS / DMI / WCK
+# pairs, one CK pair, one chip select (the guides' tables give names only: defined here). The device model sits behind the DFI inside the PHY module.
+LPDDR5_MEM = {'cs': 1, 'ca': 7, 'dq': 16, 'rdqs_t': 2, 'rdqs_c': 2, 'dmi': 2, 'wck_t': 2, 'wck_c': 2, 'ck_t': 1, 'ck_c': 1, 'reset_n': 1}
+MEM_W = {'DDR4': DDR4_MEM, 'DDR5': DDR5_MEM, 'LPDDR5': LPDDR5_MEM}
+
 # Ports the shell has that the guide's table does not list (name, dir, width): the DDR4 data mask / DBI pin, which the Agilex 5 table lacks, is needed to reach
 # the DRAM component models on the composed path.
 EXTRA = {('agilex5', 'DDR4'): [('mem_0_dm_dbi_n', 'inout', 8)]}

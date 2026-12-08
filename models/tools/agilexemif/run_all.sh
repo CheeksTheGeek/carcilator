@@ -1,18 +1,18 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4 and DDR5) under Carcilator.
+# E2E gate of the Agilex 5 / Agilex 7 M-Series EMIF shells (DDR4, DDR5 and LPDDR5) under Carcilator.
 #   1. each generated shell's ports against the guide's port table, both directions (check_ports.py)
 #   2. build (tools/agilexemif/build.sh): shell + controller foreign core + DRAM models (DDR4) + tb_agilex.sv (the SV reference)
 #   3. clean runs (`AGXREF: PASS`, `AGX: PASS (0 violations)`, 0 MIG / DFI / device violations); a reserved-burst directed run
 #   4. fault runs (tools/agilexemif/faults.txt): the Rust port monitor must report EXACTLY the fault's rule id; a shell fault must also fail the SV reference
 #      (AGXREF: FAIL), a master fault must leave it passing (the shell does what it is defined to do on the illegal request)
 #   5. seed sweep: SEEDS seeds (default 20) of the clean run per configuration
-# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all four)
+# Usage: tools/agilexemif/run_all.sh <scratch dir> [config ...]     (default: all six)
 # Env: POOL (taskset cpus, default 3-10), JOBS (default 6), SEEDS, NOPS (default 150), SKIP_BUILD=1 (reuse <scratch>/<config>: give the SAME scratch dir), CARC_TAG
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$(mkdir -p "$1" && cd "$1" && pwd); shift
-CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx7m_ddr4 agx7m_ddr5"}
+CONFIGS=${*:-"agx5_ddr4 agx5_ddr5 agx5_lpddr5 agx7m_ddr4 agx7m_ddr5 agx7m_lpddr5"}
 POOL=${POOL:-3-10}
 JOBS=${JOBS:-6}
 SEEDS=${SEEDS:-20}
@@ -40,8 +40,12 @@ for cfg in $CONFIGS; do
   while read -r kind n rule name fams args; do
     case $kind in '#'*|'') continue;; esac
     case $fams in *$fam*) ;; *) continue;; esac
-    a=$(echo "$args" | tr ',' ' '); [ "$a" = "-" ] && a=""
-    if [ $kind = D ]; then echo "fD$n +NOPS=$NOPS +SEED=1 +AGX_FAULT=$n $a $extra" >> "$J"; else echo "fM$n +NOPS=$NOPS +SEED=1 +MFAULT=$n $a $extra" >> "$J"; fi
+    # args: comma separated plusargs; `<config>:<plusarg>` applies to that configuration only (e.g. agx5_lpddr5:+SEED=2). The first occurrence of a plusarg wins,
+    # so the fault's own arguments come before the default seed.
+    a=""; for t in $(echo "$args" | tr ',' ' '); do
+      case $t in -) ;; *:*) [ "${t%%:*}" = "$cfg" ] && a="$a ${t#*:}";; *) a="$a $t";; esac
+    done
+    if [ $kind = D ]; then echo "fD$n +NOPS=$NOPS $a +SEED=1 +AGX_FAULT=$n $extra" >> "$J"; else echo "fM$n +NOPS=$NOPS $a +SEED=1 +MFAULT=$n $extra" >> "$J"; fi
   done < "$HERE/tools/agilexemif/faults.txt"
   for seed in $(seq 1 "$SEEDS"); do echo "sweep$seed +NOPS=$NOPS +SEED=$seed $extra" >> "$J"; done
   sed -i "s/ *\$//" "$J"

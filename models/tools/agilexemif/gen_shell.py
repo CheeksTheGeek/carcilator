@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agx_widths as W  # noqa: E402
 
-CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5')}
+CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5'),
+           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5')}
 JSON = {'agilex5': 'agilex5-emif-ports.json', 'agilex7m': 'agilex7m-emif-ports.json'}
 DFI = ('.dfi_address, .dfi_bank, .dfi_bg, .dfi_act_n, .dfi_cs_n, .dfi_cke, .dfi_odt, .dfi_reset_n, .dfi_cid, .dfi_parity_in,\n'
        '    .dfi_dram_clk_disable, .dfi_wrdata_en, .dfi_wrdata_cs_n, .dfi_wrdata, .dfi_wrdata_mask, .dfi_rddata_en, .dfi_rddata_cs_n,\n'
@@ -50,7 +51,7 @@ def ports_of(cfg):
             w = axi[m.group(1)]
         elif re.fullmatch(r'mem_(\d_)?(\w+)', n):
             k = re.fullmatch(r'mem_(\d_)?(\w+)', n).group(2)
-            tab = W.DDR4_MEM if mem == 'DDR4' else W.DDR5_MEM
+            tab = W.MEM_W[mem]
             w = tab.get(k, 1)
         elif re.fullmatch(r's\d_axi4lite_(\w+)', n):
             k = re.fullmatch(r's\d_axi4lite_(\w+)', n).group(1)
@@ -151,10 +152,11 @@ def gen(cfg, name):
         P(f'    .ddr4_act_n({pre}act_n), .ddr4_adr({pre}a), .ddr4_bg(bg_w), .ddr4_ba({pre}ba), .ddr4_odt({pre}odt),')
         P(f'    .ddr4_dq({pre}dq), .ddr4_dqs_t({pre}dqs_t), .ddr4_dqs_c({pre}dqs_c), .ddr4_dm_dbi_n({dm}));')
     else:
-        nch = 2 if fam == 'agilex5' else 1
+        lp = mem == 'LPDDR5'
+        nch = (4 if lp else 2) if fam == 'agilex5' else 1
         P('`include "dfi_params.svh"')
         P('  logic clk = 0;')
-        P('  always #(P_TCK_PS) clk = ~clk;')
+        P('  always #(P_TCK_PS * P_CMD_PH / 2) clk = ~clk;' if lp else '  always #(P_TCK_PS) clk = ~clk;')
         P(f'  wire [{nch - 1}:0] cal_w;')
         P('  wire rst_w = ~core_init_n;')
         for ch in range(nch):
@@ -171,15 +173,24 @@ def gen(cfg, name):
                                                               ('dfi_lp_ctrl_wakeup', 'lp_ctrl_wakeup'), ('dfi_lp_data_req', 'lp_data_req'), ('dfi_lp_data_wakeup', 'lp_data_wakeup'),
                                                               ('dfi_init_complete', 'init_complete'), ('dfi_rddata_valid', 'rddata_valid'), ('dfi_rddata', 'rddata'), ('dfi_ctrlupd_ack', 'ctrlupd_ack'),
                                                               ('dfi_phyupd_req', 'phyupd_req'), ('dfi_lp_ctrl_ack', 'lp_ctrl_ack'), ('dfi_lp_data_ack', 'lp_data_ack')])
-            P(f'  agilex_ddr5_mc #(.WIDTH(P_DQ_BITS), .DENSITY_GB(P_DENSITY), .GRADE(P_GRADE), .BIN(P_BIN), .DW(32), .FAMILY({fnum}), .NARROW(NARROW), .DFI_PS(2 * P_TCK_PS)) mc{ch} (')
+            if lp:
+                P(f'  agilex_lpddr5_mc #(.RC(P_CMD_PH), .RD(P_DATA_PH), .TCK_PS(P_TCK_PS), .GRADE(P_GRADE), .ORG(P_ORG), .DW(32), .FAMILY({fnum}), .NARROW(NARROW), .DFI_PS(P_TCK_PS * P_CMD_PH)) mc{ch} (')
+            else:
+                P(f'  agilex_ddr5_mc #(.WIDTH(P_DQ_BITS), .DENSITY_GB(P_DENSITY), .GRADE(P_GRADE), .BIN(P_BIN), .DW(32), .FAMILY({fnum}), .NARROW(NARROW), .DFI_PS(2 * P_TCK_PS)) mc{ch} (')
             P(f'    .clk(clk), .cal(cal_w[{ch}]), .mc_init_done(),')
             P('    ' + axi_conn(ch) + ',')
             P('    ' + dfi + ');')
             ph = dfi.replace('.dfi_init_start(init_start' + sfx + ')', '.dfi_init_start(init_start' + sfx + ')')
-            P(f'  dfi_phy #(.MEM(0), .WIDTH(P_DQ_BITS), .DENSITY_GB(P_DENSITY), .GRADE(P_GRADE), .BIN(P_BIN), .DW(32)) phy{ch} (.clk(clk), {ph}, .x_phyupd_go(1\'b0));')
+            if lp:
+                P(f'  dfi_phy #(.MEM(1), .RC(P_CMD_PH), .RD(P_DATA_PH), .TCK_PS(P_TCK_PS), .GRADE(P_GRADE), .ORG(P_ORG), .DW(32)) phy{ch} (.clk(clk), {ph}, .x_phyupd_go(1\'b0));')
+            else:
+                P(f'  dfi_phy #(.MEM(0), .WIDTH(P_DQ_BITS), .DENSITY_GB(P_DENSITY), .GRADE(P_GRADE), .BIN(P_BIN), .DW(32)) phy{ch} (.clk(clk), {ph}, .x_phyupd_go(1\'b0));')
         if fam == 'agilex5':
-            P('  assign s0_axi4_clock_out = clk;')
-            P('  assign s0_axi4_reset_n = &cal_w;')
+            # every channel that has the pins (s0 and s1 of the LPDDR5 section; s0 of the DDR5 one)
+            for ch in range(nch):
+                if f's{ch}_axi4_clock_out' in names:
+                    P(f'  assign s{ch}_axi4_clock_out = clk;')
+                    P(f'  assign s{ch}_axi4_reset_n = &cal_w;')
         else:
             P('  assign usr_clk = clk;')
             P('  assign usr_rst_n = &cal_w;')
@@ -190,7 +201,7 @@ def gen(cfg, name):
             if n.startswith('i3c_scl'):
                 P(f"  assign {n} = 1'b0;")
     for n, d, w in ports:
-        if n.startswith('s0_axi4lite_') and d == 'output':
+        if re.match(r's\d_axi4lite_', n) and d == 'output':
             P(f"  assign {n} = {w}'d0;")
     P('endmodule')
     return '\n'.join(L) + '\n'

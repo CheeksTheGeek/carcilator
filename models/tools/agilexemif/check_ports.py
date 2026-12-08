@@ -16,7 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agx_widths as W  # noqa: E402
 
-CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5')}
+CONFIGS = {'agx5_ddr4': ('agilex5', 'DDR4'), 'agx5_ddr5': ('agilex5', 'DDR5'), 'agx7m_ddr4': ('agilex7m', 'DDR4'), 'agx7m_ddr5': ('agilex7m', 'DDR5'),
+           'agx5_lpddr5': ('agilex5', 'LPDDR5'), 'agx7m_lpddr5': ('agilex7m', 'LPDDR5')}
 JSON = {'agilex5': 'agilex5-emif-ports.json', 'agilex7m': 'agilex7m-emif-ports.json'}
 
 
@@ -34,7 +35,7 @@ def expected(config):
         if m and m.group(1) in axi:
             w = axi[m.group(1)]
         elif re.fullmatch(r'mem_(\d_)?(\w+)', n):
-            tab = W.DDR4_MEM if mem == 'DDR4' else W.DDR5_MEM
+            tab = W.MEM_W[mem]
             w = tab.get(re.fullmatch(r'mem_(\d_)?(\w+)', n).group(2), 1)
         elif re.fullmatch(r's\d_axi4lite_(\w+)', n):
             w = {'awaddr': 32, 'araddr': 32, 'wdata': 32, 'wstrb': 4, 'awprot': 3, 'arprot': 3, 'bresp': 2, 'rdata': 32, 'rresp': 2}.get(re.fullmatch(r's\d_axi4lite_(\w+)', n).group(1), 1)

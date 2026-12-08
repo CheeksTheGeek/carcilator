@@ -135,3 +135,68 @@ sweep: 20 seeds, 0 failed
 total runs: 45
 ALL PASS
 rc 0
+
+# LPDDR5 variants (lane lpddr5e2e, 2026-12-07): tools/agilexemif/run_all.sh <scratch> agx5_lpddr5 agx7m_lpddr5; 2 configurations, 89 runs (agx5_lpddr5 44, agx7m_lpddr5 45). agx5: bank group architecture, DFI 1:4, 6400 Mbps, four channels instantiated (s0 driven); agx7m: 16B architecture, DFI 1:2
+=================== agx5_lpddr5
+check_ports agx5_lpddr5: 242 ports compared, 0 differences
+ran 44 jobs
+clean: AGXREF: PASS (890 checks, seed 1, 150 ops); AGX STATS: reads 119 writes 73 read beats checked 817 allowed (directed) 0 cycles 21154
+resv: AGXREF: PASS (1026 checks, seed 3, 150 ops); AGX STATS: reads 121 writes 67 read beats checked 959 allowed (directed) 2 cycles 16817
+-- fault runs: the monitor must report exactly the rule
+fault D1 CalEarly: monitor AGX5-CAL-1; SV reference failed
+fault D2 ReservedExec: monitor AGX5-BURST-1; SV reference failed
+fault D3 ReservedDecerr: monitor AGX5-BURST-1; SV reference failed
+fault D4 FixedAsIncr: monitor AGX5-FIXED-1; SV reference failed
+fault D5 WrapAsIncr: monitor AGX5-WRAP-1; SV reference failed
+fault D6 BidWrong: monitor AGX5-ID-1; SV reference failed
+fault D7 RidWrong: monitor AGX5-ID-1; SV reference failed
+fault D8 RlastEarly: monitor AGX5-LAST-1; SV reference failed
+fault D9 BEarly: monitor AGX5-WRESP-1; SV reference failed
+fault D10 OrdSwap: monitor AGX5-ORD-1; SV reference failed
+fault D11 RStallDrop: monitor AGX5-HOLD-1; SV reference failed
+fault D12 StrobeIgnored: monitor AGX5-STRB-1; SV reference failed
+fault D13 DataFlip: monitor AGX5-DATA-1; SV reference failed
+fault D14 OkayAsSlverr: monitor AGX5-RESP-1; SV reference failed
+fault M1 Unaligned: monitor AGX5-ALIGN-1; SV reference passed
+fault M2 NarrowRead: monitor AGX5-NARROW-1; SV reference passed
+fault M3 ReservedBurst: monitor AGX5-BTYPE-1; SV reference passed
+fault M4 WlastEarly: monitor AGX5-WLAST-1; SV reference passed
+fault M5 Cross4k: monitor AGX5-4K-1; SV reference passed
+fault M6 BadWrap: monitor AGX5-WRAPLEN-1; SV reference passed
+fault M7 BadSize: monitor AGX5-SIZE-1; SV reference passed
+fault M10 ValidDrop: monitor AGX5-HSK-1; SV reference passed
+fault runs: 22
+sweep: 20 seeds, 0 failed
+=================== agx7m_lpddr5
+check_ports agx7m_lpddr5: 77 ports compared, 0 differences
+ran 45 jobs
+clean: AGXREF: PASS (1097 checks, seed 1, 150 ops); AGX STATS: reads 142 writes 89 read beats checked 1008 allowed (directed) 0 cycles 29852
+resv: AGXREF: PASS (1174 checks, seed 3, 150 ops); AGX STATS: reads 148 writes 93 read beats checked 1081 allowed (directed) 2 cycles 27616
+-- fault runs: the monitor must report exactly the rule
+fault D1 CalEarly: monitor AGX7M-CAL-1; SV reference failed
+fault D2 ReservedExec: monitor AGX7M-BURST-1; SV reference failed
+fault D3 ReservedDecerr: monitor AGX7M-BURST-1; SV reference failed
+fault D5 WrapAsIncr: monitor AGX7M-WRAP-1; SV reference failed
+fault D6 BidWrong: monitor AGX7M-ID-1; SV reference failed
+fault D7 RidWrong: monitor AGX7M-ID-1; SV reference failed
+fault D8 RlastEarly: monitor AGX7M-LAST-1; SV reference failed
+fault D9 BEarly: monitor AGX7M-WRESP-1; SV reference failed
+fault D10 OrdSwap: monitor AGX7M-ORD-1; SV reference failed
+fault D11 RStallDrop: monitor AGX7M-HOLD-1; SV reference failed
+fault D12 StrobeIgnored: monitor AGX7M-STRB-1; SV reference failed
+fault D13 DataFlip: monitor AGX7M-DATA-1; SV reference failed
+fault D14 OkayAsSlverr: monitor AGX7M-RESP-1; SV reference failed
+fault D15 ExclAlways: monitor AGX7M-EXCL-1; SV reference failed
+fault D16 ExclWritesAnyway: monitor AGX7M-EXCL-2; SV reference failed
+fault M3 ReservedBurst: monitor AGX7M-BTYPE-1; SV reference passed
+fault M4 WlastEarly: monitor AGX7M-WLAST-1; SV reference passed
+fault M5 Cross4k: monitor AGX7M-4K-1; SV reference passed
+fault M6 BadWrap: monitor AGX7M-WRAPLEN-1; SV reference passed
+fault M7 BadSize: monitor AGX7M-SIZE-1; SV reference passed
+fault M8 QosHigh: monitor AGX7M-QOS-1; SV reference passed
+fault M9 UserBit: monitor AGX7M-USER-1; SV reference passed
+fault M10 ValidDrop: monitor AGX7M-HSK-1; SV reference passed
+fault runs: 23
+sweep: 20 seeds, 0 failed
+total runs: 89
+ALL PASS

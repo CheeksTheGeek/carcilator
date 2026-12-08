@@ -116,6 +116,9 @@ pub struct Host {
     pub(crate) re_rise: Option<Ps>,
     pub(crate) re_fall: Option<Ps>,
     pub(crate) last_confirm: Option<Ps>,
+    /// WE_n rise of the Rtt2 data cycle of an ODT Configure until the next cycle (tODT) and the data cycles counted so far
+    pub(crate) odt_end: Option<Ps>,
+    pub(crate) odt_cnt: u32,
     pub(crate) addr_rise: Option<Ps>,
     pub(crate) last_kind: Option<Cycle>,
     pub(crate) wp_chg: Option<Ps>,
@@ -188,6 +191,8 @@ impl Host {
             re_rise: None,
             re_fall: None,
             last_confirm: None,
+            odt_end: None,
+            odt_cnt: 0,
             addr_rise: None,
             last_kind: None,
             wp_chg: None,
@@ -393,6 +398,10 @@ impl Host {
         if let (Cycle::Cmd, Some(e)) = (kind, self.last_in_edge) {
             fc.push((e as i128 + m("tWPSTH"), Rule::Twpsth));
         }
+        if let (Some(o), Iface::Sdr) = (self.odt_end.take(), self.iface) {
+            // ODT Configure: 40 ns from the Rtt2 data cycle to the next cycle (ONFI 5.2 6.25)
+            fc.push((o as i128 + 40_000, Rule::Todt));
+        }
         // setup of the control levels before the rise, placed backwards: ensure the fall is late enough that CE_n fall (tCS) fits
         let ce_fall_floor = self.ce_rise.map(|c| c as i128 + m("tCEH") + self.k.get(Rule::Tceh) as i128).unwrap_or(0);
         let f0 = self.conf(&fc);
@@ -519,13 +528,21 @@ impl Host {
         if matches!(kind, Cycle::Addr) {
             self.addr_rise = Some(r);
         }
+        if let (Cycle::Din, 0xE2, Iface::Sdr) = (kind, self.last_op, self.iface) {
+            self.odt_cnt += 1;
+            if self.odt_cnt == 4 {
+                self.odt_end = Some(r);
+            }
+        }
         if let Cycle::Cmd = kind {
             self.last_op = v;
-            if matches!(v, 0x30 | 0x31 | 0x32 | 0x35 | 0x3F | 0x10 | 0x11 | 0x15 | 0xD0 | 0xD1 | 0xFF | 0xFC | 0xFA | 0xD9 | 0xF9) {
+            self.odt_cnt = 0;
+            if matches!(v, 0x30 | 0x31 | 0x32 | 0x35 | 0x3F | 0x10 | 0x11 | 0x15 | 0xD0 | 0xD1 | 0xFF | 0xFC | 0xFA) {
                 self.last_confirm = Some(r);
             }
         }
-        if matches!(kind, Cycle::Addr) && matches!(self.last_op, 0xEC | 0xEE) {
+        // (ZQ calibration starts at its LUN address cycle)
+        if matches!(kind, Cycle::Addr) && matches!(self.last_op, 0xEC | 0xEE | 0xD9 | 0xF9) {
             self.last_confirm = Some(r);
         }
         self.re_rise = None;
@@ -715,6 +732,27 @@ impl Host {
         if fa == 0x01 {
             self.itc = if self.iface == Iface::Sdr { self.we_rise } else { self.last_in_edge };
         }
+    }
+
+    /// ODT Configure (E2h, ONFI 5.2 6.25): the LUN address cycle, then M0 M1 Rtt1 Rtt2 (each byte twice in the NV-DDR2 / NV-DDR3 interfaces).
+    pub fn odt_configure(&mut self, lun: u8, m: [u8; 4]) {
+        self.cmd(0xE2);
+        self.addr(lun);
+        if self.iface == Iface::Sdr {
+            for b in m {
+                self.din(b);
+            }
+        } else {
+            let d: Vec<u8> = m.iter().flat_map(|&b| [b, b]).collect();
+            self.din_burst(&d);
+        }
+    }
+
+    /// ZQ Calibration Long (F9h) / Short (D9h): the command, the LUN address cycle, then wait for the calibration busy.
+    pub fn zq(&mut self, long: bool) {
+        self.cmd(if long { 0xF9 } else { 0xD9 });
+        self.addr(0x00);
+        self.wait_ready();
     }
 
     pub fn get_features(&mut self, fa: u8) -> Vec<u8> {

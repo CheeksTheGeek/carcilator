@@ -53,6 +53,15 @@ enum St {
     FeatAddr(bool),
     FeatData(u8),
     StatEnh(u8),
+    /// ZQ Calibration Long (F9h) / Short (D9h): the LUN address cycle is next
+    ZqAddr(u8),
+    /// ODT Configure (E2h): the LUN address cycle, then M0 M1 Rtt1 Rtt2
+    OdtAddr,
+    OdtData(u8),
+    /// Training commands (6.31.4): the opcode and the address cycles still to come (62h: LUN + 3 pattern cycles; 63h, 64h, 18h: LUN)
+    TrainAddr(u8, u8),
+    /// Write DQ Training (Tx side) data input after 63h
+    TxData,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +72,8 @@ enum Out {
     Param,
     Status,
     Feat,
+    /// Read DQ Training pattern, Write DQ Training (Tx) read-back, DCC command pattern
+    Train,
 }
 
 pub struct Nand {
@@ -80,6 +91,12 @@ pub struct Nand {
     feat_addr: u8,
     feat_buf: [u8; 4],
     feat: HashMap<u8, [u8; 4]>,
+    /// ODT Configure settings M0 M1 Rtt1 Rtt2 (ONFI 5.2 6.25): retained across every reset, default 0000h (termination disabled)
+    odt: [u8; 4],
+    /// Read DQ Training pattern / Write Tx training registers / the DCC command's data (6.31.4)
+    train_buf: Vec<u8>,
+    tx_buf: [u8; 128],
+    tx_pos: usize,
     pub busy: Option<BusyWin>,
     sr: u8,
     pending_iface: Option<(Iface, u32)>,
@@ -131,7 +148,12 @@ impl Nand {
             id_addr: 0,
             feat_addr: 0,
             feat_buf: [0; 4],
-            feat: HashMap::new(),
+            // power-on defaults of the features with one (6.31.5: channel ODT 50 Ohm = 0110b; 6.31.6: internal VrefQ 35 % of VccQ = 46h)
+            feat: HashMap::from([(0x20u8, [0, 0, 0x01, 0]), (0x22u8, [0x06, 0, 0, 0]), (0x23u8, [0x46, 0, 0, 0])]),
+            odt: [0; 4],
+            train_buf: Vec::new(),
+            tx_buf: [0; 128],
+            tx_pos: 0,
             busy: None,
             sr: SR_RDY | SR_ARDY | SR_WP,
             pending_iface: None,
@@ -414,9 +436,17 @@ impl Nand {
             (St::Idle, 0xEE) => self.st = St::FeatAddr(false),
             (St::Idle, 0xEF) => self.st = St::FeatAddr(true),
             (_, 0x1B | 0x1C) => {}
-            (St::Idle, 0xD9 | 0xF9) => {
-                let d = if op == 0xD9 { 400 * NS } else { 1000 * NS };
-                self.start_busy(t, d, d, Kind::Other, wb);
+            // ZQ calibration: the command, then one row address cycle with the LUN address; the calibration busy starts there (6.27, 6.28)
+            (St::Idle, 0xD9 | 0xF9) => self.st = St::ZqAddr(op),
+            (St::Idle, 0xE2) => self.st = St::OdtAddr,
+            // training commands (6.31.4): Read DQ Training 62h, Write DQ Training Tx 63h / read-back 64h, DCC training by command 18h
+            (St::Idle | St::TxData, 0x62) => {
+                self.st = St::TrainAddr(0x62, 4);
+                self.ab.clear();
+            }
+            (St::Idle | St::TxData, 0x63 | 0x64 | 0x18) => {
+                self.st = St::TrainAddr(op, 1);
+                self.ab.clear();
             }
             _ => {
                 // not a command of this state: ignored (the checker reports protocol errors; the target stays alive)
@@ -534,6 +564,52 @@ impl Nand {
                     self.start_busy(_t, d, d, Kind::Other, 100 * NS);
                 }
             }
+            St::ZqAddr(op) => {
+                // tZQCS 0.4 us, tZQCL 1 us (Table 4-67)
+                let d = (if op == 0xD9 { 400 * NS } else { 1000 * NS }) + if self.cfg.fault == crate::cfg::DevFault::TzqLate { self.cfg.fault_ps } else { 0 };
+                self.st = St::Idle;
+                self.start_busy(_t, d, d, Kind::Other, 100 * NS);
+            }
+            St::OdtAddr => self.st = St::OdtData(0),
+            St::TrainAddr(op, n) => {
+                self.ab.push(b);
+                if n > 1 {
+                    self.st = St::TrainAddr(op, n - 1);
+                    return;
+                }
+                self.st = St::Idle;
+                match op {
+                    0x62 => {
+                        // the pattern: DQx repeats `first` then `second` (each LSB first), inverted where bit x of the mask is 1 (Figure 6-51)
+                        let (mask, d1, d2) = (self.ab[1], self.ab[2], self.ab[3]);
+                        self.train_buf = (0..16)
+                            .map(|k| {
+                                (0..8).fold(0u8, |acc, x| {
+                                    let bit = if k < 8 { (d1 >> k) & 1 } else { (d2 >> (k - 8)) & 1 };
+                                    acc | ((bit ^ ((mask >> x) & 1)) << x)
+                                })
+                            })
+                            .collect();
+                        self.out = Out::Train;
+                        self.outpos = 0;
+                    }
+                    0x63 => self.st = St::TxData,
+                    0x64 => {
+                        self.train_buf = self.tx_buf[..16].to_vec();
+                        self.out = Out::Train;
+                        self.outpos = 0;
+                    }
+                    _ => {
+                        // DCC training by command: a vendor data pattern (defined here: alternating 55h / AAh), toggled for a page
+                        self.train_buf = vec![0x55, 0xAA];
+                        self.out = Out::Train;
+                        self.outpos = 0;
+                    }
+                }
+                if op == 0x63 {
+                    self.tx_pos = 0;
+                }
+            }
             St::StatEnh(n) => {
                 self.ab.push(b);
                 if n == 1 {
@@ -556,10 +632,25 @@ impl Nand {
                 }
                 self.col += 1;
             }
+            St::TxData => {
+                // Write DQ Training (Tx side): the pre-defined size is 16 bytes (FA 20h B2 = 01h), later bytes are lost
+                if self.tx_pos < 128 {
+                    self.tx_buf[self.tx_pos] = b;
+                }
+                self.tx_pos += 1;
+            }
+            St::OdtData(n) => {
+                self.odt[n as usize] = b;
+                self.st = if n == 3 { St::Idle } else { St::OdtData(n + 1) };
+            }
             St::FeatData(n) => {
                 self.feat_buf[n as usize] = b;
                 if n == 3 {
                     self.st = St::Idle;
+                    if self.feat_addr == 0x20 {
+                        // FA 20h B2: Write Training Tx data size and Read Training pattern length are read only
+                        self.feat_buf[2] = self.feat.get(&0x20).map_or(0x01, |v| v[2]);
+                    }
                     self.feat.insert(self.feat_addr, self.feat_buf);
                     if self.feat_addr == 0x01 {
                         let p1 = self.feat_buf[0];
@@ -584,12 +675,12 @@ impl Nand {
 
     /// Can the target take data input now (the cycle classification of the PHY needs this)?
     pub fn expects_din(&self) -> bool {
-        matches!(self.st, St::ProgData | St::FeatData(_))
+        matches!(self.st, St::ProgData | St::FeatData(_) | St::OdtData(_) | St::TxData)
     }
 
     /// Set Features data phase (each byte is sent twice in the DDR interfaces).
     pub fn in_feat_data(&self) -> bool {
-        matches!(self.st, St::FeatData(_))
+        matches!(self.st, St::FeatData(_) | St::OdtData(_))
     }
 
     /// Does the current data output repeat every byte twice in the DDR interfaces (Read ID, Read Status, Get Features)?
@@ -628,8 +719,23 @@ impl Nand {
                 self.outpos += 1;
                 self.feat_buf.get(i).copied().unwrap_or(0)
             }
+            Out::Train => {
+                self.outpos += 1;
+                // the pattern wraps when the host toggles RE_n for more than its length
+                self.train_buf.get(i % self.train_buf.len().max(1)).copied().unwrap_or(0xFF)
+            }
             Out::None => 0xFF,
         }
+    }
+
+    /// The ODT Configure settings (M0, M1, Rtt1, Rtt2).
+    pub fn odt_cfg(&self) -> [u8; 4] {
+        self.odt
+    }
+
+    /// The stored value of a feature address (the four parameters P1..P4), `None` if it was never set and has no default.
+    pub fn feature(&self, fa: u8) -> Option<[u8; 4]> {
+        self.feat.get(&fa).copied()
     }
 
     pub fn array_row(&self, block: u32, page: u32) -> Option<&Vec<u8>> {

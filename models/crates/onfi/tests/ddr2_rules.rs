@@ -105,6 +105,7 @@ fn cases() -> Vec<Case> {
         k(Rule::Tdqsl, prog, "tDQSL (abs)"),
         k(Rule::TdsDq, prog, "tDS"),
         k(Rule::TdhDq, prog, "tDH"),
+        k(Rule::DqWin, prog, "tDS+tDH"),
         k(Rule::Twpre, prog, "tWPRE"),
         k(Rule::Twpst, prog, "tWPST"),
         k(Rule::Twpsth, prog, "tWPSTH"),
@@ -125,6 +126,7 @@ fn applies(c: &Case, iface: Iface, mode: u32) -> bool {
     match c.rule {
         Rule::TdsDq => t.ds_name().is_some(),
         Rule::TdhDq => t.dh_name().is_some(),
+        Rule::DqWin => t.dq_window_fs().is_some(),
         Rule::Tdsc => t.tdsc_abs_min_fs() > 0,
         Rule::Tdqsd | Rule::Tdqsre => true,
         _ => t.min_fs(c.limit).is_some_and(|v| v > 0) || (c.limit == "tDQSH (abs)" || c.limit == "tDQSL (abs)"),
@@ -172,7 +174,7 @@ fn ddr2_every_rule_every_mode_ps_exact() {
 #[test]
 fn ddr2_rules_all_covered() {
     let covered: Vec<Rule> = cases().iter().map(|c| c.rule).collect();
-    for r in [Rule::Tdsc, Rule::Tdqsh, Rule::Tdqsl, Rule::TdsDq, Rule::TdhDq, Rule::Twpre, Rule::Twpst, Rule::Twpsth, Rule::Tdbs, Rule::Tdqsd, Rule::Tdqsre] {
+    for r in [Rule::Tdsc, Rule::Tdqsh, Rule::Tdqsl, Rule::TdsDq, Rule::TdhDq, Rule::DqWin, Rule::Twpre, Rule::Twpst, Rule::Twpsth, Rule::Tdbs, Rule::Tdqsd, Rule::Tdqsre] {
         assert!(covered.contains(&r), "{:?} has no case", r);
     }
 }
@@ -214,4 +216,24 @@ fn ddr3_pulse_maximum_ps_exact() {
     eprintln!("ddr3 max-side pulse cases: {n}");
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
     assert_eq!(n, 45);
+}
+
+/// ONFI-D10 applies in exactly the NV-DDR3 modes 13..22 (the modes that have neither tDS nor tDH), with the limit written out here from
+/// ONFI 5.2 Table 4-77 independently of the generated table: tDS+tDH (with training) 266 ps in modes 13..15, tDIVW1 0.48 UI (UI = tDSC(avg) / 2)
+/// in modes 16..22; the first window below the limit is reported by exactly this rule, the limit and one ps above it are clean.
+#[test]
+fn dqwin_modes_13_to_22_ps_exact() {
+    let tdsc: [(u32, i64); 10] = [(13, 1500), (14, 1364), (15, 1250), (16, 1111), (17, 1000), (18, 909), (19, 833), (20, 714), (21, 625), (22, 555)];
+    for mode in 0..23u32 {
+        let iface = if mode <= 10 { Iface::NvDdr2 } else { Iface::NvDdr3 };
+        let t = Timing::new(iface, mode);
+        let want = tdsc.iter().find(|(m, _)| *m == mode).map(|&(m, per)| if m <= 15 { 266_000i64 } else { 480 * (per / 2) });
+        assert_eq!(t.dq_window_fs(), want, "mode {mode}");
+    }
+    let c = Case { rule: Rule::DqWin, knob: Some(Rule::DqWin), fault: DevFault::None, run: prog, shadow: NONE, limit: "tDS+tDH" };
+    for (mode, _) in tdsc {
+        assert_eq!(run_case(&c, Iface::NvDdr3, mode, -1), vec![Rule::DqWin], "mode {mode} limit - 1 ps");
+        assert!(run_case(&c, Iface::NvDdr3, mode, 0).is_empty(), "mode {mode} at the limit");
+        assert!(run_case(&c, Iface::NvDdr3, mode, 1).is_empty(), "mode {mode} limit + 1 ps");
+    }
 }

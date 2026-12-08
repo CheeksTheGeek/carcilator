@@ -64,6 +64,7 @@ rule_enum! {
         Twpst => ("ONFI-D7", "ONFI 5.2 Table 4-75 (tWPST)", "DQS held low less than tWPST after the last data edge before the burst ends"),
         Twpsth => ("ONFI-D8", "ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3", "a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst"),
         Tdbs => ("ONFI-D9", "ONFI 5.2 Table 4-70 (tDBS)", "DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst"),
+        DqWin => ("ONFI-D10", "ONFI 5.2 Table 4-77 tDS+tDH (with training), modes 13..15; tDIVW1 (DQ Rx mask), modes 16..22: read as the DQ-stable window around a DQS edge, defined here", "the DQ-stable window around a DQS edge of a data input burst (last DQ change before the edge to the first one after it) is below tDS+tDH (modes 13..15) / tDIVW1 (modes 16..22)"),
         Tdqsd => ("ONFI-V8", "ONFI 5.2 Table 4-79 (tDQSD)", "the target drives DQS outside tDQSD (min..max) after RE_n fell"),
         Tck => ("ONFI-N1", "ONFI 5.2 Table 4-74 (tCK(abs) = tCK(avg) + tJIT(per))", "CLK rising-to-rising period outside tCK(abs) (NV-DDR)"),
         Tckh => ("ONFI-N2", "ONFI 5.2 Table 4-74 (tCKH(abs))", "CLK high pulse outside tCKH(abs) (NV-DDR)"),
@@ -82,6 +83,10 @@ rule_enum! {
         Tqh => ("ONFI-V12", "ONFI 5.2 Table 4-74 (tQH = tHP - tQHS; tHP lower bound 0.43 tCK from tCKH(abs), defined here)", "DQ goes unknown less than tQH after a DQS edge of the target (NV-DDR)"),
         Tdqshz => ("ONFI-V13", "ONFI 5.2 Table 4-74 (tDQSHZ)", "DQ or DQS still driven tDQSHZ after W/R_n rose (NV-DDR)"),
         Tdqsre => ("ONFI-V9", "ONFI 5.2 Table 4-79 (tDQSRE)", "a DQS edge of the target is outside tDQSRE (min..max) after its RE_n edge"),
+        Tzq => ("ONFI-V14", "ONFI 5.2 Table 4-67 (tZQCL 1 us, tZQCS 0.4 us), Sections 6.27, 6.28", "a ZQ calibration busy (R/B_n low) is longer than tZQCL (F9h) / tZQCS (D9h)"),
+        OdtIface => ("ONFI-O1", "ONFI 5.2 Section 6.25 (ODT Configure shall not be issued in the NV-DDR data interface)", "an ODT Configure command (E2h) is latched while the NV-DDR interface is active"),
+        OdtRtt => ("ONFI-O2", "ONFI 5.2 Section 6.25, Table 6-13 (Rtt fields 6h-Fh reserved, Rtt2[7:4] reserved 0h)", "an ODT Configure data byte sets a reserved Rtt value or a reserved field"),
+        Todt => ("ONFI-O3", "ONFI 5.2 Section 6.25 (40 ns after the Rtt2 data cycle in the SDR interface); measured WE_n rising edge to the next WE_n falling edge, defined here", "a cycle starts less than 40 ns after the Rtt2 data cycle of an ODT Configure (SDR)"),
     }
 }
 
@@ -108,6 +113,7 @@ impl Default for ChkCfg {
 pub(crate) enum Dl {
     Wb(Ps),
     Feat,
+    Zq,
     Rst(Ps),
     Rea(Ps),
     Rhz,
@@ -136,6 +142,8 @@ pub(crate) struct Stamps {
     pub rb_rise: Option<Ps>,
     pub addr_rise: Option<Ps>,
     pub confirm_rise: Option<Ps>,
+    /// WE_n rising edge of the Rtt2 data cycle of an ODT Configure, until the next cycle starts (tODT, SDR)
+    pub odt_end: Option<Ps>,
     pub last_re_cycle: Option<Ps>,
     pub itc_start: Option<Ps>,
 }
@@ -158,6 +166,7 @@ pub struct Checker {
     pub(crate) last_op: u8,
     pub(crate) op_addr_cnt: u32,
     pub(crate) op_data_cnt: u32,
+    pub(crate) odt_bytes: [u8; 4],
     pub(crate) feat_addr: u8,
     pub(crate) feat_bytes: [u8; 4],
     pub(crate) pending: Option<(Iface, u32)>,
@@ -187,6 +196,7 @@ impl Checker {
             last_op: 0,
             op_addr_cnt: 0,
             op_data_cnt: 0,
+            odt_bytes: [0; 4],
             feat_addr: 0,
             feat_bytes: [0; 4],
             pending: None,
@@ -346,6 +356,11 @@ impl Checker {
             if self.last_op == 0xEF || self.last_op == 0xEE {
                 self.arm_feat(t);
             }
+            if self.last_op == 0xD9 || self.last_op == 0xF9 {
+                // tZQCL / tZQCS count from R/B_n falling (as tFEAT does)
+                let d = self.tim.max(if self.last_op == 0xD9 { "tZQCS" } else { "tZQCL" });
+                self.arm(t + d, Dl::Zq);
+            }
         }
         if !qo.rb_n && o.rb_n {
             self.s.rb_rise = Some(t);
@@ -416,6 +431,11 @@ impl Checker {
                     self.report(Rule::Tfeat, t, "R/B_n still low after tFEAT".into());
                 }
             }
+            Dl::Zq => {
+                if !o.rb_n {
+                    self.report(Rule::Tzq, t, "R/B_n still low after tZQCL / tZQCS".into());
+                }
+            }
             Dl::Rst(_) => {
                 if !o.rb_n {
                     self.report(Rule::Trst, t, "R/B_n still low after tRST".into());
@@ -475,9 +495,12 @@ impl Checker {
                         self.pending = if v == 0xFF && self.cfg.iface != Iface::NvDdr3 { Some((Iface::Sdr, 0)) } else { self.pending };
                         // the class of the interrupted operation stays in rst_class
                     }
-                    0xD9 | 0xF9 => {
-                        self.s.confirm_rise = Some(t);
-                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    // ZQ calibration starts at its LUN address cycle (6.27, 6.28), see the Addr arm
+                    0xE2 => {
+                        self.odt_bytes = [0; 4];
+                        if self.cfg.iface == Iface::NvDdr {
+                            self.report(Rule::OdtIface, t, "ODT Configure in the NV-DDR interface".into());
+                        }
                     }
                     _ => {}
                 }
@@ -491,10 +514,29 @@ impl Checker {
                         self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
                     }
                     0xEF => self.feat_addr = v,
+                    0xD9 | 0xF9 => {
+                        self.s.confirm_rise = Some(t);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
                     _ => {}
                 }
             }
             Cyc::Din => {
+                if self.last_op == 0xE2 {
+                    // ODT Configure data M0 M1 Rtt1 Rtt2 (each byte twice in the NV-DDR2 / NV-DDR3 interfaces)
+                    let dup = if self.cfg.iface == Iface::Sdr { 1 } else { 2 };
+                    if self.op_data_cnt % dup == 0 && self.op_data_cnt / dup < 4 {
+                        self.odt_bytes[(self.op_data_cnt / dup) as usize] = v;
+                    }
+                    self.op_data_cnt += 1;
+                    if self.op_data_cnt == 4 * dup {
+                        let [_, _, r1, r2] = self.odt_bytes;
+                        if (r1 >> 4) > 5 || (r1 & 0xF) > 5 || (r2 & 0xF) > 5 || (r2 >> 4) != 0 {
+                            self.report(Rule::OdtRtt, t, format!("ODT Configure Rtt1 {r1:#04x} Rtt2 {r2:#04x}: reserved value"));
+                        }
+                        self.s.odt_end = Some(t);
+                    }
+                }
                 if self.last_op == 0xEF {
                     let dup = if self.cfg.iface == Iface::Sdr { 1 } else { 2 };
                     if self.op_data_cnt % dup == 0 && self.op_data_cnt / dup < 4 {
@@ -568,6 +610,11 @@ impl Checker {
                 if let Some(i) = self.s.itc_start {
                     let l = self.tim.max_fs("tITC").unwrap_or(0);
                     self.chk_min_v(Rule::Titc, "tITC", l, t, Some(i), "after interface change");
+                }
+                if let Some(e) = self.s.odt_end.take()
+                    && let Some(l) = self.tim.min_fs("tODT")
+                {
+                    self.chk_min_v(Rule::Todt, "tODT", l, t, Some(e), "Rtt2 cycle of ODT Configure to the next cycle");
                 }
             }
             self.s.we_fall = Some(t);

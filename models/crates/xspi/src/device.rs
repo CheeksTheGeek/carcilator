@@ -851,10 +851,13 @@ impl Device {
             return;
         }
         let data = std::mem::take(&mut self.t.data);
+        let mask = std::mem::take(&mut self.t.ds_mask);
         if data.len() < 2 {
             return;
         }
         let word = ((data[0] as u16) << 8) | data[1] as u16;
+        // DS HIGH during a byte transfer: the byte is not written (JESD251D 6.10.3.5.3)
+        let masked = |i: usize| mask.get(i).copied().unwrap_or(false);
         let addr = self.t.addr;
         if c.reg {
             // register space: Enter Default Protocol Mode is 555/AA, 2AA/55, 555/F5 (6.10.3.4); CR0 at word 4
@@ -884,7 +887,13 @@ impl Device {
             self.word_prog = false;
             let a = (addr as usize * 2) & (self.mem.len() - 1);
             let old = (self.mem[a] as u16) << 8 | self.mem[a + 1] as u16;
-            let new = old & word;
+            let mut new = old & word;
+            if masked(0) {
+                new = (new & 0x00FF) | (old & 0xFF00);
+            }
+            if masked(1) {
+                new = (new & 0xFF00) | (old & 0x00FF);
+            }
             self.p2_sr &= !0x80;
             self.sr |= 1;
             self.busy = Some(Busy { job: Job::Program, end: t + 8 * US, apply: vec![(a, (new >> 8) as u8), (a + 1, new as u8)], erase: None });

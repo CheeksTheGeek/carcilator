@@ -5,7 +5,7 @@
 # binary fails, SURVIVED otherwise; every survivor must have a written equivalence argument in docs/ref/onfi/mutation-report.md.
 # Usage: tools/onfi/mutate.sh [test-binary-prefix ...]      (default: every rule test binary: sdr_* ddr2_* nvddr_*)
 # Covers SDR, NV-DDR2/3 (ONFI-D*, V8, V9) and NV-DDR (ONFI-N*, V10..V13) limits and rules.
-# Env: CPUS (default 24-31), MUT_TIMEOUT (per test binary, default 300 s), OUT (results, default tools/onfi/mutation-results.tsv)
+# Env: LIMIT_ONLY (regex: mutate only the limits it matches), ID_RE (same for rule ids), CPUS (default 24-31), MUT_TIMEOUT (per test binary, default 300 s), OUT (results, default tools/onfi/mutation-results.tsv)
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 CPUS=${CPUS:-24-31}
@@ -14,7 +14,7 @@ OUT=${OUT:-$HERE/tools/onfi/mutation-results.tsv}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/flash-onfi} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/flash-onfi/tmp} PATH=/root/.cargo/bin:$PATH
 cd "$HERE" || exit 1
 PFX=("$@")
-if [ ${#PFX[@]} -eq 0 ]; then PFX=(sdr_rules ddr2_rules nvddr_rules sdr_extra sdr_func ddr2_func nvddr_func); fi
+if [ ${#PFX[@]} -eq 0 ]; then PFX=(sdr_rules ddr2_rules nvddr_rules sdr_extra sdr_func ddr2_func nvddr_func zq_odt training); fi
 BINS=()
 # the rule tests first (a mutant is almost always killed there), the slow functional tests last
 LIST=$(taskset -c "$CPUS" cargo test --release -p onfi --features mutation --no-run 2>&1 | grep "Executable tests/")
@@ -40,7 +40,7 @@ tDSC(avg) or tDSC
 tJITper(DQS)
 tRC(avg) or tRC
 tJITper(RE_n)"
-LIMITS=$( { grep -ho '"t[A-Z][A-Za-z0-9 ()+_/]*"' crates/onfi/src/checker.rs crates/onfi/src/checker_ddr.rs crates/onfi/src/checker_nvddr.rs | tr -d '"'; echo "$EXTRA_LIMITS"; } | grep -v '^tCCS$' | grep -Ev "${LIMIT_SKIP:-^tCKWR$|^tRST$}" | sort -u)
+LIMITS=$( { grep -ho '"t[A-Z][A-Za-z0-9 ()+_/]*"' crates/onfi/src/checker.rs crates/onfi/src/checker_ddr.rs crates/onfi/src/checker_nvddr.rs | tr -d '"'; echo "$EXTRA_LIMITS"; } | grep -v '^tCCS$' | grep -Ev "${LIMIT_SKIP:-^tCKWR$|^tRST$}" | grep -E "${LIMIT_ONLY:-.}" | sort -u)
 IDS=$(grep -ho '"ONFI-[A-Z]*[0-9]*"' crates/onfi/src/checker.rs | tr -d '"' | grep -E "${ID_RE:-^ONFI-}" | sort -u)
 : > "$OUT"
 run_mutant() { # <spec>
@@ -64,6 +64,6 @@ while IFS= read -r n; do
     fi
   done
 done <<< "$LIMITS"
-for d in -1 1; do run_mutant "tCCS:min:$d"; run_mutant "tRST:max:$d"; done
+[ -z "${LIMIT_ONLY:-}" ] && for d in -1 1; do run_mutant "tCCS:min:$d"; run_mutant "tRST:max:$d"; done
 for id in $IDS; do run_mutant "off:$id:0"; done
 echo "mutants: $(wc -l < "$OUT")  killed: $(grep -c KILLED "$OUT")  survived: $(grep -c SURVIVED "$OUT")"

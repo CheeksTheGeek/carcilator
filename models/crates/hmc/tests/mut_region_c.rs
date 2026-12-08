@@ -13,6 +13,7 @@ fn blank(rev: Rev) -> Packet {
     Packet { rev, hdr: 0, data: vec![], tail: 0 }
 }
 
+type WordSel = fn(&mut Packet) -> &mut u64;
 type Setter = fn(&mut Packet, u64);
 type Getter = fn(&Packet) -> u64;
 /// (name, revision, in the tail, lowest bit, width, setter, getter)
@@ -57,7 +58,7 @@ fn fields() -> Vec<Field> {
 fn pkt_every_header_and_tail_field_sits_at_its_figure_bits() {
     for (name, rev, tail, lo, n, set, get) in fields() {
         let m = ((1u128 << n) - 1) as u64;
-        let (sel, other): (fn(&mut Packet) -> &mut u64, fn(&mut Packet) -> &mut u64) =
+        let (sel, other): (WordSel, WordSel) =
             if tail { (|p| &mut p.tail, |p| &mut p.hdr) } else { (|p| &mut p.hdr, |p| &mut p.tail) };
         // writing an over-wide value from zero sets exactly the field's bits (width and position)
         let mut p = blank(rev);
@@ -152,7 +153,6 @@ fn pkt_bytes_and_flit_round_trip_use_the_wire_layout() {
     assert_eq!(b[..8], p.hdr.to_le_bytes());
     assert_eq!(b[8..8 + 32], p.data[..]);
     assert_eq!(b[8 + 32..], p.tail.to_le_bytes());
-    assert_eq!(p.bytes().capacity() >= 16, true);
     assert_eq!(Packet::from_flits(Rev::V2_1, &p.to_flits()), p);
     assert_eq!(p.to_flits().len(), 3);
 }
@@ -212,10 +212,7 @@ fn trained() -> (LineChk, Gen, u64) {
 
 /// TS1 character of every lane: `field` per lane, sequence `seq` (first half) then the 0xF0 half.
 fn ts1_pair(c: &mut LineChk, g: &mut Gen, t: &mut u64, field: impl Fn(usize) -> u8, seq: u8) {
-    let mut b = [0u8; LANES];
-    for l in 0..LANES {
-        b[l] = (field(l) << 4) | seq;
-    }
+    let b: [u8; LANES] = std::array::from_fn(|l| (field(l) << 4) | seq);
     let line = g.beat(pack(&b));
     c.beat(*t, 2, line, false);
     *t += CLK;
@@ -436,10 +433,7 @@ fn phy_ts1_lane_0_and_lane_15_are_judged_like_the_others() {
     assert!(f[0].msg.starts_with("lane 0: TS1 lane field 0x9, expected 0x3"), "{}", f[0].msg);
     // a wrong upper byte on lane 0 only (0xF1) is reported for lane 0 (bits 15:12 = 0xF, 11:8 = 0x0)
     let (mut c, mut g, mut t) = trained();
-    let mut b = [0u8; LANES];
-    for l in 0..LANES {
-        b[l] = (std_field(l) << 4) | 0;
-    }
+    let b: [u8; LANES] = std::array::from_fn(|l| std_field(l) << 4);
     let line = g.beat(pack(&b));
     c.beat(t, 2, line, false);
     t += CLK;
@@ -522,6 +516,7 @@ fn pkt_new_lengths_of_every_command_follow_the_table_except_the_read_response() 
             assert_eq!(p.lng(), info.lng, "{name}");
             assert_eq!(p.flits(), info.lng.max(1) as usize, "{name}");
             assert_eq!(p.tail, 0, "{name}: tail starts at zero");
+            assert!(p.data.iter().all(|b| *b == 0), "{name}: data FLITs start at zero");
         }
         assert_eq!(Packet::new(rev, cmd::MD_RD_RS).lng(), 2, "MD_RD_RS is 2 FLITs");
         assert_eq!(Packet::new(rev, cmd::ERROR).lng(), 1);
@@ -1119,4 +1114,33 @@ fn chk_invariants_behind_the_equivalence_arguments() {
         p.seal();
         assert!(g.execute_golden(p).is_none(), "{}", c.name);
     }
+}
+
+#[test]
+fn chk_a_corrupted_packet_during_error_abort_starts_no_second_retry() {
+    // HMC 2.1 Error Abort Mode: after the receiver's StartRetry stream (cube to host here) the host's receiver of the other direction is not in abort; the stream marks the
+    // direction of the packets that follow (host to cube): a corrupted packet in it is discarded without a new StartRetry
+    let mut k = Ck::new(Rev::V2_1);
+    k.train();
+    k.tret(H2C);
+    k.irtry(C2H, 1, 0, 6);
+    k.beat(C2H, 3, 0);
+    let t = k.t();
+    k.c.wire_hit(t, H2C);
+    k.tret(H2C);
+    for _ in 0..200 {
+        k.clock(3, 3);
+    }
+    assert!(k.times(Rule::LkRetryStart).is_empty(), "{:?}", k.msgs(Rule::LkRetryStart));
+    // control: without the StartRetry stream the same corrupted packet demands one
+    let mut k = Ck::new(Rev::V2_1);
+    k.train();
+    k.tret(H2C);
+    let t = k.t();
+    k.c.wire_hit(t, H2C);
+    k.tret(H2C);
+    for _ in 0..200 {
+        k.clock(3, 3);
+    }
+    assert_eq!(k.times(Rule::LkRetryStart).len(), 1);
 }

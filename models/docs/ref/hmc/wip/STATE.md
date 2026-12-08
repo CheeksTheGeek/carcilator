@@ -80,3 +80,9 @@ Env for this lane: HMC_TARGET_PREFIX=hmc3 OUT_ROOT=/mnt/bulk/carc-scratch-models
 - crates/hmc/tests/link_flit.rs (29 tests, FLIT-level single ends + `Pair` with injected CRC errors) is stage 1 for link.rs in tools/hmc/mutate.sh. `ONLY=link MUT_EXTRA=--stage1-only`: 221 mutants, 213 killed, 8 equivalent (docs/ref/hmc/mutation-region-b.md, rows in tools/hmc/mutation-explained.tsv), 0 unexplained. The 83 link rows are removed from mutation-survivors.tsv; the other files' rows (chk, pkt, phy, cube, addr, atomic, mem, crc) remain.
 - mutate.sh reads mutation-explained.tsv from OUT_DIR: copy the repo's file into a scratch OUT_DIR before a re-run.
 - cargo test -p hmc: 187 passed; clippy -D warnings clean (hmc, hmc-carc).
+
+## hmcsurvC (2026-12-07): region survivors of chk.rs, pkt.rs, phy.rs DONE
+- crates/hmc/tests/mut_region_c.rs (43 tests) + docs/ref/hmc/mutation-region-c.md. Full-suite re-run of the three files: 1103 mutants, 1030 killed, 17 compile-fail, 56 argued (rows in mutation-explained.tsv), 0 unexplained, 0 timeouts. cargo test -p hmc 230 pass, clippy -D warnings clean.
+- RESUME: the 118 rows left in tools/hmc/mutation-survivors.tsv (cube, addr, atomic, mem, crc). Same command: `ONLY="cube addr atomic mem crc" OUT_DIR=<scratch> WORKERS=8 tools/hmc/mutate.sh region` after copying tools/hmc/mutation-explained.tsv into OUT_DIR; add a new test binary to the stage-1 list in mutate.sh. Stage-1-only over-reports (a row killed only by the full suite shows as SURVIVED1): kill it by a test or give it a full-suite run before arguing it.
+- Harness for chk.rs tests: `Ck` in mut_region_c.rs drives Checker::beat directly with hand-built packets (train, link, tret, irtry); `Lb` drives beat_line with phy::Tx.
+- Trap: a command containing the letters "git" inside a word (e.g. "digit") is refused by the worktree guard; avoid such words in shell text.

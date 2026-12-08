@@ -483,7 +483,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
             tx_flit <= e; tx_kind <= K_FLIT;
           end else begin
             room_need = t_nd + 2;
-            if (!ack_wait && t_valid && (svf == 8'd39 || tx_cnt - ack_ptr + room_need <= DEPTH)) begin   // knob 39 BufFull: no room check
+            if (!ack_wait && t_valid && (tx_cnt - ack_ptr + room_need <= DEPTH)) begin
               // new frame from the AFU
               rl = t_nd;
               f = {64'b0, t_ctl};
@@ -546,4 +546,4 @@ endmodule
 //  9 TsFormat (OC-DL-24) 10 Deskew (OC-DL-25) 11 GoodLane (OC-DL-30)
 //  18 Frame (OC-DL-3) 19 Stall (OC-DL-4) 20 ShortFlit (OC-DL-5) 21 PrevRunLen (OC-DL-10) 22 AckLate (OC-DL-12) 23 ReplayData (OC-DL-14, needs a wire error) 24 NackStart (OC-DL-15, host -> device wire error)
 //  25 NackSpurious (OC-DL-16) 26 ReplayAnswer (OC-DL-17, device -> host wire error) 28 TrOrder (OC-DL-20) 29 PatTime (OC-DL-22) 30 Sync (OC-DL-23) 31 DeskewFields (OC-DL-26) 32 Ts1Exit (OC-DL-27)
-//  33 Ts2Exit (OC-DL-28) 34 Ts3Exit (OC-DL-29) 35 Version (OC-DL-31) 36 PmCode (OC-DL-32) 37 PmSeq (OC-DL-33, +OC_PM=1) 38 Recal (OC-DL-34); 32..35, 28..31 act from the start of training (svaf unused)
+//  27 FwdProgress (OC-DL-18, +OC_HIT_H=45..75: the burst keeps the receiver in replay pending; the device neither retrains nor follows the host's retrain) 33 Ts2Exit (OC-DL-28) 34 Ts3Exit (OC-DL-29) 35 Version (OC-DL-31) 36 PmCode (OC-DL-32) 37 PmSeq (OC-DL-33, +OC_PM=1) 38 Recal (OC-DL-34); 32..35, 28..31 act from the start of training (svaf unused)

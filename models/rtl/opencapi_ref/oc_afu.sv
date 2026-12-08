@@ -10,7 +10,7 @@
 // Template slot layout (28-bit slots, 16 per 448-bit content): x'00' credit location at slot 0 and a 6-slot location at slot 4, x'01' four 4-slot locations, x'02' eight
 // 2-slot locations, x'03' locations of 4, 6 and 6 slots at 0, 4 and 10.
 // Fault knobs (svf, one shot, armed svaf clocks after the first frame): 12 TlOpcode (OC-TL-1), 13 TlTemplate (OC-TL-3), 14 TlReserved (OC-TL-4), 15 TlTagMatch (OC-TL-11),
-// 16 TlCreditPool (OC-TL-9), 17 TlDlength (OC-TL-13).
+// 16 TlCreditPool (OC-TL-9), 17 TlDlength (OC-TL-13), 40 TlSlots (OC-TL-2), 41 TlCreditSlot (OC-TL-5), 42 TlVcCredit (OC-TL-6), 43 TlCreditMax (OC-TL-8), 44 TlDataRun (OC-TL-10).
 `timescale 1ps/1ps
 
 module oc_afu #(parameter integer REV = 0) (     // 0: TL 3.0, 1: TL 3.1, 2: TL 4.0
@@ -162,7 +162,7 @@ module oc_afu #(parameter integer REV = 0) (     // 0: TL 3.0, 1: TL 3.1, 2: TL 
     if (hold) hold = 0;                                        // the cycle after a take: the DLX has not seen t_valid low yet
     else if (t_take) hold = 1;
     if (!t_valid && !t_take && !hold) begin
-      if (started && ((svf >= 8'd12 && svf <= 8'd14) || svf == 8'd16) && !fired && cyc > svaf) begin
+      if (started && ((svf >= 8'd12 && svf <= 8'd14) || svf == 8'd16 || (svf >= 8'd40 && svf <= 8'd42)) && !fired && cyc > svaf) begin
         fired = 1;
         t_ctl <= 448'b0; t_nd <= 0; t_data <= 0; t_tmpl <= 6'd0;
         case (svf)
@@ -170,10 +170,14 @@ module oc_afu #(parameter integer REV = 0) (     // 0: TL 3.0, 1: TL 3.1, 2: TL 
           8'd13: t_tmpl <= 6'd15;                                            // a template no revision defines
           8'd14: t_ctl <= 448'd1 << 56;                                      // a reserved slot (slot 2 of template x'00') is not zero
           8'd16: t_ctl <= (448'd1 << 44) | 448'h08;                          // a credit return with a bit of a pool the host direction does not have
+          8'd40: begin t_tmpl <= 6'd2; t_ctl <= 448'h28; end                 // knob 40 TlSlots: dma_w.be (6 slots) in a 2-slot location
+          8'd41: begin t_tmpl <= 6'd2; t_ctl <= 448'h08 << 56; end           // knob 41 TlCreditSlot: a credit return in slot 2
+          8'd42: begin t_tmpl <= 6'd2; t_ctl <= 448'h50; end                 // knob 42 TlVcCredit: assign_actag (VC 3) without a VC 3 credit
           default: ;
         endcase
         t_valid <= 1'b1;
-      end else if (ret_vc1 > 0 || ret_dcp1 > 0) begin
+      end else if (ret_vc1 > 0 || ret_dcp1 > 0 || (svf == 8'd43 && cyc > svaf)) begin
+        if (svf == 8'd43 && cyc > svaf) ret_dcp1 = ret_dcp1 + 63;       // knob 43 TlCreditMax: data credits keep coming beyond the 16-bit counter
         vcn = (ret_vc1 > 15) ? 15 : ret_vc1;
         dcn = (ret_dcp1 > 63) ? 63 : ret_dcp1;
         cv = 448'h08;                                                  // return_tl_credits: bits 7:0 opcode, 15:12 VC 1, 43:38 DCP 1 (VC 0 / DCP 0 stay 0)
@@ -188,6 +192,7 @@ module oc_afu #(parameter integer REV = 0) (     // 0: TL 3.0, 1: TL 3.1, 2: TL 
         if (svf == 8'd15 && !fired && cyc > svaf) begin tag = tag ^ 16'h8000; fired = 1; end   // knob 15 TlTagMatch: the response names a tag no command has
         t_ctl <= {420'b0, q_dl[ix], q_dp[ix], tag, q_op[ix]};      // response packet in slot 0 of a template x'02' location: bits 7:0 opcode, 23:8 CAPPTag, 25:24 dPart, 27:26 dLength
         t_tmpl <= 6'd2; t_nd <= q_nd[ix];
+        if (svf == 8'd44 && !fired && cyc > svaf && q_nd[ix] == 0) begin t_nd <= 4'd1; fired = 1; end   // knob 44 TlDataRun: a data flit no packet announced
         t_data <= {2048'b0, q_dat[ix]};
         tlx_vc0 = tlx_vc0 - 1; tlx_dcp0 = tlx_dcp0 - q_nd[ix];
         if (q_cr[ix]) ret_vc1 = ret_vc1 + 1;

@@ -377,70 +377,73 @@ impl Monitor {
             }
             if let Some(bad) = mismatch {
                 let id = self.rbs[p].id;
-                // hypotheses: same-ID reorder, FIXED / WRAP executed as INCR
-                let mut rule = None;
+                // Hypotheses that explain the beat, in priority order, each with the number of lanes of the transfer in which what it predicts differs from the shadow:
+                // FIXED / WRAP executed as INCR, same-ID reorder, and (per rule) the value a masked / not-to-be-executed write would have left. A hypothesis is a statement
+                // about the WHOLE beat, so it must fit every lane the transfer reads. It is firm when it explains at least two lanes (a single corrupted lane cannot be
+                // that), and ambiguous when the one mismatching lane is all it explains: that is plain data until the rule is proven elsewhere in the run.
+                let mut hyps: Vec<(Rule, usize)> = vec![];
+                let other_beat = |s: &Monitor, a2: u64, l2: usize, h2: usize| -> Option<usize> {
+                    let (x, c) = (s.mem.get(&(a2 / BEAT as u64))?, s.mem.get(&(a / BEAT as u64))?);
+                    (s.known_all(a2 / BEAT as u64, l2, h2) && s.cmp(a2 / BEAT as u64, l2, h2, &o.rdata).is_none()).then(|| (lo..hi).filter(|&l| x.known >> l & 1 == 1 && c.known >> l & 1 == 1 && x.data[l] != c.data[l]).count())
+                };
                 if burst == FIXED || burst == WRAP {
                     let alt = beat_addrs(addr, len, size, INCR);
                     let a3 = alt[k];
                     let (l3, h3) = lanes(a3, size, k);
-                    if self.known_all(a3 / BEAT as u64, l3, h3) && self.cmp(a3 / BEAT as u64, l3, h3, &o.rdata).is_none() {
-                        rule = Some(if burst == FIXED { Rule::Fixed } else { Rule::Wrap });
+                    if let Some(d) = other_beat(self, a3, l3, h3) {
+                        hyps.push((if burst == FIXED { Rule::Fixed } else { Rule::Wrap }, d));
                     }
                 }
                 if let Some(q) = self.rbs.iter().skip(p + 1).position(|b| b.id == id && b.addrs.len() == n && !b.reserved) {
                     let b2 = &self.rbs[p + 1 + q];
                     let a2 = b2.addrs[k];
                     let (l2, h2) = lanes(a2, b2.size, k);
-                    if self.mem.contains_key(&(a2 / BEAT as u64)) && self.cmp(a2 / BEAT as u64, l2, h2, &o.rdata).is_none() && self.known_all(a2 / BEAT as u64, l2, h2) {
-                        rule = Some(Rule::Ord);
+                    if let Some(d) = other_beat(self, a2, l2, h2) {
+                        hyps.push((Rule::Ord, d));
                     }
                 }
-                if rule.is_none()
-                    && let Some((pa, psz)) = self.done_ids.get(&id)
+                if let Some((pa, psz)) = self.done_ids.get(&id)
                     && pa.len() == n
                 {
                     let a2 = pa[k];
                     let (l2, h2) = lanes(a2, *psz, k);
-                    if self.known_all(a2 / BEAT as u64, l2, h2) && self.cmp(a2 / BEAT as u64, l2, h2, &o.rdata).is_none() {
-                        rule = Some(Rule::Ord);
+                    if let Some(d) = other_beat(self, a2, l2, h2) {
+                        hyps.push((Rule::Ord, d));
                     }
                 }
                 let c = &self.mem[&(a / BEAT as u64)];
-                // The masked-write (or not-to-be-executed write) hypothesis of a rule is a statement about the WHOLE beat: every lane the transfer reads holds what the latest
-                // alternative of that rule would have left. It is firm when it explains at least two lanes (a single corrupted lane cannot be that), and ambiguous when the one
-                // mismatching lane is all it explains: that is data until the rule is proven elsewhere in the run.
-                let mut ambiguous = None;
-                if rule.is_none() {
-                    let mut seen: Vec<Rule> = vec![];
-                    for x in c.alts[bad].iter().rev() {
-                        if seen.contains(&x.1) {
+                let mut seen: Vec<Rule> = vec![];
+                for x in c.alts[bad].iter().rev() {
+                    if seen.contains(&x.1) {
+                        continue;
+                    }
+                    seen.push(x.1);
+                    let (mut differ, mut fits) = (0, true);
+                    for l in lo..hi {
+                        if c.known >> l & 1 == 0 {
                             continue;
                         }
-                        seen.push(x.1);
-                        let mut differ = 0;
-                        let mut fits = true;
-                        for l in lo..hi {
-                            if c.known >> l & 1 == 0 {
-                                continue;
-                            }
-                            let h = c.alts[l].iter().rev().find(|y| y.1 == x.1).map_or(c.data[l], |y| y.0);
-                            differ += (h != c.data[l]) as usize;
-                            fits &= h == o.rdata[l];
+                        let h = c.alts[l].iter().rev().find(|y| y.1 == x.1).map_or(c.data[l], |y| y.0);
+                        differ += (h != c.data[l]) as usize;
+                        fits &= h == o.rdata[l];
+                    }
+                    if fits && differ > 0 {
+                        hyps.push((x.1, differ));
+                    }
+                }
+                let (mut rule, mut ambiguous) = (None, None);
+                for &(r, d) in &hyps {
+                    if d >= 2 {
+                        if !self.proven.contains(&r) {
+                            self.proven.push(r);
                         }
-                        if !fits || differ == 0 {
-                            continue;
-                        }
-                        if differ >= 2 {
-                            if !self.proven.contains(&x.1) {
-                                self.proven.push(x.1);
-                            }
-                            rule = Some(x.1);
-                        } else if self.proven.contains(&x.1) {
-                            rule = Some(x.1);
-                        } else {
-                            ambiguous = Some(x.1);
-                        }
+                        rule = Some(r);
                         break;
+                    } else if self.proven.contains(&r) {
+                        rule = Some(r);
+                        break;
+                    } else if ambiguous.is_none() {
+                        ambiguous = Some(r);
                     }
                 }
                 let rule = rule.unwrap_or(Rule::Data);

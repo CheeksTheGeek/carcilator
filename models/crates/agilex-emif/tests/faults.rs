@@ -85,6 +85,18 @@ fn shell_faults_are_caught_by_exactly_their_rule() {
     assert!(n >= 26, "only {n} fault runs");
 }
 
+/// The monitor attributes a mismatch to a rule other than plain data only on evidence the pins carry: DataFlip (one lane of every read beat flipped) must be reported
+/// as DATA-1 and nothing else at every seed of the traffic, however the flipped value relates to what a masked write or another burst would have left.
+#[test]
+fn data_flip_is_data_at_every_seed() {
+    for f in [Family::Agx5, Family::Agx7M] {
+        for seed in 1..=20 {
+            let (got, why) = run_fault(f, Fault::DataFlip, seed);
+            assert_eq!(got, vec![Rule::Data], "{f:?} seed {seed}: {why}");
+        }
+    }
+}
+
 fn legal_prefix(f: Family) -> Vec<Op> {
     traffic::script(f, 5, 4, BASE, 64, false)
 }

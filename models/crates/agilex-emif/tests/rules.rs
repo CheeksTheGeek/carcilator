@@ -326,3 +326,35 @@ fn single_lane_coincidence_is_not_a_strobe_violation() {
         assert_eq!(p.mon.rules_hit(), vec![Rule::Strb], "{f:?}");
     }
 }
+
+/// The same for the reorder and the FIXED / WRAP hypotheses: a read beat that equals another same-ID burst's beat but differs from the expected one in a single lane
+/// is a data error until reordering is proven elsewhere.
+#[test]
+fn single_lane_coincidence_with_a_reorder_is_not_ord() {
+    for f in [Family::Agx5, Family::Agx7M] {
+        let mut p = P::new(Cfg::new(f), 4000);
+        base(&mut p, 0x1000, 10);
+        // 0x1020 holds d(10) with lane 0 changed by one
+        let mut b = d(10);
+        b[0] ^= 1;
+        p.wr(1, 0x1020, 0, 1, 0, &|_| (b, u32::MAX), Some((1, 0)));
+        let ar = |addr| AxiIn { arvalid: true, arid: 2, araddr: addr, arsize: 5, arburst: 1, ..AxiIn::default() };
+        p.cyc(ar(0x1000), ok());
+        p.cyc(ar(0x1020), ok());
+        // the first read returns the second burst's data: one lane differs from the expected beat, the other 31 are equal in both bursts
+        p.cyc(AxiIn { rready: true, ..AxiIn::default() }, AxiOut { rvalid: true, rid: 2, rdata: b, rlast: true, ..ok() });
+        assert_eq!(p.mon.rules_hit(), vec![Rule::Data], "{f:?}");
+        // the second burst is answered correctly
+        p.cyc(AxiIn { rready: true, ..AxiIn::default() }, AxiOut { rvalid: true, rid: 2, rdata: b, rlast: true, ..ok() });
+        // two lanes differing between the bursts: the reorder is the only explanation, firm
+        let mut c = d(11);
+        c[0] ^= 1;
+        c[1] ^= 1;
+        base(&mut p, 0x1040, 11);
+        p.wr(1, 0x1060, 0, 1, 0, &|_| (c, u32::MAX), Some((1, 0)));
+        p.cyc(ar(0x1040), ok());
+        p.cyc(ar(0x1060), ok());
+        p.cyc(AxiIn { rready: true, ..AxiIn::default() }, AxiOut { rvalid: true, rid: 2, rdata: c, rlast: true, ..ok() });
+        assert_eq!(p.mon.rules_hit(), vec![Rule::Ord], "{f:?}: the earlier ambiguous report is re-attributed once the reorder is proven");
+    }
+}

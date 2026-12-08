@@ -1,0 +1,14 @@
+crates/versal-uref/src/chk.rs:101:lit:0->1@101:48	crates/versal-uref/src/chk.rs	101	lit	chk	self.report(Rule::ModeWrite, t, 0, 0);	0->1@101:48	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:101:lit:0->1@101:51	crates/versal-uref/src/chk.rs	101	lit	chk	self.report(Rule::ModeWrite, t, 0, 0);	0->1@101:51	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:110:lit:0->1@110:57	crates/versal-uref/src/chk.rs	110	lit	chk	self.report(Rule::Changeover, t, ch, 0);	0->1@110:57	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:116:logic:&&->||@116:33	crates/versal-uref/src/chk.rs	116	logic	chk	if !o.ref_en[ch] && n.ref_en[ch] {	&&->||@116:33	KILLED	another_register_write_does_not_end_the_changeover_clock
+crates/versal-uref/src/chk.rs:129:lit:0->1@129:45	crates/versal-uref/src/chk.rs	129	lit	chk	self.report(Rule::AvailEarly, t, 0, 0);	0->1@129:45	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:140:lit:0->1@140:53	crates/versal-uref/src/chk.rs	140	lit	chk	self.report(Rule::Changeover, t, ch, 0);	0->1@140:53	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:129:lit:0->1@129:48	crates/versal-uref/src/chk.rs	129	lit	chk	self.report(Rule::AvailEarly, t, 0, 0);	0->1@129:48	KILLED	a_report_carries_its_instant_and_position
+crates/versal-uref/src/chk.rs:177:lit:1->2@177:29	crates/versal-uref/src/chk.rs	177	lit	chk	k.cnt -= 1;	1->2@177:29	KILLED	a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit
+crates/versal-uref/src/chk.rs:177:lit:1->0@177:29	crates/versal-uref/src/chk.rs	177	lit	chk	k.cnt -= 1;	1->0@177:29	KILLED	a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit
+crates/versal-uref/src/chk.rs:178:lit:1->2@178:32	crates/versal-uref/src/chk.rs	178	lit	chk	k.credit += 1;	1->2@178:32	KILLED	a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit
+crates/versal-uref/src/chk.rs:203:logic:&&->||@203:36	crates/versal-uref/src/chk.rs	203	logic	chk	k.acked = k.ack && ack_n;	&&->||@203:36	KILLED	a_request_raised_as_the_ack_falls_has_its_own_ack_deadline
+crates/versal-uref/src/chk.rs:241:lit:1->2@241:36	crates/versal-uref/src/chk.rs	241	lit	chk	k.credit -= 1;	1->2@241:36	KILLED	a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit
+crates/versal-uref/src/chk.rs:241:lit:1->0@241:36	crates/versal-uref/src/chk.rs	241	lit	chk	k.credit -= 1;	1->0@241:36	KILLED	a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit
+crates/versal-uref/src/chk.rs:245:cmp:>->>=@245:28	crates/versal-uref/src/chk.rs	245	cmp	chk	if k.cnt > 0 {	>->>=@245:28	KILLED	a_refresh_without_a_count_is_not_counted_as_serviced a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit

@@ -476,3 +476,71 @@ fn the_channel_pairs_are_independent() {
     assert_eq!(s.m.acks[1][0], 1);
     assert_eq!(s.m.acks[0][0], 0);
 }
+
+// ---------------------------------------------------------------- bookkeeping that the rule tests above do not pin
+fn pos(s: &S) -> Vec<(Rule, u64, usize, usize)> {
+    s.m.viol.iter().map(|v| (v.rule, v.t, v.ch, v.rank)).collect()
+}
+
+#[test]
+fn a_report_carries_its_instant_and_position() {
+    let mut s = S::live();
+    s.reg(T0, reg(true, true));
+    assert_eq!(pos(&s), vec![(Rule::ModeWrite, T0, 0, 0)]);
+    let mut s = S::new();
+    s.p.available = true;
+    s.tick(T0);
+    assert_eq!(pos(&s), vec![(Rule::AvailEarly, T0, 0, 0)]);
+    // channel 1 alone disabled for too long
+    let mut s = S::live();
+    s.reg(T0, Reg1 { ref_en: [true, false], ref_mode: false });
+    s.tick(T0 + 9 * TREFI + 1);
+    assert_eq!(pos(&s), vec![(Rule::Changeover, T0 + 9 * TREFI + 1, 1, 0)]);
+    let mut s = S::live();
+    s.reg(T0, Reg1 { ref_en: [true, false], ref_mode: false });
+    s.reg(T0 + 9 * TREFI + 1, reg(true, false));
+    assert_eq!(pos(&s), vec![(Rule::Changeover, T0 + 9 * TREFI + 1, 1, 0)]);
+}
+
+#[test]
+fn another_register_write_does_not_end_the_changeover_clock() {
+    let mut s = S::live();
+    s.reg(T0, reg(false, false));
+    s.reg(T0 + TREFI, reg(false, true)); // the mode written, refresh still disabled
+    s.tick(T0 + 9 * TREFI + 1);
+    assert_eq!(s.rules(), vec![Rule::Changeover]);
+}
+
+#[test]
+fn a_late_refresh_is_not_also_a_count_and_pays_only_its_own_credit() {
+    let mut s = S::live();
+    counted(&mut s);
+    s.tick(T0 + 6 * T + TREFI / 4 + 1);
+    assert_eq!(s.rules(), vec![Rule::RefMissing]);
+    s.refc(T0 + 6 * T + TREFI / 4 + 2 * T);
+    assert_eq!((s.rules(), s.m.refs[0][0]), (vec![Rule::RefMissing], 0), "the late REF settles the report, it is not a serviced count");
+    // a second REF has nothing behind it
+    s.refc(T0 + 6 * T + TREFI / 4 + 4 * T);
+    assert_eq!(s.rules(), vec![Rule::RefMissing, Rule::RefNoCount]);
+    assert_eq!(s.m.refs[0][0], 0);
+}
+
+#[test]
+fn a_refresh_without_a_count_is_not_counted_as_serviced() {
+    let mut s = S::live();
+    s.refc(T0);
+    assert_eq!((s.rules(), s.m.refs[0][0]), (vec![Rule::RefNoCount], 0));
+}
+
+#[test]
+fn a_request_raised_as_the_ack_falls_has_its_own_ack_deadline() {
+    let mut s = S::live();
+    s.en(T0, true);
+    s.ack(T0 + 6 * T, true);
+    s.en(T0 + 8 * T, false);
+    s.p.ack[0] = 0;
+    s.p.en[0] = 1;
+    s.tick(T0 + 14 * T);
+    s.tick(T0 + 14 * T + 20 * T);
+    assert_eq!(s.rules(), vec![Rule::AckLate]);
+}

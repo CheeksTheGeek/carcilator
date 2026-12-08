@@ -48,3 +48,11 @@ crates/hmc/src/host.rs:216:lit:0->1@216:139	H12 issue needs `tokens > 1` instead
 crates/hmc/src/host.rs:216:cmp:>->>=@216:136	H12 issue allowed at `tokens >= 0`: the link layer holds the packet until its tokens are there; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:228:lit:4->5@228:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md
 crates/hmc/src/host.rs:228:lit:4->3@228:38	H5 gap range below(4) -> below(3 or 5): pacing only; see docs/ref/hmc/mutation-region-a.md
+crates/hmc/src/link.rs:150:lit:0->1@150:21	asm_len is written (`self.asm_len = lng`) whenever a packet starts, before the first read, which needs a non-empty `asm`; the constructor value is never read (L1).
+crates/hmc/src/link.rs:154:lit:0->1@154:23	clear_cnt is only compared with irtry_rx together with `error_abort`, and error_abort is entered only through abort(), which sets clear_cnt = 0; outside an abort the counter is overwritten (`clear_cnt = 0`) by every NULL FLIT, packet and StartRetry IRTRY before it matters, and a ClearErrorAbort outside an abort has no effect for any count (L2).
+crates/hmc/src/link.rs:155:lit:0->1@155:19	timer is advanced only while error_abort, which abort() enters after `timer = 0`; the constructor value is never read (L3).
+crates/hmc/src/link.rs:156:lit:0->1@156:22	attempts is read only while error_abort; abort() resets it first (L3).
+crates/hmc/src/link.rs:206:lit:64->65@206:43	rtc_code_for(n) is the largest code whose token count is <= n and the largest code returns 64: rtc_code_for(65) == rtc_code_for(64) == 7, so min(64) vs min(65) gives the same code and the same 64 tokens used (L4).
+crates/hmc/src/link.rs:471:invert:invert guard@471	both branches of `if !self.error_abort { extract(&p, false) } else { take_rrp(p.rrp()) }` do the same thing: extract(p, false) is take_rrp(p.rrp()) with no further effect (frp_too = false) (L5).
+crates/hmc/src/link.rs:490:lit:0->1@490:33	timer is reset by the next abort() before it is read again (it only runs while error_abort); the value left behind by a cleared abort is never observed (L3).
+crates/hmc/src/link.rs:491:lit:0->1@491:36	attempts is reset by the next abort() before it is read again (L3).

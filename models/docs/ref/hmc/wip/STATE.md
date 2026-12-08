@@ -16,11 +16,11 @@ Scratch/targets of this lane: /mnt/bulk/carc-scratch-models/hmc2, /mnt/bulk/carc
 1. Carcilator E2E: no crates/hmc-carc, no testbench, no tools/hmc/{build,run_all,sweep}.sh. (this lane, item 1)
 2. Mutation: hooks exist, but no tools/hmc/mutate.sh, no run, no mutation report.
 3. PHY layer: no `phy` module although lib.rs docs name it: lane scrambling (LFSR), run-length limit, TS1 training sequence codec, lane reversal/ordering; no rules for them. The initialization / power sequence is only judged at pin level (IN, PW).
-4. Link power states beyond the pin timing (sleep entry/exit with retrain in the host model, down-mode / half-width link, LxRXPS retraining pulse behaviour in the host).
+4. DONE (hmc6): link power state sequencing PS1-PS3 (README 7c). Remaining (documented NOT modelled): LINKPOWERMODE=1, tSD, tSS stagger, self refresh across several links, pass-through links, tPSC.
 5. Compliance-spec map: no official HMC compliance spec on disk; document that.
 6. 20-seed sweeps: none (needs item 1).
-7. SV reference gaps: no host in SV; request types covered by hmc_cube.sv should be re-audited against cmd tables (atomics 25 ops, MODE, posted, 8 GB density) once E2E runs.
-8. Rev 1.1 vs 2.1 differences are in history.md only; one 1.1 E2E config (openHMC interop) not done.
+7. DONE (hmc6): SV reference audited against Tables 23 / 100 / 101 (found and fixed the flow command codes), one E2E run per command class (+CLASS=1..9). No host in SV (the host is the Rust model).
+8. DONE (hmc6): rev 1.1 E2E config `r11` (README 7d).
 
 ## Log
 (see bottom; updated at the end of the lane)
@@ -94,3 +94,11 @@ Env for this lane: HMC_TARGET_PREFIX=hmc3 OUT_ROOT=/mnt/bulk/carc-scratch-models
 - Trap: the worktree guard refuses long shell commands containing certain words; write big files with the Write tool, not a heredoc.
 - RESUME / remaining from the bar list: items 4/7/8 of "Missing against the LANE-RULES bar" (link power states beyond pin timing, SV reference audit vs cmd tables, rev 1.1 E2E config). Nothing mutation-related is open.
 - hmcsurvD final-tree gates: cargo test --release -p hmc 264 passed (14 result lines, 0 failed); clippy -D warnings clean (hmc --all-targets, hmc-carc via --manifest-path); tools/hmc/run_all.sh 47 matched, 0 mismatched (seed 0); tools/hmc/sweep.sh 1 20 = 940 runs matched, 0 seeds with a mismatch.
+
+## Log (hmc6 lane, 2026-12-08): mutation record closed, SV audit, PS rules, rev 1.1 E2E
+- Mutation record: the 126 argued region rows are reconciled (the two stale emit rows chk.rs:378 / :368 were killed by an existing test; removed), `cargo test -p hmc` in DEBUG passes everywhere (see counts in the lane report), emit driver re-run 217 = 215 killed + 2 equivalent. docs/ref/hmc/mutation-report.md "Reconciliation".
+- MODEL BUG FOUND by the SV audit and fixed: the flow command codes were PRET 000011, TRET 000101, IRTRY 000111; HMC 2.1 Table 101 (and openHMC rx_crc_compare.v / rx_link.v / tx_link.v at 0cf58e2f) say PRET 000001, TRET 000010, IRTRY 000011. cmd.rs, mut_region_a.rs (KAT), hmc_link.sv, README. A second one: the link quirk replay_alter flipped header bit 23 (TAG[8] in rev 1.1); now the reserved bit 59 (RES[60:58], both revisions).
+- E2E: +CLASS=1..9 (one run per Table 23 command class, config b256 for the 256 B class), counters cmds_issued / cmds_done / rsp_kinds in the PASS line; PS runs (+RESUME=1, +SLEEPQ=1/2, +DOWN=1, +FAULT=16); config r11 (-G REV=1) clean runs, flips, power, classes, SV faults, host quirks.
+- Mutation of the new code: see the lane report (chk.rs / host.rs region re-run; labels carried over with /mnt/bulk/carc-scratch-models/hmc6/map.py).
+- RESUME for a fresh lane: remaining items of the bar list are only the "documented NOT modelled" list under item 4 and the missing 1.1 PHY (PRBS15) in the SV reference.
+- Env: HMC_TARGET_PREFIX=hmc6 OUT_ROOT=/mnt/bulk/carc-scratch-models/hmc6/out TMPDIR=/mnt/bulk/carc-scratch-models/hmc6/tmp CARGO_TARGET_DIR=/mnt/bulk/carc-target/hmc6 (deleted at the end: rebuild with run_all.sh; builds of the 9 configs can run as three parallel `run_all.sh <configs>` calls with the same OUT_ROOT).

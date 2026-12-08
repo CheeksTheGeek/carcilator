@@ -28,6 +28,7 @@ module hmc_cube #(
   parameter integer PRBSN    = 50,
   parameter integer CLK_PS   = 640,
   parameter integer TPST_CLK = 100,     // LxRXPS to LxTXPS (clocks)
+  parameter integer REV      = 2,      // protocol revision: 2 = HMC 2.1 field layout, 1 = revision 1.1 (openHMC layout)
   parameter integer LFAULT   = 0
 ) (
   input  logic         clk,
@@ -64,7 +65,7 @@ module hmc_cube #(
   logic        rel_v;
   logic [4:0]  rel_n;
 
-  hmc_link #(.RXTOK(RXTOK), .IRTX(IRTX), .IRRX(IRRX), .NULLHOLD(32), .FAULT(LFAULT)) link (
+  hmc_link #(.RXTOK(RXTOK), .IRTX(IRTX), .IRRX(IRRX), .NULLHOLD(32), .REV(REV), .FAULT(LFAULT)) link (
     .clk(clk), .rst_n(rst_n), .hold(!active), .restart(restart), .rx_d(rx_d), .rx_v(active && rx_k == 2'd3),
     .tx_d(l_tx_d), .tx_v(l_tx_v), .uq_wr(uq_wr), .uq_d(uq_d),
     .ur_v(l_ur_v), .ur_d(l_ur_d), .ur_first(l_ur_first), .ur_last(l_ur_last), .ur_good(l_ur_good),
@@ -195,6 +196,7 @@ module hmc_cube #(
 
   // response construction ---------------------------------------------------
   integer rsp_cmd, rsp_lng, rsp_tag, rsp_err, rsp_vault;
+  reg orph_done = 1'b0;      // faults 1 and 3 inject once, at the 20th request
   reg     rsp_af, rsp_dinv, rsp_atomic, flt_done;
   reg [127:0] rdat [0:15];
   integer rdat_n;
@@ -214,8 +216,16 @@ module hmc_cube #(
       if (!(fault == 8'd5 && nresp == 5)) begin
         n = 1 + rdat_n;
         hdr = 64'd0;
-        hdr[6:0] = rsp_cmd[6:0]; hdr[11:7] = n[4:0]; hdr[22:12] = rsp_tag[10:0]; hdr[33] = rsp_af; hdr[63:61] = CUBE_ID[2:0];
-        tl = 64'd0; tl[28:22] = rsp_err[6:0]; tl[21] = rsp_dinv;
+        hdr[6:0] = rsp_cmd[6:0]; hdr[33] = rsp_af; hdr[63:61] = CUBE_ID[2:0];
+        tl = 64'd0;
+        if (REV == 1) begin
+          // revision 1.1 (openHMC): LNG[10:7], DLN[14:11], TAG[23:15], ERRSTAT[26:20]; no separate DINV (its 2.1 bit is inside ERRSTAT, so it is not driven)
+          hdr[10:7] = n[3:0]; hdr[14:11] = n[3:0]; hdr[23:15] = rsp_tag[8:0];
+          tl[26:20] = rsp_err[6:0];
+        end else begin
+          hdr[11:7] = n[4:0]; hdr[22:12] = rsp_tag[10:0];
+          tl[28:22] = rsp_err[6:0]; tl[21] = rsp_dinv;
+        end
         begin : pack
           reg [8*16*17-1:0] stream;
           integer bi;
@@ -318,8 +328,8 @@ module hmc_cube #(
     reg [127:0] imm;
     reg [31:0] mv;
     begin
-      c = rp[0][6:0]; lng = rp[0][11:7]; tag = rp[0][22:12]; adrs = rp[0][57:24]; cub = rp[0][63:61];
-      pois_tail = rp[rn-1][64+21];
+      c = rp[0][6:0]; lng = (REV == 1) ? {1'b0, rp[0][10:7]} : rp[0][11:7]; tag = (REV == 1) ? {2'b00, rp[0][23:15]} : rp[0][22:12]; adrs = rp[0][57:24]; cub = rp[0][63:61];
+      pois_tail = (REV == 1) ? 1'b0 : rp[rn-1][64+21];
       nreq = nreq + 1;
       b_bytes = 32 << r_cfg[1:0];
       vl = 5 + r_cfg[1:0];
@@ -454,11 +464,13 @@ module hmc_cube #(
         end
       end
       // orphan WR_RS: a response whose tag no request carries (fault 1)
-      if (fault == 8'd1 && cyc == 3000) begin
+      if (fault == 8'd1 && nreq >= 20 && !orph_done) begin
+        orph_done = 1'b1;
         rsp_cmd = 7'h39; rsp_tag = 11'h7F0; rsp_err = 8'h00; rdat_n = 0; rsp_vault = 0; rsp_af = 1'b0; rsp_dinv = 1'b0; push_response;
       end
       // unsolicited ERROR response (fault 3)
-      if (fault == 8'd3 && cyc == 3000) begin
+      if (fault == 8'd3 && nreq >= 20 && !orph_done) begin
+        orph_done = 1'b1;
         rsp_cmd = 7'h3E; rsp_tag = 11'h055; rsp_err = 8'h7F; rdat_n = 0; rsp_vault = 0; rsp_af = 1'b0; rsp_dinv = 1'b0; push_response;
       end
       // send ready responses one FLIT per clock

@@ -410,7 +410,7 @@ fn replay_quirks_alter_one_reserved_bit_or_the_sequence_number_once() {
     e.quirks.replay_alter = true;
     feed(&mut e, &[start(rev); 3]);
     let p = pkts(rev, &tx_n(&mut e, 6 + 3 + 3))[6..].to_vec();
-    assert_eq!(p[0].hdr ^ sent[0].hdr, 1 << 23, "RES[23] of the first retransmitted packet");
+    assert_eq!(p[0].hdr ^ sent[0].hdr, 1 << 59, "RES[59] of the first retransmitted packet");
     assert_eq!(p[0].crc_state(), hmc::pkt::CrcState::Good);
     assert_eq!((p[1].hdr, p[2].hdr), (sent[1].hdr, sent[2].hdr));
     assert!(!e.quirks.replay_alter);

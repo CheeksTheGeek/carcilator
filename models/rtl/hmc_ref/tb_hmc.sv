@@ -26,6 +26,7 @@ module tb;
   parameter integer LRP_NS = 160;
   parameter integer SLEEP_NS = 1100000;
   parameter integer OP_NS = 1100000;
+  parameter integer REV = 2;      // 2: HMC 2.1; 1: revision 1.1 (FLIT layout of openHMC; the lane-level PHY of this bench is PRBS31, so a 1.1 run connects the FLITs directly)
 
   logic clk = 1'b1;
   always #(CLK_PS/2) clk = ~clk;
@@ -46,7 +47,7 @@ module tb;
 
   wire [1:0] rx_k, tx_k;
   wire [63:0] rx_lo, rx_hi, tx_lo, tx_hi, txl_lo, txl_hi;
-  wire [127:0] rx_d, txl;
+  wire [127:0] rx_d, prx_d, txl;
   wire rxd_rev;
   wire [15:0] rxd_inv;
   wire rxps, txps, obs_v, link_failed, done;
@@ -66,18 +67,19 @@ module tb;
     if ($value$plusargs("PHYO=%d", pv)) phyo = (pv == 1);
   end
 
-  hmc_cube #(.CUBE_ID(CUBE_ID), .DENS(DENS), .BLOCK(BLOCK), .RXTOK(RXTOK), .LAG_NULL(LAG_NULL), .LAG_TS1(LAG_TS1), .LAG_NULL2(LAG_NULL2), .CLK_PS(CLK_PS), .LFAULT(LFAULT)) cube (
+  hmc_cube #(.CUBE_ID(CUBE_ID), .DENS(DENS), .BLOCK(BLOCK), .RXTOK(RXTOK), .LAG_NULL(LAG_NULL), .LAG_TS1(LAG_TS1), .LAG_NULL2(LAG_NULL2), .CLK_PS(CLK_PS), .REV(REV), .LFAULT(LFAULT)) cube (
     .clk(clk), .rst_n(rst_n), .fault(fault), .rx_k(rx_k), .rx_d(rx_d), .tx_k(tx_k), .tx_d({tx_hi, tx_lo}), .rxps(rxps), .txps(txps),
     .obs_v(obs_v), .obs_vault(obs_vault), .obs_bank(obs_bank), .link_failed(link_failed));
 
   // cube -> host lanes: the cube's FLIT-level beats are serialized, scrambled and put on the (possibly reversed / inverted) wire by the lane-level PHY;
   // host -> cube lanes: the PHY receiver learns the scramblers, descrambles and finds reversal / polarity before the cube sees a FLIT
   hmc_phy_tx ptx (.clk(clk), .rst_n(rst_n), .k(tx_k), .d({tx_hi, tx_lo}), .fault(phyf), .hold(ts1hold), .rev_i(phyo), .inv_i(phyo ? 16'h0F00 : 16'h0000), .line(txl));
-  hmc_phy_rx prx (.clk(clk), .rst_n(rst_n), .k(rx_k), .line({rx_hi, rx_lo}), .d(rx_d), .det_rev(rxd_rev), .det_inv(rxd_inv));
+  hmc_phy_rx prx (.clk(clk), .rst_n(rst_n), .k(rx_k), .line({rx_hi, rx_lo}), .d(prx_d), .det_rev(rxd_rev), .det_inv(rxd_inv));
+  assign rx_d = (REV == 1) ? {rx_hi, rx_lo} : prx_d;
   assign txl_lo = txl[63:0];
   assign txl_hi = txl[127:64];
 
-  hmc_host_mon #(.CLK_PS(CLK_PS), .DENS(DENS), .BLOCK(BLOCK), .CUBE_ID(CUBE_ID), .RXTOK(RXTOK), .PWR(PWR), .TOTAL(TOTAL), .WINDOW(WINDOW), .LRP_NS(LRP_NS), .SLEEP_NS(SLEEP_NS), .OP_NS(OP_NS)) mon (
+  hmc_host_mon #(.CLK_PS(CLK_PS), .DENS(DENS), .BLOCK(BLOCK), .CUBE_ID(CUBE_ID), .RXTOK(RXTOK), .PWR(PWR), .TOTAL(TOTAL), .WINDOW(WINDOW), .LRP_NS(LRP_NS), .SLEEP_NS(SLEEP_NS), .OP_NS(OP_NS), .REV(REV)) mon (
     .clk(clk), .rst_n(rst_n), .tx_k(tx_k), .tx_lo(tx_lo), .tx_hi(tx_hi), .txps(txps), .obs_v(obs_v), .obs_vault(obs_vault), .obs_bank(obs_bank), .link_failed(link_failed), .txl_lo(txl_lo), .txl_hi(txl_hi), .rxd_rev(rxd_rev), .rxd_inv(rxd_inv),
     .rx_k(rx_k), .rx_lo(rx_lo), .rx_hi(rx_hi), .rxps(rxps), .done(done), .viol(viol));
 endmodule

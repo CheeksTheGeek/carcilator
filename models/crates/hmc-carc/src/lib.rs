@@ -68,6 +68,8 @@ pub struct HmcHostMon {
     host: Host,
     ph: Ph,
     pwr: u32,
+    /// revision 1.1 run: FLIT-level link (no lane-level PHY)
+    rev1: bool,
     /// +RESUME=1: half of the requests before the sleep, the host quiesces first, the other half after the wake (SEQ, tokens and the retry pointers continue across the sleep)
     resume: bool,
     /// +SLEEPQ=n (a host defect): 1 sleep entered with requests outstanding (PS1), 2 a request sent after LxRXPS fell (PS2)
@@ -109,6 +111,8 @@ pub struct HmcHostMon {
     link_failed_seen: bool,
     trace: u32,
     last_act: u64,
+    /// the FLIT the host sent one clock ago (a packet in transmission)
+    hf_prev: u128,
 }
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -137,7 +141,7 @@ impl Foreign for HmcHostMon {
 
     fn new(init: &Init<'_>) -> Self {
         let clk = param(init, "CLK_PS", 640) as u64;
-        let rev = Rev::V2_1;
+        let rev = if param(init, "REV", 2) == 1 { Rev::V1_1 } else { Rev::V2_1 };
         let seed = plus(init, "SEED=").unwrap_or(0);
         let mut cc = CubeCfg::new(rev);
         cc.cube_id = param(init, "CUBE_ID", 1) as u8;
@@ -149,6 +153,7 @@ impl Foreign for HmcHostMon {
         hc.total = pp(init, "TOTAL", 300) as usize;
         hc.window = param(init, "WINDOW", 16) as usize;
         hc.only = command_class(plus(init, "CLASS=").unwrap_or(0) as u32);
+        hc.only.retain(|n| rev == Rev::V2_1 || hmc::cmd::by_name(n).since == 1);
         let class256 = hc.only.iter().any(|n| n.contains("256"));
         hc.cub = cc.cube_id;
         hc.density = cc.density;
@@ -199,6 +204,7 @@ impl Foreign for HmcHostMon {
             host,
             ph: Ph::Reset,
             pwr: pp(init, "PWR", 0) as u32,
+            rev1: rev == Rev::V1_1,
             resume: plus(init, "RESUME=") == Some(1) || plus(init, "SLEEPQ=").unwrap_or(0) != 0,
             sleepq: plus(init, "SLEEPQ=").unwrap_or(0) as u32,
             split: hc_total / 2,
@@ -234,6 +240,7 @@ impl Foreign for HmcHostMon {
             done: false,
             link_failed_seen: false,
             last_act: 0,
+            hf_prev: 0,
             trace: plus(init, "HMC_TRACE=").unwrap_or(0) as u32,
         }
     }
@@ -334,7 +341,12 @@ impl Foreign for HmcHostMon {
             }
         }
         // the wire hit is announced BEFORE the beat (as for H2C), so a hit on a single-FLIT packet belongs to that packet and not to the next one
-        self.chk.beat_line(tc, C2H, ck, cl);
+        // revision 1.1: the bench has no lane-level PHY for it (PRBS15), the FLITs are judged directly
+        if self.rev1 {
+            self.chk.beat(tc, C2H, ck, cf);
+        } else {
+            self.chk.beat_line(tc, C2H, ck, cl);
+        }
         // ---- host side
         let (mut hk, mut hf) = (0u8, 0u128);
         let mut rxps = self.rxps;
@@ -364,6 +376,7 @@ impl Foreign for HmcHostMon {
                     self.trains += 1;
                     self.host.link.restart();
                     self.host.hold = false;
+                    self.last_act = self.cyc;
                     self.ph = Ph::Run;
                 }
             }
@@ -377,7 +390,7 @@ impl Foreign for HmcHostMon {
                     self.ph = Ph::Quiet(400);
                 } else if self.resume && !self.sleep_done && self.host.hold {
                     let busy = !self.host.outstanding.is_empty();
-                    if self.sleepq == 1 && busy {
+                    if self.sleepq == 1 && busy && self.host.link.queued() == 0 && self.hf_prev == 0 {
                         // PS1 defect: LxRXPS falls with requests outstanding
                         self.ph = Ph::Drain;
                     } else if self.sleepq != 1 && !busy && self.host.link.idle() {
@@ -472,7 +485,7 @@ impl Foreign for HmcHostMon {
         }
         // host to wire: the lane bits of the host's transmitter; a corrupted FLIT is a flipped line bit (the receiver's descrambler is free running: one wire bit, one data bit)
         let hl = self.host.phy.beat(hk, hf);
-        let mut wl = hl;
+        let mut wl = if self.rev1 { hf } else { hl };
         if let Some((at, m)) = self.flip[H2C] {
             if hf != 0 {
                 self.nflit[H2C] += 1;
@@ -492,7 +505,12 @@ impl Foreign for HmcHostMon {
         if hk == 3 && hf != 0 {
             self.last_act = self.cyc;
         }
-        self.chk.beat_line(t, H2C, hk, hl);
+        if self.rev1 {
+            self.chk.beat(t, H2C, hk, hf);
+        } else {
+            self.chk.beat_line(t, H2C, hk, hl);
+        }
+        self.hf_prev = hf;
         // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
         if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
             self.finish(io, t, None);
@@ -562,7 +580,7 @@ impl HmcHostMon {
         let sv_rev = io.input_u64(self.i[11]) & 1;
         let sv_inv = io.input_u64(self.i[12]) & 0xFFFF;
         let want = &self.host.phy.orient;
-        if !watchdog && self.trains > 0 && !self.phyf && ((sv_rev == 1) != want.reversed || sv_inv != u64::from(want.invert)) {
+        if !watchdog && self.trains > 0 && !self.phyf && !self.rev1 && ((sv_rev == 1) != want.reversed || sv_inv != u64::from(want.invert)) {
             why.push(format!("the SV PHY receiver found reversal={sv_rev} inversion={sv_inv:#06x}, the wire has reversal={} inversion={:#06x}", want.reversed, want.invert));
         }
         let ids = self.chk.ids();

@@ -18,7 +18,7 @@ CPUS=${CPUS:-1-15,17-31}
 JOBS=${JOBS:-4}
 [ "$JOBS" -le 6 ] || JOBS=6
 mkdir -p "$OUT_ROOT"
-SUMMARY="$OUT_ROOT/summary.txt"
+SUMMARY=${SUMMARY:-$OUT_ROOT/summary.txt}
 : > "$SUMMARY"
 
 # name | build-time parameters of tb_hmc (cube: DENS 0/1 = 4/8 GB, BLOCK 0..3 = 32..256 B, LFAULT = link layer fault, LAG_NULL = clocks of the cube's NULL FLITs behind the host's)
@@ -31,6 +31,7 @@ CONFIGS=(
   "lf4|-G PWR=0 -G LFAULT=4"
   "lag|-G PWR=0 -G LAG_NULL=2000000"
   "b256|-G PWR=0 -G BLOCK=3"
+  "r11|-G PWR=0 -G REV=1"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated)
@@ -51,6 +52,11 @@ RUNS=(
   "base|PASS|+CLASS=7|cmds_issued>=8,cmds_done>=8,rsp_kinds>=2,atomics>=250"
   "base|PASS|+CLASS=8|cmds_issued>=4,cmds_done>=3,rsp_kinds>=2,atomics>=150"
   "b256|PASS|+CLASS=9|cmds_issued>=3,cmds_done>=2,rsp_kinds>=2,requests>=300"
+  "base|PASS|+PWR=2 +RESUME=1|trains>=2,requests>=300,completed>=200,reads_checked>=100"
+  "base|FAIL:HMC-PS1|+PWR=2 +SLEEPQ=1"
+  "base|FAIL:HMC-PS2|+PWR=2 +SLEEPQ=2"
+  "base|PASS|+PWR=0 +DOWN=1|trains>=1,requests>=300,completed>=200"
+  "base|FAIL:HMC-PS3|+PWR=0 +DOWN=1 +FAULT=16"
   "base|FAIL:HMC-PK6|+FAULT=1"
   "base|FAIL:HMC-PK7|+FAULT=2"
   "base|FAIL:HMC-PK8|+FAULT=3"
@@ -91,6 +97,35 @@ RUNS=(
   "base|FAIL:HMC-PH5|+PHYF=12"
   "base|FAIL:HMC-PH4|+PHYF=14"
   "lag|FAIL:HMC-IN4|"
+  "r11|PASS||requests>=300,completed>=200,reqpk>=300,rsppk>=300,atomics>=10,reads_checked>=100,trains>=1"
+  "r11|PASS|+SEED=3|requests>=300,completed>=200,atomics>=10,reads_checked>=100"
+  "r11|PASS|+FLIPH=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
+  "r11|PASS|+FLIPC=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
+  "r11|PASS|+PWR=3|trains>=3,requests>=300"
+  "r11|PASS|+PWR=2 +RESUME=1|trains>=2,requests>=300,completed>=200"
+  "r11|PASS|+CLASS=1|cmds_issued>=8,cmds_done>=8,rsp_kinds>=1"
+  "r11|PASS|+CLASS=2|cmds_issued>=8"
+  "r11|PASS|+CLASS=3|cmds_issued>=8,cmds_done>=8,reads_checked>=250"
+  "r11|PASS|+CLASS=4|cmds_issued>=3,cmds_done>=3,rsp_kinds>=3"
+  "r11|PASS|+CLASS=5|cmds_issued>=4,cmds_done>=2,atomics>=100"
+  "r11|PASS|+CLASS=8|cmds_issued>=2,cmds_done>=1,atomics>=100"
+  "r11|FAIL:HMC-PK6|+FAULT=1"
+  "r11|FAIL:HMC-PK8|+FAULT=3"
+  "r11|FAIL:HMC-TX1|+FAULT=4"
+  "r11|FAIL:HMC-TX2|+FAULT=5"
+  "r11|FAIL:HMC-TX3|+FAULT=6"
+  "r11|FAIL:HMC-TX4|+FAULT=7"
+  "r11|FAIL:HMC-TX6|+FAULT=8"
+  "r11|FAIL:HMC-TX7|+FAULT=9"
+  "r11|FAIL:HMC-PW1|+FAULT=13 +PWR=2"
+  "r11|FAIL:HMC-PW6|+FAULT=14 +PWR=2"
+  "r11|FAIL:HMC-PW8|+FAULT=15 +PWR=2"
+  "r11|FAIL:HMC-PS1|+PWR=2 +SLEEPQ=1"
+  "r11|FAIL:HMC-PS2|+PWR=2 +SLEEPQ=2"
+  "r11|FAIL:HMC-LK5|+HQ=1 +FLIPC=40"
+  "r11|FAIL:HMC-LK8|+HQ=2 +FLIPH=40"
+  "r11|FAIL:HMC-LK6|+HQ=3 +FLIPH=40"
+  "r11|FAIL:HMC-LK7|+HQ=4 +FLIPH=40"
 )
 
 selected() {

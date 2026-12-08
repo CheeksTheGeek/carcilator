@@ -18,6 +18,7 @@ module hmc_link #(
   parameter integer NULLHOLD  = 32,     // NULL FLITs after (re)start before the first packet
   parameter integer TIMEOUT   = 1536,   // retry timer in clocks
   parameter integer LIMIT     = 3,      // retry attempts
+  parameter integer REV       = 2,      // protocol revision: 2 = HMC 2.1 field layout, 1 = revision 1.1 (openHMC layout: 8-bit retry pointers, RTC 5 bit, LNG 4 bit)
   parameter integer FAULT     = 0
 ) (
   input  logic         clk,
@@ -42,6 +43,14 @@ module hmc_link #(
   output logic [31:0]  n_retry
 );
   localparam [31:0] POLY = 32'h741B8CD7;
+  // tail layout (HMC 2.1 Figures 16 / 18; revision 1.1: RRP[7:0], FRP[15:8], SEQ[18:16], RTC[31:27] as in openHMC hmc_field_functions.h)
+  localparam integer RRP_W  = (REV == 1) ? 8 : 9;
+  localparam integer FRP_LO = RRP_W;
+  localparam integer SEQ_LO = 2 * RRP_W;
+  localparam integer RTC_LO = (REV == 1) ? 27 : 29;
+  localparam integer RTC_W  = (REV == 1) ? 5 : 3;
+  localparam integer FRPMOD = (REV == 1) ? 256 : 512;
+  localparam integer MAXRTC = (REV == 1) ? 31 : 64;
   // HMC 2.1 Table 101 (flow commands, CMD[5:0]): NULL 000000, PRET 000001, TRET 000010, IRTRY 000011
   localparam [6:0] CMD_PRET = 7'h01, CMD_TRET = 7'h02, CMD_IRTRY = 7'h03;
 
@@ -59,11 +68,18 @@ module hmc_link #(
 
   function automatic integer rtc_val(input integer c);
     begin
+      if (REV == 1) rtc_val = c; else
       case (c) 0: rtc_val = 0; 1: rtc_val = 1; 2: rtc_val = 2; 3: rtc_val = 4; 4: rtc_val = 8; 5: rtc_val = 16; 6: rtc_val = 32; default: rtc_val = 64; endcase
+    end
+  endfunction
+  function automatic [4:0] lng_of(input [127:0] h);
+    begin
+      if (REV == 1) lng_of = {1'b0, h[10:7]}; else lng_of = h[11:7];
     end
   endfunction
   function automatic integer rtc_code(input integer n);
     begin
+      if (REV == 1) rtc_code = (n > 31) ? 31 : n; else
       if (n >= 64) rtc_code = 7; else if (n >= 32) rtc_code = 6; else if (n >= 16) rtc_code = 5; else if (n >= 8) rtc_code = 4;
       else if (n >= 4) rtc_code = 3; else if (n >= 2) rtc_code = 2; else if (n >= 1) rtc_code = 1; else rtc_code = 0;
     end
@@ -133,10 +149,10 @@ module hmc_link #(
     reg [63:0] t;
     begin
       t = pk[n-1][127:64];
-      t[31:29] = rtc[2:0];
-      t[20:18] = s[2:0];
-      t[17:9]  = frp[8:0];
-      t[8:0]   = rrp[8:0];
+      t[RTC_LO +: RTC_W] = rtc[RTC_W-1:0];
+      t[SEQ_LO +: 3] = s[2:0];
+      t[FRP_LO +: RRP_W] = frp[RRP_W-1:0];
+      t[0 +: RRP_W] = rrp[RRP_W-1:0];
       t[63:32] = 32'd0;
       pk[n-1][127:64] = t;
       pk[n-1][127:96] = pk_crc(n);
@@ -147,7 +163,7 @@ module hmc_link #(
     begin
       pk[0] = 128'd0;
       pk[0][6:0] = code;
-      pk[0][11:7] = 5'd1;
+      if (REV == 1) begin pk[0][10:7] = 4'd1; pk[0][14:11] = 4'd1; end else pk[0][11:7] = 5'd1;
       build_tail(1, s, frp, rrp, rtc);
     end
   endtask
@@ -155,9 +171,9 @@ module hmc_link #(
   task automatic save_and_send(input integer n);
     integer j;
     begin
-      sp_pos[sp_t] = wpos; sp_frp[sp_t] = (wpos + n) % 512; sp_len[sp_t] = n;
-      for (j = 0; j < n; j = j + 1) rbuf[(wpos + j) % 512] = pk[j];
-      wpos = (wpos + n) % 512;
+      sp_pos[sp_t] = wpos; sp_frp[sp_t] = (wpos + n) % FRPMOD; sp_len[sp_t] = n;
+      for (j = 0; j < n; j = j + 1) rbuf[(wpos + j) % FRPMOD] = pk[j];
+      wpos = (wpos + n) % FRPMOD;
       sp_t = (sp_t + 1) % 256; sp_n = sp_n + 1;
       for (j = 0; j < n; j = j + 1) cur[j] = pk[j];
       cur_n = n; cur_i = 1;
@@ -203,7 +219,7 @@ module hmc_link #(
       // ---------------------------------------------------------- the upper layer pushes a FLIT
       if (uq_wr) begin
         uq[uq_w] = uq_d; uq_w = (uq_w + 1) % 256;
-        if (uq_cnt_in == 0) begin uq_lng = uq_d[11:7]; uq_cnt_in = 1; end else uq_cnt_in = uq_cnt_in + 1;
+        if (uq_cnt_in == 0) begin uq_lng = lng_of(uq_d); uq_cnt_in = 1; end else uq_cnt_in = uq_cnt_in + 1;
         if (uq_cnt_in == uq_lng) begin uq_cnt_in = 0; uq_pk = uq_pk + 1; end
       end
       // ---------------------------------------------------------- receive
@@ -212,7 +228,7 @@ module hmc_link #(
         if (ra_n == 0) begin
           if (rx_d == 128'd0) begin cnt_start = 0; cnt_clear = 0; end
           else begin
-            ra_len = rx_d[11:7];
+            ra_len = lng_of(rx_d);
             if (ra_len == 0 || ra_len > 17) begin abort_err(); cnt_start = 0; cnt_clear = 0; end
             else begin ra[0] = rx_d; ra_n = 1; o_rv = 1'b1; o_rd = rx_d; o_rf = 1'b1; end
           end
@@ -227,29 +243,29 @@ module hmc_link #(
           if (f[127:96] != crc_calc && f[127:96] != ~crc_calc) begin
             abort_err(); cnt_start = 0; cnt_clear = 0;
           end else if (cmd == CMD_IRTRY) begin
-            if (f[64+9] && !f[64+10]) begin
+            if (f[64+FRP_LO] && !f[64+FRP_LO+1]) begin
               cnt_clear = 0; cnt_start = cnt_start + 1;
               if (cnt_start == IRRX) begin
-                retire(f[64+8:64]);
+                retire(f[64 +: RRP_W]);
                 if (FAULT == 2 && !q_noclear) q_noclear = 1'b1; else pend_link = 1'b1;
-              end else if (!eabort) retire(f[64+8:64]);
-            end else if (f[64+10] && !f[64+9]) begin
+              end else if (!eabort) retire(f[64 +: RRP_W]);
+            end else if (f[64+FRP_LO+1] && !f[64+FRP_LO]) begin
               cnt_start = 0; cnt_clear = cnt_clear + 1;
-              if (cnt_clear == IRRX && eabort) begin eabort = 1'b0; timer = 0; attempts = 0; retire(f[64+8:64]); end
-              else if (!eabort) retire(f[64+8:64]);
-            end else if (!eabort) retire(f[64+8:64]);
+              if (cnt_clear == IRRX && eabort) begin eabort = 1'b0; timer = 0; attempts = 0; retire(f[64 +: RRP_W]); end
+              else if (!eabort) retire(f[64 +: RRP_W]);
+            end else if (!eabort) retire(f[64 +: RRP_W]);
           end else begin
             cnt_start = 0; cnt_clear = 0;
             if (!eabort) begin
               if (cmd == CMD_PRET) begin
-                retire(f[64+8:64]);
-              end else if (f[64+20:64+18] != ((rx_seq + 1) & 7)) begin
+                retire(f[64 +: RRP_W]);
+              end else if (f[64+SEQ_LO +: 3] != ((rx_seq + 1) & 7)) begin
                 abort_err();
               end else begin
-                rx_seq = f[64+20:64+18];
-                retire(f[64+8:64]);
-                rrp_val = f[64+17:64+9]; rrp_pend = 1'b1;
-                tokens = tokens + rtc_val(f[64+31:64+29]);
+                rx_seq = f[64+SEQ_LO +: 3];
+                retire(f[64 +: RRP_W]);
+                rrp_val = f[64+FRP_LO +: RRP_W]; rrp_pend = 1'b1;
+                tokens = tokens + rtc_val(f[64+RTC_LO +: RTC_W]);
                 if (cmd != CMD_TRET && f[127:96] == crc_calc) deliver = 1'b1;
               end
             end
@@ -292,8 +308,8 @@ module hmc_link #(
         end else if (mode == 3) begin
           ri = (sp_h + rep_i) % 256;
           np = sp_len[ri];
-          for (k = 0; k < np; k = k + 1) pk[k] = rbuf[(sp_pos[ri] + k) % 512];
-          pk[np-1][64+8:64] = rrp_val[8:0];
+          for (k = 0; k < np; k = k + 1) pk[k] = rbuf[(sp_pos[ri] + k) % FRPMOD];
+          pk[np-1][64 +: RRP_W] = rrp_val[RRP_W-1:0];
           if (FAULT == 3 && !q_alter) begin q_alter = 1'b1; pk[0][23] = ~pk[0][23]; end
           pk[np-1][127:96] = 32'd0; pk[np-1][127:96] = pk_crc(np);
           rrp_pend = 1'b0;
@@ -304,21 +320,21 @@ module hmc_link #(
         end else begin
           got_pkt = 1'b0;
           if (uq_pk > 0) begin
-            lng = uq[uq_r][11:7];
+            lng = lng_of(uq[uq_r]);
             if (tokens >= lng && sp_n < 400) begin
               for (k = 0; k < lng; k = k + 1) pk[k] = uq[(uq_r + k) % 256];
-              tk = rtc_code(ret_tok > 64 ? 64 : ret_tok);
+              tk = rtc_code(ret_tok > MAXRTC ? MAXRTC : ret_tok);
               ret_tok = ret_tok - rtc_val(tk);
-              build_tail(lng, seq, (wpos + lng) % 512, rrp_val, tk);
+              build_tail(lng, seq, (wpos + lng) % FRPMOD, rrp_val, tk);
               seq = (seq + 1) & 7; tokens = tokens - lng;
               uq_r = (uq_r + lng) % 256; uq_pk = uq_pk - 1;
               save_and_send(lng); txf = cur[0]; rrp_pend = 1'b0; got_pkt = 1'b1;
             end
           end
           if (!got_pkt && ret_tok > 0 && sp_n < 400) begin
-            tk = rtc_code(ret_tok > 64 ? 64 : ret_tok);
+            tk = rtc_code(ret_tok > MAXRTC ? MAXRTC : ret_tok);
             ret_tok = ret_tok - rtc_val(tk);
-            flow_pkt(CMD_TRET, seq, (wpos + 1) % 512, rrp_val, tk);
+            flow_pkt(CMD_TRET, seq, (wpos + 1) % FRPMOD, rrp_val, tk);
             seq = (seq + 1) & 7;
             save_and_send(1); txf = cur[0]; rrp_pend = 1'b0; got_pkt = 1'b1;
           end

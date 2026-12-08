@@ -24,10 +24,10 @@ fn ids(c: &PreChecker) -> Vec<&'static str> {
 }
 
 fn pre(frag: &[(Ps, Ps)], avail: Ps) -> TxFrame {
-    TxFrame { prio: 0, express: false, fragments: frag.to_vec(), available: avail, line_free: 0 }
+    TxFrame { prio: 0, express: false, fragments: frag.to_vec(), available: avail, line_free: 0, express_busy_until: 0 }
 }
 fn exp(start: Ps, avail: Ps) -> TxFrame {
-    TxFrame { prio: 7, express: true, fragments: vec![(start, start + 100_000)], available: avail, line_free: 0 }
+    TxFrame { prio: 7, express: true, fragments: vec![(start, start + 100_000)], available: avail, line_free: 0, express_busy_until: 0 }
 }
 
 #[test]
@@ -48,13 +48,13 @@ fn p1_status_table() {
     c.frame(&exp(1_000_000, 1_000_000));
     assert!(ids(&c).is_empty());
     let mut c = chk();
-    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "negative: an express priority sent preemptable");
     let mut c = chk();
-    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(0, 40_000), (50_000, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(0, 40_000), (50_000, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "exact: an express frame in two fragments");
     let mut c = chk();
-    c.frame(&TxFrame { prio: 0, express: true, fragments: vec![(0, 90_000)], available: 0, line_free: 0 });
+    c.frame(&TxFrame { prio: 0, express: true, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 });
     assert_eq!(ids(&c), vec!["TSN-P1"], "a preemptable priority sent as express");
 }
 
@@ -110,6 +110,33 @@ fn p4_express_delay() {
 }
 
 #[test]
+fn p4_waits_behind_express_in_full_and_behind_preemptable_only_one_fragment() {
+    // behind an express packet that occupies the line until 2 500 000 ps the express frame waits legitimately
+    let mut c = chk();
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(2_500_000, 2_600_000)], available: 2_000_000, line_free: 2_500_000, express_busy_until: 2_500_000 });
+    assert!(ids(&c).is_empty());
+    // behind a preemptable mPacket that ended at 2 500 000 ps (line_free) the wait counts from the availability
+    let mut c = chk();
+    c.frame(&TxFrame { prio: 7, express: true, fragments: vec![(2_500_000, 2_600_000)], available: 2_000_000, line_free: 2_500_000, express_busy_until: 0 });
+    assert_eq!(ids(&c), vec!["TSN-P4"]);
+}
+
+#[test]
+fn p3_a_frame_available_within_hold_advance_before_a_hold_waits_for_the_release() {
+    // the window is 400 .. 600 ns, holdAdvance 100 ns and the selection latency 12 800 ps: a frame available from 287 200 ps on may be deferred to the release (a Port that
+    // evaluates its queues once per clock sees a frame that became ready a clock earlier inside the lead), one that became ready a ps earlier is not
+    let mut c = chk();
+    c.frame(&pre(&[(600_000, 700_000)], 287_200));
+    assert!(ids(&c).is_empty(), "available exactly holdAdvance + latency before the hold: deferred to the release");
+    let mut c = chk();
+    c.frame(&pre(&[(287_199 + 12_801, 380_000)], 287_199));
+    assert_eq!(ids(&c), vec!["TSN-P3"], "one ps earlier it is not deferred and starting later than the latency is late");
+    let mut c = chk();
+    c.frame(&pre(&[(287_199 + 12_800, 380_000)], 287_199));
+    assert!(ids(&c).is_empty(), "at the latency it starts in time");
+}
+
+#[test]
 fn p5_advance() {
     // holdAdvance 100 ns, releaseAdvance 50 ns: the window is 400 .. 600 ns
     let mut c = chk();
@@ -126,7 +153,50 @@ fn p5_advance() {
     assert_eq!(ids(&c), vec!["TSN-P5"], "negative");
 }
 
+/// (rule id, kind, ids reported): `neg` a gross violation, `limit` the last conforming case, `exact` one unit (a ps, a fragment) beyond it.
+fn cases() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+    let on = |f: TxFrame| {
+        let mut c = chk();
+        c.frame(&f);
+        ids(&c)
+    };
+    let req = |h: Ps, r: Ps| {
+        let mut c = chk();
+        c.requests(&[h], &[r]);
+        ids(&c)
+    };
+    let lim4 = 80 * 800 + 12_800;
+    let express = |prio: u8, frags: Vec<(Ps, Ps)>| TxFrame { prio, express: true, fragments: frags, available: 0, line_free: 0, express_busy_until: 0 };
+    vec![
+        ("TSN-P1", "neg", on(TxFrame { prio: 7, express: false, fragments: vec![(0, 90_000)], available: 0, line_free: 0, express_busy_until: 0 })),
+        ("TSN-P1", "limit", on(pre(&[(0, 100_000), (150_000, 250_000)], 0))),
+        ("TSN-P1", "exact", on(express(7, vec![(0, 40_000), (50_000, 90_000)]))),
+        ("TSN-P2", "neg", on(pre(&[(450_000, 550_000)], 450_000))),
+        ("TSN-P2", "limit", on(pre(&[(300_000, 400_000)], 300_000))),
+        ("TSN-P2", "exact", on(pre(&[(300_000, 400_001)], 300_000))),
+        ("TSN-P3", "neg", on(pre(&[(900_000, 990_000)], 450_000))),
+        ("TSN-P3", "limit", on(pre(&[(600_000 + 12_800, 700_000)], 450_000))),
+        ("TSN-P3", "exact", on(pre(&[(600_000 + 12_801, 700_000)], 450_000))),
+        ("TSN-P4", "neg", on(exp(2_500_000, 2_000_000))),
+        ("TSN-P4", "limit", on(exp(2_000_000 + lim4, 2_000_000))),
+        ("TSN-P4", "exact", on(exp(2_000_000 + lim4 + 1, 2_000_000))),
+        ("TSN-P5", "neg", req(399_000, 599_000)),
+        ("TSN-P5", "limit", req(300_000, 550_000)),
+        ("TSN-P5", "exact", req(300_001, 550_000)),
+    ]
+}
+
 #[test]
 fn coverage() {
-    assert_eq!(PreRule::ALL.len(), 5);
+    let cs = cases();
+    for r in PreRule::ALL {
+        let id = r.id();
+        for kind in ["neg", "limit", "exact"] {
+            let hits: Vec<_> = cs.iter().filter(|c| c.0 == id && c.1 == kind).collect();
+            assert_eq!(hits.len(), 1, "{id} has {} {kind} cases", hits.len());
+            let want: Vec<&str> = if kind == "limit" { vec![] } else { vec![id] };
+            assert_eq!(hits[0].2, want, "{id} {kind}");
+        }
+    }
+    assert_eq!(cs.len(), 3 * PreRule::ALL.len(), "a case for a rule that is not in the catalogue");
 }

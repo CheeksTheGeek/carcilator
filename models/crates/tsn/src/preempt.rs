@@ -70,8 +70,11 @@ pub struct TxFrame {
     pub fragments: Vec<(Ps, Ps)>,
     /// when the frame became available for transmission (queued and its class allowed)
     pub available: Ps,
-    /// number of preemptions the frame suffered = fragments - 1
+    /// when the line became free before the frame's first fragment (the end of the previous mPacket and its gap)
     pub line_free: Ps,
+    /// until when earlier EXPRESS packets (which cannot be interrupted) occupied the line: an express frame behind them waits legitimately; behind a preemptable mPacket it does not
+    /// (`TSN-P4` measures the wait behind a preemptable frame)
+    pub express_busy_until: Ps,
 }
 
 pub struct PreChecker {
@@ -105,7 +108,7 @@ impl PreChecker {
             // P3: after the release (or when available) a preemptable frame starts within the selection latency, unless it is inside a hold window
             let mut ready = f.available.max(f.line_free);
             for &(hs, he) in &self.windows {
-                if ready >= hs && ready < he {
+                if ((ready + self.cfg.hold_advance + self.cfg.lat) as i64) >= lim("P3.lead", hs as i64) && ready < he {
                     ready = he;
                 }
             }
@@ -113,8 +116,8 @@ impl PreChecker {
                 self.log.report(PreRule::Release, t, format!("a preemptable frame was available from {ready} ps (hold released) but started at {t} ps"));
             }
         } else {
-            // P4: an express frame is delayed at most by the time to the next preemption point
-            let ready = f.available.max(f.line_free);
+            // P4: an express frame is delayed at most by the time to the next preemption point of the preemptable frame it waits behind; earlier express packets are waited for in full
+            let ready = f.available.max(f.express_busy_until);
             if (t as i64) > lim("P4.delay", (ready + self.cfg.express_delay + self.cfg.lat) as i64) {
                 self.log.report(PreRule::ExpressDelay, t, format!("an express frame available from {ready} ps started at {t} ps: later than the {} ps a fragment can take", self.cfg.express_delay));
             }

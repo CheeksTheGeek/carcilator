@@ -54,15 +54,25 @@ impl BridgeCfg {
     }
 }
 
+/// What the Bridge Port decided for a frame that passed the ingress stage: its priority, the IPV of the stream gate and the queue the design used.
+#[derive(Clone, Copy, Debug)]
+struct Rec {
+    id: u32,
+    prio: u8,
+    ipv: Option<u8>,
+    queue: usize,
+}
+
 pub struct BridgePort {
     pub ingress: PsfpChecker,
     pub egress: PortChecker,
     pub log: Log<BridgeRule>,
+    recs: Vec<Rec>,
 }
 
 impl BridgePort {
     pub fn new(psfp: Psfp, port: PortCfg) -> BridgePort {
-        BridgePort { ingress: PsfpChecker::new(psfp), egress: PortChecker::new(port), log: Log::default() }
+        BridgePort { ingress: PsfpChecker::new(psfp), egress: PortChecker::new(port), log: Log::default(), recs: Vec::new() }
     }
 
     /// A frame of stream `handle`, priority `prio`, `sdu` octets of SDU and `len` octets DA .. FCS (frame id `id`) is received at `t`. `dut` is what the design did: its
@@ -80,8 +90,24 @@ impl BridgePort {
                 self.log.report(BridgeRule::KeepsPriority, t, format!("frame {id}: the IPV only selects the queue, the frame keeps priority {prio} but is transmitted with {dut_tx_prio}"));
             }
             if let Some(q) = dut_queue {
+                self.recs.push(Rec { id, prio, ipv, queue: q });
                 self.egress.enq(t, id, (0..8u8).find(|&p| self.egress.cfg.prio_to_tc[p as usize] as usize == q).unwrap_or(0), len);
             }
+        }
+    }
+
+    /// A frame starts on the wire at `t` with the PCP `wire_prio`. A frame with an IPV must carry the priority it was received with (`TSN-BR2`, judged on the wire); the class it
+    /// is taken from is the queue the ingress stage put it in (a frame without an IPV: the class of its wire priority, `TSN-S4`).
+    pub fn transmit(&mut self, t: Ps, id: u32, wire_prio: u8, len: u32) {
+        let rec = self.recs.iter().find(|r| r.id == id).copied();
+        match rec {
+            Some(r) if r.ipv.is_some() => {
+                if wire_prio != r.prio {
+                    self.log.report(BridgeRule::KeepsPriority, t, format!("frame {id}: received with priority {} and the IPV only selects the queue, but transmitted with priority {wire_prio}", r.prio));
+                }
+                self.egress.tx_in_class(t, id, wire_prio, r.queue, len);
+            }
+            _ => self.egress.tx(t, id, wire_prio, len),
         }
     }
 }

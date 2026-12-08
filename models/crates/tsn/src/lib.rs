@@ -18,6 +18,7 @@ pub mod endstation;
 pub mod gcl;
 pub mod gptp;
 pub mod history;
+pub mod monitor;
 pub mod mutation;
 pub mod port;
 pub mod preempt;

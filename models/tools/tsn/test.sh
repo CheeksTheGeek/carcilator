@@ -22,4 +22,6 @@ taskset -c "$CPUS" cargo clippy -j4 -p tsn --all-targets -- -D warnings
 cd "$HERE/crates/tsn-carc"
 taskset -c "$CPUS" cargo clippy -j4 --all-targets -- -D warnings
 python3 -I "$HERE/tools/tsn/gen_shell.py" --out "$TMPDIR/shell_check.sv" --sched "$TMPDIR/tsn_sched_check.svh"
+python3 -I "$HERE/tools/tsn/gen_seeds.py" --check
+python3 -I "$HERE/tools/tsn/gen_mutation_targets.py" --check
 echo "tsn: all gates passed"

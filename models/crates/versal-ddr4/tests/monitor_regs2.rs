@@ -44,7 +44,7 @@ fn the_never_cleared_hypothesis_does_not_depend_on_which_register_holds_the_flip
 
 #[test]
 fn a_lost_error_leaves_no_count() {
-    let (a, b) = (data(36), data(37));
+    let a = data(36);
     // a CE returned corrupted with OKAY, status 0: the error was lost: the counter reads 0 too
     let mut t = T::new();
     t.inject(0x2000, 0x100, 0, &a);

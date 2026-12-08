@@ -2,14 +2,16 @@
 
 This repository contains code under two licences.
 
-## 1. GPL-3.0-or-later: the pcieVhost port
+## 1. GPL-3.0-or-later: the pcieVhost port and the USB 3 PIPE PHY
 
-These crates are a Rust port of [pcieVhost](https://github.com/wyvernSemi/pcievhost) (Copyright Simon Southwell), which is licensed under the GNU General Public License, version 3 or later. They are distributed under the same licence:
+The `pcie-*` and `pcievhost*` crates below are a Rust port of, or are built on, [pcieVhost](https://github.com/wyvernSemi/pcievhost) (Copyright Simon Southwell), which is licensed under the GNU General Public License, version 3 or later; they are distributed under the same licence. `crates/usb3-pipe` (the PIPE 7.1 USB-mode PHY model and checker) is written in this repository from the PIPE and USB 3.2 specifications; its owner has placed it under the GPL too, and it depends on no proprietary crate (it carries its own 8b/10b and compliance-pattern primitives; `usb3-pipe-carc` bridges to the proprietary `usb3` types). No GPL crate depends on a proprietary one (`tools/license/test.sh` enforces that and that this list equals the crates whose manifests say `GPL-3.0-or-later`); proprietary crates may depend on GPL ones.
 
 - `crates/pcievhost`
 - `crates/pcievhost-cref`
 - `crates/pcievhost-scenarios`
 - `crates/pcie-pipe`
+- `crates/pcie-pipe-carc`
+- `crates/pcievhost-carc`
 - `crates/pcie-flit-phy`
 - `crates/usb3-pipe`
 - any other file carrying an `SPDX-License-Identifier: GPL-3.0-or-later` header

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE signals of one lane, USB mode, 5.0 GT/s, 8-bit interface, PCLK = symbol clock (500 MHz class, PIPE Table 3-3), original PIPE architecture
 //! (Rev 7.1 Tables 6-1..6-22; USB columns).
 
@@ -44,12 +44,16 @@ pub struct MacSigs {
     /// `TxOnesZeros` (PHY Tx Control1 register 401h bit 0, a level; 8b/10b modes only): the transmitter sends alternating runs of ones and zeros (compliance patterns CP7 / CP8)
     /// whatever TxData says.
     pub tx_ones_zeros: bool,
+    /// `SerDesArch` (PIPE 7.1 Table 6-5): the MAC encodes; `TxData[9:0]` carries one 10-bit code group per PCLK (5 GT/s, Table 3-3 SerDes widths) and TxDataK, the 8b/10b encoder and the
+    /// polarity inversion are the MAC's. Changed only during reset.
+    pub serdes_arch: bool,
+    pub tx_data10: u16,
 }
 
 impl Default for MacSigs {
     /// What a MAC drives during reset (section 8.2): P2, electrical idle, no detect.
     fn default() -> Self {
-        MacSigs { reset_n: false, power_down: pd::P2, tx_data: 0, tx_data_k: false, tx_elec_idle: true, tx_detect_rx: false, rx_termination: false, rx_polarity: false, rx_eidetect_disable: false, rate: 0, tx_start_block: false, tx_sync_header: 0, tx_data_valid: true, tx_ones_zeros: false }
+        MacSigs { reset_n: false, power_down: pd::P2, tx_data: 0, tx_data_k: false, tx_elec_idle: true, tx_detect_rx: false, rx_termination: false, rx_polarity: false, rx_eidetect_disable: false, rate: 0, tx_start_block: false, tx_sync_header: 0, tx_data_valid: true, tx_ones_zeros: false, serdes_arch: false, tx_data10: 0 }
     }
 }
 
@@ -72,4 +76,6 @@ pub struct PhySigs {
     /// Not a PIPE pin: this block's header was corrupted on the line (`Phy::bh_inject`); `RxSyncHeader` carries the raw bits, the block itself is a data block (rule `U3-PIPE-11` does not
     /// judge the header bits of such a block, the PHY passes them on, PIPE 8.15).
     pub rx_hdr_injected: bool,
+    /// SerDes architecture: `RxData[9:0]`, one received code group per cycle, RxValid = the recovered clock is stable (Table 6-8), RxStatus only 011b at a receiver detect.
+    pub rx_data10: u16,
 }

@@ -8,6 +8,9 @@ Rev 6.x PDF; 7.1 supersedes it and covers PCIe up to 64 GT/s, with 128 GT/s rows
 `p.N` (the page number printed in the footer of the PDF). The document licence allows internal reproduction only, so this file is an
 extraction in our words, not a copy; `rules.md` holds the testable statements.
 
+> Other PHY modes, the SerDes architecture, MacCLK, deep power management, near-end loopback and pair switching are in `crates/pipe71`: rules `rules-modes.md` (`P71-*`),
+> version history `versions.md`, design and specification inconsistencies `docs/design/pipe71.md`, resume note `wip/STATE.md`, mutation `mutation-report71.md`.
+
 ## 1. Architectures (§2.6, §4.1, §4.2)
 
 * **Original PIPE** (§4.1, Fig 4-4..4-7): the PHY holds the 8b/10b (2.5/5 GT/s) or 128b/130b (8/16/32 GT/s) encoder/decoder, the

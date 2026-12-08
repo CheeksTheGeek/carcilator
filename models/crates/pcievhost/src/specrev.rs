@@ -130,3 +130,11 @@ impl RevFilter {
         RevFilter { rev, applies: self.applies }
     }
 }
+
+/// A stand-in rule table for the tests of this crate (which depends on no revision table): whether rule `id` "exists" at revision index `rev` is a fixed, arbitrary function of both, so
+/// that a test can tell a filter that consults the table (and the revision) from one that keeps everything or nothing. The real table (`pcie_rev::applies_index`) is judged against its
+/// independent oracle, for every rule ID of this crate, by `crates/pcie-rev/tests/rule_tables_pcievhost.rs`.
+#[cfg(test)]
+pub(crate) fn test_applies(id: &str, rev: usize) -> bool {
+    !(id.len() + rev + usize::from(id.as_bytes()[id.len() - 1])).is_multiple_of(3)
+}

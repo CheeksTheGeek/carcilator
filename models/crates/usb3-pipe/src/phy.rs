@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE USB PHY model (Gen 1, 8-bit, one symbol per PCLK): 8b/10b, LFPS envelope, receiver detect, power states P0..P3, polarity inversion, symbol lock. The line side
 //! is [`LineItem`] per symbol time (idle / LFPS / 10-bit code group) plus the far end's receiver-termination state for receiver detect.
 //! Choices not fixed by PIPE are marked "defined here": symbol lock = first COM after electrical idle (symbols before it are dropped with RxValid low), no elastic
@@ -6,9 +6,9 @@
 
 use crate::pipe::*;
 use std::collections::VecDeque;
-use usb3::checker::LineItem;
-use usb3::code::*;
-use usb3::sym::Sym;
+use crate::line::LineItem;
+use crate::code::*;
+use crate::line::Sym;
 
 /// Fixed latencies in PCLK cycles (1 cycle = 2 ns). All are well inside the PIPE limits (LFPS reflect 120 ns = 60 cycles, P1 -> P0 300 ns, LFPS transmit 100 ns).
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +52,8 @@ pub enum PhyFault {
     TxBlockMixCtl,
     /// 10 GT/s: one bit of an unencoded compliance pattern (the first bit of the 5001st symbol time of the pattern run) is inverted (rule U3-Q1).
     TxPatBit,
+    /// SerDes architecture: one original-PIPE RxStatus code (SKP removed) while receiving (rule P71-SDS-02).
+    SerdesRxStatus,
 }
 
 pub struct Phy {
@@ -88,7 +90,7 @@ pub struct Phy {
     oz_n: usize,
     oz_ones: bool,
     /// The unencoded pattern generator (CP10..CP16) and the symbol times sent since the pattern mode started.
-    pat: usb3::comp::PatGen,
+    pat: crate::comp::PatGen,
     pat_ticks: u64,
     /// The receive pair of this lane is swapped on the board (a physical property, set by the test bench): every bit that arrives is the complement of the bit sent, until the MAC
     /// asserts RxPolarity (PIPE 8.17: the PHY inverts the received data while RxPolarity is asserted). USB3 6.4.2, 6.13.7.
@@ -98,6 +100,8 @@ pub struct Phy {
     pub bh_inject: Option<u8>,
     /// Header errors injected so far.
     pub bh_injected: u32,
+    /// SerDes architecture: consecutive code groups received (the recovered clock is stable after eight).
+    serdes_rx_run: u32,
 }
 
 impl Phy {
@@ -135,6 +139,7 @@ impl Phy {
             pair_swapped: false,
             bh_inject: None,
             bh_injected: 0,
+            serdes_rx_run: 0,
         };
         p.reset_queues();
         p
@@ -302,6 +307,12 @@ impl Phy {
         let tx_item = match self.pd {
             // the transmitter is off while the signalling rate changes (PIPE 8.2): nothing goes on the line
             pd::P0 if self.rate_pending.is_some() && !m.tx_elec_idle => LineItem::Idle,
+            pd::P0 if m.serdes_arch && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 0 => {
+                // SerDes architecture (PIPE 4.2): the PHY only serialises; the MAC has encoded (TxOnesZeros and TxData / TxDataK are "not used in the SerDes architecture", Tables 6-19, 7-13)
+                LineItem::Code(m.tx_data10 & 0x3ff)
+            }
+            // defined here: SerDes at 10 GT/s (USB 128b/132b on 10-bit slices, Table 3-3) is not modelled; nothing is transmitted
+            pd::P0 if m.serdes_arch && !m.tx_elec_idle && !m.tx_detect_rx => LineItem::Idle,
             pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 10 GT/s unencoded compliance patterns CP10..CP16 (USB3 Table 6-14, "not 128b132b encoded"); PIPE 7.1 has no register for them: defined here, TxOnesZeros at 10 GT/s
                 // selects the pattern whose number is on TxData[4:0] (usb3::comp)
@@ -338,12 +349,12 @@ impl Phy {
             }
             pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx => {
                 // TxOnesZeros (PIPE 7.1.12): alternating runs of ones and zeros, `ONES_RUN` ten-bit groups (100 bits, defined here; 50..250 allowed) each, data ignored
-                if self.oz_n >= usb3::comp::ONES_RUN {
+                if self.oz_n >= crate::comp::ONES_RUN {
                     self.oz_n = 0;
                     self.oz_ones = !self.oz_ones;
                 }
                 self.oz_n += 1;
-                LineItem::Code(if self.oz_ones { usb3::comp::GROUP_ONES } else { usb3::comp::GROUP_ZEROS })
+                LineItem::Code(if self.oz_ones { crate::comp::GROUP_ONES } else { crate::comp::GROUP_ZEROS })
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));
@@ -377,6 +388,7 @@ impl Phy {
                     self.rd_free = true;
                     self.lfps_rx_n = 0;
                     self.rx_pos = 0;
+                    self.serdes_rx_run = 0;
                 }
                 LineItem::Lfps => {
                     self.rx2.clear();
@@ -400,6 +412,18 @@ impl Phy {
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
                 LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) | LineItem::PatBits22(..) => {}
+                LineItem::Code(g) if m.serdes_arch => {
+                    // the recovered clock is stable once a few groups have arrived; the MAC does symbol lock, polarity and decoding
+                    self.lfps_rx_n = 0;
+                    r.rx_elec_idle = false;
+                    self.serdes_rx_run = (self.serdes_rx_run + 1).min(64);
+                    r.rx_valid = self.serdes_rx_run >= 8;
+                    // a swapped pair is a physical fact: the groups arrive inverted and only the MAC (RxPolarity is not a PHY function here) can undo it
+                    r.rx_data10 = if self.pair_swapped { !g & 0x3ff } else { g & 0x3ff };
+                    if self.fault == PhyFault::SerdesRxStatus && self.serdes_rx_run == 20 {
+                        r.rx_status = rxs::SKP_REMOVED; // an original-PIPE status code on the SerDes architecture (rule P71-SDS-02)
+                    }
+                }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

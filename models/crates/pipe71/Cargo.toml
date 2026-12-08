@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# PIPE 7.1 beyond the two single-protocol crates: the per-mode tables (generated from the specification text), the SerDes architecture, USB4, SATA, DisplayPort,
+# MacCLK, deep power management, near-end loopback, pair switching. Written from the specification; nothing here derives from the GPL `pcie-pipe` crate
+# (it has its own message-bus framing from Tables 6-9..6-14) and it depends on no GPL crate (PLAN.md section 7).
+[package]
+name = "pipe71"
+description = "PIPE 7.1 modes: generated rate/width/PCLK tables, SerDes architecture, USB4 / SATA / DisplayPort / PCIe 64-128 GT/s pins, PHY and MAC models, protocol checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }

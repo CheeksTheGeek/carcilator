@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The PIPE 7.1 mode checker (crates/pipe71, rules P71-*) as a Carcilator foreign module that only OBSERVES the PIPE pins of a PHY shell. It is instantiated
+# by the SystemVerilog shell next to the PHY's own foreign module and shares no Rust dependency with it: the GPL-3.0-or-later PHY crates (pcie-pipe,
+# pcie-pipe-carc) never depend on this proprietary crate (tools/pipe/license_gate.sh enforces it).
+# Cargo.toml is GENERATED from this template by the build scripts: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree. Not a workspace member.
+[package]
+name = "pipe71-carc"
+description = "PIPE 7.1 mode checker as a pin-observing Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+pipe71 = { path = "../pipe71" }
+
+[profile.release]
+debug = 1

@@ -1,11 +1,11 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The PIPE USB-mode protocol checker: watches the MAC and PHY signals of one lane every PCLK (and, for the latency rules, the line items on both sides) and reports
 //! violations of [`PipeRule`]. MAC-side rules (U3-PIPE-1..6) check the MAC under test; PHY-side rules (7, 8) check the PHY.
 
 use crate::pipe::*;
 use crate::rules::PipeRule;
-use periph::Violation;
-use usb3::checker::LineItem;
+use crate::rules::Violation;
+use crate::line::LineItem;
 
 pub struct PipeChecker {
     pub v: Vec<Violation<PipeRule>>,
@@ -292,7 +292,7 @@ impl PipeChecker {
         }
         // ---- 10 GT/s block mode ----
         if m.rate != prev.rate {
-            if !((m.power_down == pd::P0 || m.power_down == pd::P1) && m.tx_elec_idle) {
+            if !((m.power_down == pd::P0 || m.power_down == pd::P2) && m.tx_elec_idle) {
                 self.flag(PipeRule::RateChange, format!("Rate {} -> {} with PowerDown {} TxElecIdle {}", prev.rate, m.rate, m.power_down, m.tx_elec_idle));
             }
             self.rate_open = true;

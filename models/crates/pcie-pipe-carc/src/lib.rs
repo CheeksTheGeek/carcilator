@@ -129,140 +129,8 @@ impl Foreign for PipePhyCore {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
-        let p = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
-        let lanes = p("Lanes", 1) as usize;
-        let pclk_mhz = p("PclkMHz", 500) as u32;
-        let max_rate = p("MaxRate", 1) as u8;
-        let pclk_input = p("PclkInput", 1) != 0;
-        let mut cfg = PhyCfg::new(lanes, pclk_mhz);
-        cfg.max_rate = max_rate;
-        cfg.pclk_input = pclk_input;
-        if let Some(a) = init.plusarg("PIPE_SKP_ADJUST=") {
-            cfg.skp_adjust = a.parse().unwrap_or(0);
-        }
-        if let Some(f) = init.plusarg("PIPE_PHY_FAULT=") {
-            assert!(phy_fault(f, &mut cfg.faults), "pcie-pipe-carc: unknown +PIPE_PHY_FAULT={f}");
-        }
-        // the lane a PHY fault hits (every lane when absent)
-        if let Some(l) = init.plusarg("PIPE_FAULT_LANE=") {
-            cfg.faults.lane = Some(l.parse().expect("+PIPE_FAULT_LANE=<lane>"));
-        }
-        // line-side stimuli: lane-to-lane skew in symbol times (`1,2,3` per lane), swapped lanes (bit mask), clock offset of the
-        // elastic buffer, a bad code group in the n-th SKP of a lane, a beacon window, the asynchronous power handshake
-        if let Some(v) = init.plusarg("PIPE_LANE_SKEW=") {
-            cfg.lane_skew = v.split(',').map(|x| x.trim().parse().expect("+PIPE_LANE_SKEW=a,b,c")).collect();
-        }
-        if let Some(v) = init.plusarg("PIPE_RX_INVERT=") {
-            cfg.rx_invert = parse_num(v) as u32;
-        }
-        if let Some(v) = init.plusarg("PIPE_EB_PPM=") {
-            cfg.eb.ppm = v.parse().expect("+PIPE_EB_PPM=<ppm>");
-        }
-        if let Some(v) = init.plusarg("PIPE_EB_THRESH=") {
-            cfg.eb.thresh = v.parse().expect("+PIPE_EB_THRESH=<n>");
-        }
-        if let Some(v) = init.plusarg("PIPE_LINE_ERR_SKP=") {
-            let (l, n) = v.split_once(':').expect("+PIPE_LINE_ERR_SKP=<lane>:<n>");
-            cfg.line_error_skp = Some((l.parse().expect("lane"), n.parse().expect("n")));
-        }
-        if let Some(v) = init.plusarg("PIPE_BEACON=") {
-            let (a, b) = v.split_once(':').expect("+PIPE_BEACON=<from>:<to> (PCLK cycles)");
-            cfg.beacon_rx = Some((a.parse().expect("from"), b.parse().expect("to")));
-        }
-        cfg.async_power = init.plusarg("PIPE_ASYNC_POWER=") == Some("1");
-        // a PHY that "requires dynamic preset coefficient updates" (7.1.16): `1` the model's presets, FS 24 / LF 8; `alt` a PHY with FS 20 / LF 6 and
-        // other preset rows (what a MAC that took its coefficients from `train.rs` would get wrong)
-        let mbeq = match init.plusarg("PIPE_MBEQ=") {
-            Some("1") => {
-                cfg.mb_eq = Some(MbEqCfg::default());
-                true
-            }
-            Some("alt") => {
-                cfg.mb_eq = Some(MbEqCfg::alt());
-                true
-            }
-            _ => false,
-        };
-        let lp: Vec<LanePorts> = (0..lanes)
-            .map(|l| {
-                let i = |n: &str| idx(init, false, &format!("{n}_{l}"));
-                let o = |n: &str| idx(init, true, &format!("{n}_{l}"));
-                LanePorts {
-                    tx_data: i("tx_data"),
-                    tx_data_k: i("tx_data_k"),
-                    tx_data_valid: i("tx_data_valid"),
-                    tx_elec_idle: i("tx_elec_idle"),
-                    tx_detect_rx: i("tx_detect_rx"),
-                    tx_compliance: i("tx_compliance"),
-                    power_down: i("power_down"),
-                    rate: i("rate"),
-                    width: i("width"),
-                    pclk_rate: i("pclk_rate"),
-                    rx_standby: i("rx_standby"),
-                    rx_termination: i("rx_termination"),
-                    m2p: i("m2p_message_bus"),
-                    pclk_change_ack: i("pclk_change_ack"),
-                    async_power_change_ack: i("async_power_change_ack"),
-                    rx_data: o("rx_data"),
-                    rx_data_k: o("rx_data_k"),
-                    rx_valid: o("rx_valid"),
-                    rx_data_valid: o("rx_data_valid"),
-                    rx_status: o("rx_status"),
-                    rx_elec_idle: o("rx_elec_idle"),
-                    phy_status: o("phy_status"),
-                    rx_standby_status: o("rx_standby_status"),
-                    p2m: o("p2m_message_bus"),
-                    pclk_change_ok: o("pclk_change_ok"),
-                    tx_start_block: idx_opt(init, false, &format!("tx_start_block_{l}")),
-                    tx_sync_header: idx_opt(init, false, &format!("tx_sync_header_{l}")),
-                    rx_start_block: idx_opt(init, true, &format!("rx_start_block_{l}")),
-                    rx_sync_header: idx_opt(init, true, &format!("rx_sync_header_{l}")),
-                }
-            })
-            .collect();
-        let cfg_async = cfg.async_power;
-        let rev = match init.plusarg("PIPE_SPEC_REV=") {
-            None => pcievhost::specrev::RevFilter::default(),
-            Some(v) => {
-                let r = pcievhost::specrev::SpecRev::parse(v).unwrap_or_else(|| panic!("pcie-pipe: +PIPE_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"));
-                pcievhost::specrev::RevFilter { rev: r, applies: pcie_rev::applies_index }
-            }
-        };
-        let spec = init.plusarg("PIPE_SPEC=") == Some("1");
-        let phy = if spec {
-            let mut node = TrainNode::new(TrainCfg::new(Role::Usp, lanes, max_rate));
-            node.enable_check();
-            let mut p = Phy::with_node(cfg, node);
-            p.enable_mac_check();
-            p
-        } else {
-            Phy::new(cfg, partner::endpoint(1, lanes as u32, max_rate >= 1))
-        };
-        PipePhyCore {
-            phy,
-            spec,
-            spec_cursor: (0, 0),
-            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, rev: rev.rev, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
-            reg: if mbeq { (0..lanes).map(|l| RegChecker::new(RegCfg::new(pclk_mhz, l, true))).collect() } else { Vec::new() },
-            mbeq,
-            link: LinkChecker::new(),
-            check: init.plusarg("PIPE_CHECK=") != Some("0"),
-            stop_on_violation: init.plusarg("PIPE_STOP_ON_VIOLATION=") != Some("0"),
-            rev,
-            last: vec![PhySigs { phy_status: true, rx_elec_idle: true, rx_standby_status: true, ..Default::default() }; lanes],
-            reset_n: idx(init, false, "reset_n"),
-            out_violations: idx(init, true, "chk_violations"),
-            out_edges: idx(init, true, "chk_edges"),
-            lanes: lp,
-            edges: 0,
-            reported: 0,
-            cursor: vec![0; 2 * lanes + 1],
-            x_reports: 0,
-            stop_at: None,
-            violations: Vec::new(),
-        }
+        Self::with_applies(init, |_, _| true)
     }
-
     fn reset(&mut self, io: &mut Io<'_>) {
         for (l, ports) in self.lanes.iter().enumerate() {
             Self::drive(io, ports, &self.last[l]);
@@ -366,10 +234,8 @@ impl Foreign for PipePhyCore {
             }
         }
         self.last = self.phy.tick(&mac);
-        if self.spec && self.edges % 20000 == 0 {
-            if let Some(n) = self.phy.node() {
-                io.print(&format!("pcie-pipe: spec partner at PCLK {}: {:?} rate {} stats {:?} node {:?}\n", self.edges, n.core.state(), n.core.rate(), n.core.stats, n.stats));
-            }
+        if self.spec && self.edges.is_multiple_of(20000) && let Some(n) = self.phy.node() {
+            io.print(&format!("pcie-pipe: spec partner at PCLK {}: {:?} rate {} stats {:?} node {:?}\n", self.edges, n.core.state(), n.core.rate(), n.core.stats, n.stats));
         }
         if self.spec && self.check {
             // the lane checker on the partner's transmit pins and the checkers on the MAC's block-mode words / line pins
@@ -415,6 +281,142 @@ impl Foreign for PipePhyCore {
 }
 
 impl PipePhyCore {
+    /// Build the instance with `applies`, the function that says whether a rule ID exists at a Base Specification revision (`+PIPE_SPEC_REV=`; the trait's `new` applies every rule).
+    pub fn with_applies(init: &Init<'_>, applies: pcievhost::specrev::Applies) -> Self {
+        let p = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
+        let lanes = p("Lanes", 1) as usize;
+        let pclk_mhz = p("PclkMHz", 500) as u32;
+        let max_rate = p("MaxRate", 1) as u8;
+        let pclk_input = p("PclkInput", 1) != 0;
+        let mut cfg = PhyCfg::new(lanes, pclk_mhz);
+        cfg.max_rate = max_rate;
+        cfg.pclk_input = pclk_input;
+        if let Some(a) = init.plusarg("PIPE_SKP_ADJUST=") {
+            cfg.skp_adjust = a.parse().unwrap_or(0);
+        }
+        if let Some(f) = init.plusarg("PIPE_PHY_FAULT=") {
+            assert!(phy_fault(f, &mut cfg.faults), "pcie-pipe-carc: unknown +PIPE_PHY_FAULT={f}");
+        }
+        // the lane a PHY fault hits (every lane when absent)
+        if let Some(l) = init.plusarg("PIPE_FAULT_LANE=") {
+            cfg.faults.lane = Some(l.parse().expect("+PIPE_FAULT_LANE=<lane>"));
+        }
+        // line-side stimuli: lane-to-lane skew in symbol times (`1,2,3` per lane), swapped lanes (bit mask), clock offset of the
+        // elastic buffer, a bad code group in the n-th SKP of a lane, a beacon window, the asynchronous power handshake
+        if let Some(v) = init.plusarg("PIPE_LANE_SKEW=") {
+            cfg.lane_skew = v.split(',').map(|x| x.trim().parse().expect("+PIPE_LANE_SKEW=a,b,c")).collect();
+        }
+        if let Some(v) = init.plusarg("PIPE_RX_INVERT=") {
+            cfg.rx_invert = parse_num(v) as u32;
+        }
+        if let Some(v) = init.plusarg("PIPE_EB_PPM=") {
+            cfg.eb.ppm = v.parse().expect("+PIPE_EB_PPM=<ppm>");
+        }
+        if let Some(v) = init.plusarg("PIPE_EB_THRESH=") {
+            cfg.eb.thresh = v.parse().expect("+PIPE_EB_THRESH=<n>");
+        }
+        if let Some(v) = init.plusarg("PIPE_LINE_ERR_SKP=") {
+            let (l, n) = v.split_once(':').expect("+PIPE_LINE_ERR_SKP=<lane>:<n>");
+            cfg.line_error_skp = Some((l.parse().expect("lane"), n.parse().expect("n")));
+        }
+        if let Some(v) = init.plusarg("PIPE_BEACON=") {
+            let (a, b) = v.split_once(':').expect("+PIPE_BEACON=<from>:<to> (PCLK cycles)");
+            cfg.beacon_rx = Some((a.parse().expect("from"), b.parse().expect("to")));
+        }
+        cfg.async_power = init.plusarg("PIPE_ASYNC_POWER=") == Some("1");
+        // a PHY that "requires dynamic preset coefficient updates" (7.1.16): `1` the model's presets, FS 24 / LF 8; `alt` a PHY with FS 20 / LF 6 and
+        // other preset rows (what a MAC that took its coefficients from `train.rs` would get wrong)
+        let mbeq = match init.plusarg("PIPE_MBEQ=") {
+            Some("1") => {
+                cfg.mb_eq = Some(MbEqCfg::default());
+                true
+            }
+            Some("alt") => {
+                cfg.mb_eq = Some(MbEqCfg::alt());
+                true
+            }
+            _ => false,
+        };
+        let lp: Vec<LanePorts> = (0..lanes)
+            .map(|l| {
+                let i = |n: &str| idx(init, false, &format!("{n}_{l}"));
+                let o = |n: &str| idx(init, true, &format!("{n}_{l}"));
+                LanePorts {
+                    tx_data: i("tx_data"),
+                    tx_data_k: i("tx_data_k"),
+                    tx_data_valid: i("tx_data_valid"),
+                    tx_elec_idle: i("tx_elec_idle"),
+                    tx_detect_rx: i("tx_detect_rx"),
+                    tx_compliance: i("tx_compliance"),
+                    power_down: i("power_down"),
+                    rate: i("rate"),
+                    width: i("width"),
+                    pclk_rate: i("pclk_rate"),
+                    rx_standby: i("rx_standby"),
+                    rx_termination: i("rx_termination"),
+                    m2p: i("m2p_message_bus"),
+                    pclk_change_ack: i("pclk_change_ack"),
+                    async_power_change_ack: i("async_power_change_ack"),
+                    rx_data: o("rx_data"),
+                    rx_data_k: o("rx_data_k"),
+                    rx_valid: o("rx_valid"),
+                    rx_data_valid: o("rx_data_valid"),
+                    rx_status: o("rx_status"),
+                    rx_elec_idle: o("rx_elec_idle"),
+                    phy_status: o("phy_status"),
+                    rx_standby_status: o("rx_standby_status"),
+                    p2m: o("p2m_message_bus"),
+                    pclk_change_ok: o("pclk_change_ok"),
+                    tx_start_block: idx_opt(init, false, &format!("tx_start_block_{l}")),
+                    tx_sync_header: idx_opt(init, false, &format!("tx_sync_header_{l}")),
+                    rx_start_block: idx_opt(init, true, &format!("rx_start_block_{l}")),
+                    rx_sync_header: idx_opt(init, true, &format!("rx_sync_header_{l}")),
+                }
+            })
+            .collect();
+        let cfg_async = cfg.async_power;
+        let rev = match init.plusarg("PIPE_SPEC_REV=") {
+            None => pcievhost::specrev::RevFilter::default(),
+            Some(v) => {
+                let r = pcievhost::specrev::SpecRev::parse(v).unwrap_or_else(|| panic!("pcie-pipe: +PIPE_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"));
+                pcievhost::specrev::RevFilter { rev: r, applies }
+            }
+        };
+        let spec = init.plusarg("PIPE_SPEC=") == Some("1");
+        let phy = if spec {
+            let mut node = TrainNode::new(TrainCfg::new(Role::Usp, lanes, max_rate));
+            node.enable_check();
+            let mut p = Phy::with_node(cfg, node);
+            p.enable_mac_check();
+            p
+        } else {
+            Phy::new(cfg, partner::endpoint(1, lanes as u32, max_rate >= 1))
+        };
+        PipePhyCore {
+            phy,
+            spec,
+            spec_cursor: (0, 0),
+            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, rev: rev.rev, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
+            reg: if mbeq { (0..lanes).map(|l| RegChecker::new(RegCfg::new(pclk_mhz, l, true))).collect() } else { Vec::new() },
+            mbeq,
+            link: LinkChecker::new(),
+            check: init.plusarg("PIPE_CHECK=") != Some("0"),
+            stop_on_violation: init.plusarg("PIPE_STOP_ON_VIOLATION=") != Some("0"),
+            rev,
+            last: vec![PhySigs { phy_status: true, rx_elec_idle: true, rx_standby_status: true, ..Default::default() }; lanes],
+            reset_n: idx(init, false, "reset_n"),
+            out_violations: idx(init, true, "chk_violations"),
+            out_edges: idx(init, true, "chk_edges"),
+            lanes: lp,
+            edges: 0,
+            reported: 0,
+            cursor: vec![0; 2 * lanes + 1],
+            x_reports: 0,
+            stop_at: None,
+            violations: Vec::new(),
+        }
+    }
+
     fn drive(io: &mut Io<'_>, p: &LanePorts, s: &PhySigs) {
         io.set_output(p.rx_data, u64::from(s.rx_data));
         io.set_output(p.rx_data_k, u64::from(s.rx_data_k));

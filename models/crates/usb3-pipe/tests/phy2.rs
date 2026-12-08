@@ -1,9 +1,9 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The two-lane PHY (`Phy2`, Gen 1x2; PIPE 7.1 Table 10-1): two PHY slices with their own power state, status and data, lane 1 following the shared Rate / Reset# / TxDataValid
 //! pins of lane 0, LFPS on lane 0 only when only lane 0 asks for it, and each lane's PIPE checker silent on a correct MAC.
 
-use usb3::checker::LineItem;
-use usb3::code::*;
+use usb3_pipe::line::LineItem;
+use usb3_pipe::code::*;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::phy::*;
 use usb3_pipe::pipe::*;

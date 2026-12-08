@@ -231,10 +231,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "pcie-flit-phy"
+name = "pcie-flit-bind"
 version = "0.1.0"
 dependencies = [
  "pcie-flit",
+ "pcie-flit-phy",
+ "pcievhost",
+]
+
+[[package]]
+name = "pcie-flit-phy"
+version = "0.1.0"
+dependencies = [
  "pcievhost",
 ]
 
@@ -272,7 +280,6 @@ dependencies = [
 name = "pcievhost"
 version = "0.1.0"
 dependencies = [
- "pcie-rev",
  "pcievhost-cref",
 ]
 
@@ -290,6 +297,13 @@ dependencies = [
 [[package]]
 name = "periph"
 version = "0.1.0"
+
+[[package]]
+name = "pipe71"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
 
 [[package]]
 name = "ptile-axis"
@@ -401,15 +415,12 @@ name = "usb3"
 version = "0.1.0"
 dependencies = [
  "periph",
+ "usb3-pipe",
 ]
 
 [[package]]
 name = "usb3-pipe"
 version = "0.1.0"
-dependencies = [
- "periph",
- "usb3",
-]
 
 [[package]]
 name = "usb4"

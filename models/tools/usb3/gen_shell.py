@@ -18,6 +18,7 @@ PORTS = [
     ('input', 'pclk', 1), ('input', 'reset_n', 1), ('input', 'power_down', 4), ('input', 'tx_data', 8), ('input', 'tx_data_k', 1),
     ('input', 'tx_elec_idle', 1), ('input', 'tx_detect_rx', 1), ('input', 'rx_termination', 1), ('input', 'rx_polarity', 1),
     ('input', 'rate', 4), ('input', 'tx_start_block', 1), ('input', 'tx_sync_header', 4), ('input', 'tx_data_valid', 1), ('input', 'tx_ones_zeros', 1),
+    ('input', 'serdes_arch', 1), ('input', 'tx_data10', 10), ('output', 'rx_data10', 10),
     ('output', 'phy_status', 1), ('output', 'rx_valid', 1), ('output', 'rx_data', 8), ('output', 'rx_data_k', 1), ('output', 'rx_elec_idle', 1),
     ('output', 'rx_status', 3), ('output', 'rx_start_block', 1), ('output', 'rx_sync_header', 4), ('output', 'rx_data_valid', 1),
     # lane 1 of a dual-lane PHY (Table 10-1 per-lane signals; Rate, Reset# and TxDataValid are shared and taken from lane 0)

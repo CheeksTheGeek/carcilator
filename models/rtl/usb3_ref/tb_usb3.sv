@@ -97,6 +97,17 @@ module tb;
   wire [2:0] rx_status;
   wire [3:0] rate, tx_sync_header, rx_sync_header;
   wire tx_start_block, tx_data_valid, rx_start_block, rx_data_valid, tx_ones_zeros;
+  // SerDes architecture: the PHY's own RxData / RxValid / RxStatus (h_), the 10-bit groups, and the MAC side the codec decodes them into
+  // +SERDES: the SerDes architecture on lane 0 (PIPE 7.1 4.2): the MAC side encodes / decodes (pipe_serdes_codec), the PHY serialises; fixed for the whole run (SerDesArch changes only in reset)
+  logic serdes_on;
+  initial serdes_on = $test$plusargs("SERDES");
+  wire h_rx_valid, h_rx_data_k;
+  wire [7:0] h_rx_data;
+  wire [2:0] h_rx_status;
+  wire [9:0] tx_data10, rx_data10, codec_tx10;
+  wire c_rx_valid, c_rx_data_k;
+  wire [7:0] c_rx_data;
+  wire [2:0] c_rx_status;
   // lane 1 (PIPE Table 10-1, per-lane signals; Rate, Reset# and TxDataValid are shared)
   wire tx_data_k1, tx_elec_idle1, tx_detect_rx1, rx_termination1, rx_polarity1;
   wire [3:0] power_down1;
@@ -125,8 +136,9 @@ module tb;
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),
-    .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status),
+    .phy_status(phy_status), .rx_valid(h_rx_valid), .rx_data(h_rx_data), .rx_data_k(h_rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(h_rx_status),
     .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .rx_data_valid(rx_data_valid), .phy_g2(phy_g2),
+    .serdes_arch(serdes_on), .tx_data10(tx_data10), .rx_data10(rx_data10),
     .power_down1(power_down1), .tx_data1(tx_data1), .tx_data_k1(tx_data_k1), .tx_elec_idle1(tx_elec_idle1), .tx_detect_rx1(tx_detect_rx1),
     .rx_termination1(rx_termination1), .rx_polarity1(rx_polarity1),
     .phy_status1(phy_status1), .rx_valid1(rx_valid1), .rx_data1(rx_data1), .rx_data_k1(rx_data_k1), .rx_elec_idle1(rx_elec_idle1), .rx_status1(rx_status1),
@@ -167,6 +179,16 @@ module tb;
     .v5_reset_n(v_reset_n[5]), .v5_power_down(v_power_down[20 +: 4]), .v5_tx_data(v_tx_data[40 +: 8]), .v5_tx_data_k(v_tx_data_k[5]), .v5_tx_elec_idle(v_tx_elec_idle[5]), .v5_tx_detect_rx(v_tx_detect_rx[5]),
     .v5_rx_termination(v_rx_termination[5]), .v5_rx_polarity(v_rx_polarity[5]), .v5_rate(v_rate[20 +: 4]),
     .v5_phy_status(v_phy_status[5]), .v5_rx_valid(v_rx_valid[5]), .v5_rx_data(v_rx_data[40 +: 8]), .v5_rx_data_k(v_rx_data_k[5]), .v5_rx_elec_idle(v_rx_elec_idle[5]), .v5_rx_status(v_rx_status[15 +: 3]));
+
+  // SerDes architecture: the codec between the MAC (tx_data / rx_data of the original architecture) and the PHY's 10-bit pins; without it the MAC reads the PHY directly
+  pipe_serdes_codec u_codec (.pclk(pclk), .reset_n(reset_n), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle), .tx_detect_rx(tx_detect_rx), .power_down(power_down), .rx_polarity(rx_polarity),
+    .rx_data(c_rx_data), .rx_data_k(c_rx_data_k), .rx_valid(c_rx_valid), .rx_status(c_rx_status),
+    .phy_tx_data10(codec_tx10), .phy_rx_data10(rx_data10), .phy_rx_valid(h_rx_valid), .phy_rx_elec_idle(rx_elec_idle), .phy_phy_status(phy_status), .phy_rx_status(h_rx_status));
+  assign tx_data10 = codec_tx10;
+  assign rx_valid  = serdes_on ? c_rx_valid  : h_rx_valid;
+  assign rx_data   = serdes_on ? c_rx_data   : h_rx_data;
+  assign rx_data_k = serdes_on ? c_rx_data_k : h_rx_data_k;
+  assign rx_status = serdes_on ? c_rx_status : h_rx_status;
 
 `define HUBTIE .fw_req(), .fw_hdr(), .fw_len(), .fw_df(), .fw_dl(), .fw_depth(), .fw_port(), .fw_avail(), .fw_end(), .fw_err(), .fw_data(), .fw_addr(11'd0), .fw_done(1'b0), .fi_abort(1'b0), .fi_valid(1'b0), .fi_hdr(96'd0), .fi_len(11'd0), .fi_df(1'b0), .fi_dl(1'b0), .fi_depth(3'd0), .fi_wr_en(1'b0), .fi_wr_addr(11'd0), .fi_wr_data(8'd0), .fi_ready(), .hub_conn(8'd0), .hub_en(8'd0), .hub_pen(8'hff), .hub_pls(32'd0), .hub_rdone(8'd0), .hub_hot(1'b0), .hub_go(3'd0), .hub_go_v(1'b0), .hub_wake(1'b0), .itp_v(1'b0), .itp_ts(27'd0), .itp_corr(14'd0), .itp_rxc(32'd0), .itp_o_v(), .itp_o_ts(), .itp_o_corr(), .itp_o_rxc(), .hub_depth_o(), .hub_go_o(), .hub_go_vo(), .rdone_o(), .pls_o(), .conn_o(), .en_o(), .hub_power(), .hub_reset(), .st_o(), .hub_full(8'd0), .fw2_v(), .fw2_hdr(), .fw2_port(), .fw2_df(), .fw2_depth(), .hub_hold(1'b0), .hub_cmd_v(1'b0), .hub_cmd(4'd0), .hub_cmd_d(8'd0), .hub_req_v(), .hub_req_port(), .hub_req_sel(), .hub_req_d(), .ev_o()
 

@@ -16,6 +16,7 @@ case "$MAXR" in 1|2|3) PCLK=500 ;; 4) PCLK=1000 ;; *) echo "BLK_MAXR=$MAXR: want
 PCLK=${BLK_PCLK:-$PCLK}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-carc/Cargo.toml"
+sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie-pipe-rev-carc/Cargo.toml.in" > "$HERE/crates/pcie-pipe-rev-carc/Cargo.toml"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/pipe/gen_shell.py" --lanes 1 --width 32 --pclk-mode out --pclk-mhz "$PCLK" --max-rate "$MAXR" --blocks "$OUT/pipe_phy.sv"
@@ -28,4 +29,4 @@ cd "$OUT"
 # shellcheck disable=SC2086
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb "$@" \
   "$OUT/pipe_phy.sv" "$HERE/rtl/pipe_ref/pipe_blkmac.sv" "$OUT/tb_blk.sv" \
-  --rust-dep pcie-pipe-carc="$HERE/crates/pcie-pipe-carc"
+  --rust-dep pcie-pipe-rev-carc="$HERE/crates/pcie-pipe-rev-carc"

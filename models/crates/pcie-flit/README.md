@@ -21,14 +21,14 @@ positions of figures were read from the rendered PDF pages, not from the text ex
 | `node`, `link` | a Flit Mode Port and two Ports back to back |
 | `check` | the rule checker: 80 rules, catalogue `docs/ref/pcie-flit/rules.md` (TL 28, PL 4, DL 22, FC 10, LP 12, NG 4) |
 
-`crates/pcie-flit-phy` (GPL, links pcievhost) binds `FlitPhy` to the spec PHY lane's `specphy::flitio` (CRC, FEC, striping,
-scrambler, Gray, precoding, PAM4); `pcie-flit` itself never depends on it. A pin-level Carcilator binding (`pcie-flit-carc`) was not
+`crates/pcie-flit-bind` (proprietary; over the GPL `pcie-flit-phy`, which links pcievhost) binds `FlitPhy` to the spec PHY lane's `specphy::flitio` (CRC, FEC, striping,
+scrambler, Gray, precoding, PAM4) and implements the flit-port / Retimer node interface of `pcie-flit-phy` for `FlitNode`; the flit port, the Retimer data path and the scenarios are GPL code in `pcie-flit-phy`, generic over that interface (and run there with a GPL test double); `pcie-flit` itself never depends on it. A pin-level Carcilator binding (`pcie-flit-carc`) was not
 built: the specification defines no pin interface for flits above the PHY (PIPE flit mode belongs to the PIPE layer / specphy), so
 there is nothing to bind that is not the PHY lane's.
 
 Tests: `tl_kat` (hand-written KATs, 5000 round trips, stream placement), `dl_kat` (DLP / DLLP bytes, FC, replay scenarios),
 `l0p_kat`, `negatives` (one scenario per rule, exhaustive match), `catalogue` (gate), `check_clean` and `link_errors` (random
-errors, selective and standard replay, 1023 -> 1 rollover, 0 violations), `pcie-flit-phy/tests/integrated.rs` (over the spec PHY).
+errors, selective and standard replay, 1023 -> 1 rollover, 0 violations), `pcie-flit-bind/tests/suite_with_pcie_flit.rs` (the 11 scenarios of `pcie_flit_phy::suite` over the spec PHY, with `pcie-flit`).
 
 ## KNOWN_GAPS
 

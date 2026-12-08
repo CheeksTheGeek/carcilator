@@ -1,11 +1,10 @@
-// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! PHY behaviour tests (reset, power states, receiver detect, LFPS, data path, symbol lock, polarity) with the PIPE checker running on every cycle (it must stay
 //! silent on a correct MAC) and one negative test per PIPE rule (`neg` is an exhaustive match over `PipeRule`).
 
-use usb3::checker::LineItem;
-use usb3::code::*;
-use usb3::sym::Sym;
-use usb3::sym2::SymTx2;
+use usb3_pipe::line::LineItem;
+use usb3_pipe::code::*;
+use usb3_pipe::line::Sym;
 use usb3_pipe::checker::PipeChecker;
 use usb3_pipe::phy::*;
 use usb3_pipe::pipe::*;
@@ -376,7 +375,9 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
         }
         PipeRule::RateChange => {
             h.reset();
-            h.m.rate = 1; // in P2
+            h.power(pd::P0);
+            h.power(pd::P1);
+            h.m.rate = 1; // in P1: USB allows P0 and P2 only (PIPE 8.4.2)
             h.run(40);
         }
         PipeRule::Polarity => {
@@ -438,17 +439,27 @@ fn block_mode_round_trip_at_10gt() {
     let mut mb = MacSigs { rx_termination: true, ..MacSigs::default() };
     ma.rx_termination = true;
     let (mut la, mut lb) = (LineItem::Idle, LineItem::Idle);
-    let mut tx = SymTx2::default();
-    tx.sync();
-    tx.tseq();
-    tx.ts(false, 0);
-    tx.sds();
-    for _ in 0..40 {
-        tx.idle();
+    // a hand-built 128b/132b stream (USB 3.2 6.3.2): a SYNC control block, a few more control blocks, data blocks, a SKP ordered set (SKP x 20, SKPEND, three more bytes), data blocks
+    let mut tx: std::collections::VecDeque<Sym> = std::collections::VecDeque::new();
+    for i in 0..16 {
+        tx.push_back(Sym { d: if i % 2 == 0 { 0x00 } else { 0xff }, k: true });
     }
-    tx.skp();
-    for _ in 0..20 {
-        tx.idle();
+    for b in 0..3u8 {
+        for i in 0..16u8 {
+            tx.push_back(Sym { d: 0x40 + b * 16 + i, k: true });
+        }
+    }
+    for b in 0..40u8 {
+        for i in 0..16u8 {
+            tx.push_back(Sym { d: b.wrapping_mul(16).wrapping_add(i) ^ 0x5a, k: false });
+        }
+    }
+    tx.extend(std::iter::repeat_n(Sym { d: 0xcc, k: true }, 20));
+    tx.extend([0x33u8, 0x12, 0x34, 0x56].map(|d| Sym { d, k: true }));
+    for b in 0..20u8 {
+        for i in 0..16u8 {
+            tx.push_back(Sym { d: b.wrapping_mul(7).wrapping_add(i), k: false });
+        }
     }
     let mut sent: Vec<(u8, bool)> = Vec::new();
     let mut starts_sent = 0usize;
@@ -491,7 +502,7 @@ fn block_mode_round_trip_at_10gt() {
             got.push((pb.rx_data, pb.rx_data_valid, pb.rx_start_block, pb.rx_sync_header));
         }
         if rate_done && !out_of_data {
-            match tx.pop() {
+            match tx.pop_front() {
                 Some(s) => {
                     ma.tx_elec_idle = false;
                     ma.tx_data = s.d;
@@ -560,8 +571,8 @@ fn the_phy_sends_runs_of_ones_and_zeros_when_tx_ones_zeros_is_set() {
     }
     assert!(runs.len() >= 4);
     for (g, n) in &runs[1..runs.len() - 1] {
-        assert!(*g == usb3::comp::GROUP_ONES || *g == usb3::comp::GROUP_ZEROS, "{g:x}");
-        assert_eq!(*n, usb3::comp::ONES_RUN);
+        assert!(*g == usb3_pipe::comp::GROUP_ONES || *g == usb3_pipe::comp::GROUP_ZEROS, "{g:x}");
+        assert_eq!(*n, usb3_pipe::comp::ONES_RUN);
     }
     assert_ne!(runs[1].0, runs[2].0);
 }

@@ -16,6 +16,7 @@ publish = false
 carcilator-rt = { path = "@CARC_RT@" }
 usb3 = { path = "../usb3" }
 usb3-pipe = { path = "../usb3-pipe" }
+pipe71 = { path = "../pipe71" }
 
 [profile.release]
 debug = 1

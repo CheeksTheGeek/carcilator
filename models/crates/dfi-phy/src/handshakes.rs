@@ -36,6 +36,8 @@ impl Handshakes {
             0 if self.phyupd_at == Some(self.n) => self.pu_state = 1,
             1 if mc.phyupd_ack => self.pu_state = 2,
             2 => self.pu_state = 3,
+            // ready for the next request once the controller has dropped its acknowledge
+            3 if !mc.phyupd_ack => self.pu_state = 0,
             _ => {}
         }
         phy.phyupd_req = self.pu_state == 1 || self.pu_state == 2;

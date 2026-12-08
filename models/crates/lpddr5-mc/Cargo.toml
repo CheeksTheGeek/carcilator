@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "lpddr5-mc"
+description = "LPDDR5 (JESD209-5) memory controller core on DFI 6.0.1: WCK / CAS synchronisation, command scheduler, refresh manager, initialization, data paths and a native user front end, with controller-side fault knobs"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+dfi = { path = "../dfi" }
+dfi-phy = { path = "../dfi-phy" }
+lpddr5 = { path = "../lpddr5" }

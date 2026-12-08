@@ -76,6 +76,8 @@ pub struct Lpddr5Phy {
     org: Org,
     rc: usize,
     rd: usize,
+    /// Data clocks of one burst (8 for BL16, 16 for the BL32 only 8B architecture).
+    bw: usize,
     wl: u64,
     rl: u64,
     n: u64,
@@ -95,20 +97,27 @@ impl Lpddr5Phy {
     /// Power up and program the device (reset, initialization, WCK:CK ratio, bank architecture, WL / RL / nWR), as the PHY independent boot sequence
     /// (DFI 6.0.1 s4.2) does before `dfi_init_complete`. `rc` / `rd`: command and data ratio, (1, 2), (1, 4) or (2, 4).
     pub fn new(rc: usize, rd: usize) -> Lpddr5Phy {
+        Lpddr5Phy::with_cfg(rc, rd, TCK_PS, 6400, None)
+    }
+
+    /// As [`Lpddr5Phy::new`] for another clock period and speed grade (5500 or 6400), and a chosen bank architecture (`None`: BG at 4:1, 16B at 2:1).
+    /// The 8B architecture has BL32 only (Table 339): a burst is 16 data clocks, `dfirw_length` 16 (defined here).
+    pub fn with_cfg(rc: usize, rd: usize, tck_ps: u64, grade: u32, org: Option<Org>) -> Lpddr5Phy {
         assert!(matches!((rc, rd), (1, 2) | (1, 4) | (2, 4)), "LPDDR5 DFI ratios: 1:1 / 1:2, 1:1 / 1:4 or 1:2 / 1:4");
         let ckr = (rd / rc) as u64;
-        let grade = 6400;
-        let mut cfg = Config::new(Kind::L5, Width::X16, 16, TCK_PS, grade).expect("config");
+        let org = org.unwrap_or(if ckr == 4 { Org::Bg } else { Org::B16 });
+        let mut cfg = Config::new(Kind::L5, Width::X16, 16, tck_ps, grade).expect("config");
         cfg.options = Options { check: CheckMode::Report, init_div: 1000, ..Options::default() };
         let mut p = Lpddr5Phy {
             dev: Device::new(cfg),
             pins: PinsIn::default(),
             t0: 0,
             gc: 0,
-            tck: TCK_PS,
+            tck: tck_ps,
             ckr,
             // Tables 12 / 13: 6400 Mbps needs the bank group architecture at 4:1; 16B is limited to 3200 Mbps
-            org: if ckr == 4 { Org::Bg } else { Org::B16 },
+            org,
+            bw: if org == Org::B8 { 16 } else { 8 },
             rc,
             rd,
             wl: 0,
@@ -222,7 +231,11 @@ impl Lpddr5Phy {
         let ckr = self.ckr as u8;
         let rate = rate_mbps(self.tck, ckr);
         self.mrw(18, if ckr == 2 { 0x80 } else { 0x00 });
-        let om = if self.org == Org::Bg { 0 } else { 2 };
+        let om = match self.org {
+            Org::Bg => 0,
+            Org::B8 => 1,
+            Org::B16 => 2,
+        };
         self.mrw(3, om << 3 | 0b110);
         let wl = SYNC_WR.iter().find(|r| r.0 == ckr && rate >= r.1 && rate <= r.2).map(|r| r.3).expect("WL band");
         let wlcode = MR1_WL.iter().find(|r| r.0 == ckr && r.2 == wl).map(|r| r.1).expect("WL code");
@@ -263,12 +276,15 @@ impl Lpddr5Phy {
     pub fn link(&self) -> LinkCfg {
         let ratio = |x: usize| if x == 1 { Ratio::R1 } else if x == 2 { Ratio::R2 } else { Ratio::R4 };
         let mut c = LinkCfg::new(MemType::Lpddr5, ratio(self.rc), ratio(self.rd));
-        let lead = self.rd as u64 + 9;
+        let lead = self.rd as u64 + self.bw as u64 + 1;
+        assert!(self.wl * self.ckr >= lead, "LPDDR5 PHY: WL x WCK:CK = {} is shorter than the {lead} data clocks the PHY needs to gather a burst", self.wl * self.ckr);
         c.timing.tphy_wrlat = (self.wl * self.ckr - lead) as u32;
         c.timing.wck_wr_lead = lead as u32;
         c.timing.trddata_en = (self.rl * self.ckr) as u32;
         c.timing.tphy_rdlat = ((self.rc as u64 - 1) * self.ckr) as u32;
-        c.timing.dfirw_length = 8;
+        c.timing.dfirw_length = self.bw as u32;
+        // defined here: a PHY update acknowledge waits for the data enables and bursts in flight (up to max(WL, RL) CK cycles plus the longest burst and postamble)
+        c.timing.tphyupd_resp = ((self.wl.max(self.rl) + 24) / self.rc as u64) as u32 + 8;
         c.timing.tinit_start = 8;
         c.timing.tinit_complete = 8;
         c.rolling_read = true;
@@ -327,7 +343,7 @@ impl Lpddr5Phy {
             if mc.data[q].wrdata_en {
                 self.wr_buf.push(i.wrdata[q][0]);
                 self.wr_buf.push(i.wrdata[q][1]);
-                if self.wr_buf.len() == 16 {
+                if self.wr_buf.len() == 2 * self.bw {
                     self.finish_write();
                 }
             } else if !self.wr_buf.is_empty() {
@@ -346,7 +362,7 @@ impl Lpddr5Phy {
             let g = |s: u64| self.rlog.get(&s).map(|b| (b.val & !b.unk) as u16).unwrap_or(0xdead);
             let w = [g(base), g(base + 1)];
             r.word += 1;
-            if r.word == 8 {
+            if r.word == self.bw as u64 {
                 self.rd_cmds.pop_front();
             }
             self.rd_fifo.push_back(w);

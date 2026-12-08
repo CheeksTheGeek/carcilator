@@ -508,6 +508,178 @@ fn bbt_without_a_command_and_on_a_later_write_beat() {
     assert_eq!(q.mon.rules_hit(), vec![AvlRule::Bbt]);
 }
 
+// ---- monitor bookkeeping (found by the mutation round: counters, cap, shadow, attribution corners)
+#[test]
+fn counters_count_commands_and_read_beats() {
+    let mut p = P::new(true, 4000);
+    p.w(1, d(1), ALL_LANES);
+    p.cyc(wr(2, d(2), ALL_LANES, 2), ok());
+    p.cyc(wr(0, d(3), ALL_LANES, 1), ok());
+    p.r(1);
+    p.cyc(rd(2, 2), ok());
+    p.v(d(1));
+    p.v(d(2));
+    p.v(d(3));
+    assert!(p.mon.violations.is_empty(), "{:?}", p.mon.violations);
+    assert_eq!((p.mon.writes, p.mon.reads, p.mon.beats_checked, p.mon.allowed), (2, 2, 3, 0));
+}
+
+#[test]
+fn an_allowed_rule_is_counted_not_recorded() {
+    let mut p = P::new(true, 4000);
+    p.mon.allow.push(AvlRule::Bcnt);
+    p.cyc(rd(5, 0), ok());
+    p.cyc(rd(6, 0), ok());
+    assert!(p.mon.violations.is_empty());
+    assert_eq!(p.mon.allowed, 2);
+}
+
+#[test]
+fn at_most_2000_violations_are_recorded() {
+    let mut p = P::new(true, 4000);
+    for _ in 0..1999 {
+        p.cyc(AvlIn::default(), o3(false, true, true));
+    }
+    assert_eq!(p.mon.violations.len(), 1999);
+    p.cyc(AvlIn::default(), o3(false, true, true));
+    assert_eq!(p.mon.violations.len(), 2000);
+    p.cyc(AvlIn::default(), o3(false, true, true));
+    assert_eq!(p.mon.violations.len(), 2000);
+}
+
+#[test]
+fn shadow_knows_exactly_the_lanes_written() {
+    let mut p = P::new(true, 4000);
+    p.w(0x10, d(1), 0x0000_00f0);
+    for lane in 0..BEAT {
+        let want = (4..8).contains(&lane).then_some(d(1)[lane]);
+        assert_eq!(p.mon.shadow(0x10, lane), want, "lane {lane}");
+    }
+    assert_eq!(p.mon.shadow(0x11, 4), None);
+}
+
+/// A firm BE-1 report (a half-word write whose strobe the shell ignored) at word 0x20: afterwards BE-1 is proven for the run.
+fn prove_be(p: &mut P) {
+    p.w(0x20, d(3), ALL_LANES);
+    p.w(0x20, d(4), 0xffff);
+    p.r(0x20);
+    p.v(d(4));
+    assert_eq!(p.mon.rules_hit(), vec![AvlRule::Be]);
+}
+
+#[test]
+fn a_clean_read_clears_what_a_masked_lane_would_have_held() {
+    let mut p = P::new(true, 4000);
+    prove_be(&mut p);
+    p.w(0x10, d(5), ALL_LANES);
+    p.w(0x10, d(6), ALL_LANES & !1);
+    let mut merged = d(6);
+    merged[0] = d(5)[0];
+    p.r(0x10);
+    p.v(merged);
+    // the lane was read back clean: a later single-lane mismatch equal to the masked write's value is plain data, not BE-1 (which is proven)
+    p.r(0x10);
+    p.v(d(6));
+    assert_eq!(p.mon.violations.last().unwrap().rule, AvlRule::Data, "{:?}", p.mon.violations);
+    // without the clean read in between the same single-lane mismatch is taken for BE-1, which is proven
+    let mut q = P::new(true, 4000);
+    prove_be(&mut q);
+    q.w(0x10, d(5), ALL_LANES);
+    q.w(0x10, d(6), ALL_LANES & !1);
+    q.r(0x10);
+    q.v(d(6));
+    assert_eq!(q.mon.violations.last().unwrap().rule, AvlRule::Be, "{:?}", q.mon.violations);
+}
+
+#[test]
+fn be_explaining_exactly_two_lanes_is_firm() {
+    let mut p = P::new(true, 4000);
+    p.w(0x10, d(1), ALL_LANES);
+    p.w(0x10, d(2), ALL_LANES & !3);
+    p.r(0x10);
+    p.v(d(2));
+    assert_eq!(p.mon.rules_hit(), vec![AvlRule::Be]);
+}
+
+fn swapped_word(seed: u8, lanes: usize) -> [u8; BEAT] {
+    let mut x = d(seed);
+    for b in x.iter_mut().take(lanes) {
+        *b ^= 0x5a;
+    }
+    x
+}
+
+#[test]
+fn ord_difference_of_exactly_two_lanes_is_firm_of_one_is_not() {
+    for (lanes, want) in [(2, AvlRule::Ord), (1, AvlRule::Data)] {
+        let mut p = P::new(true, 4000);
+        p.w(0x10, d(1), ALL_LANES);
+        p.w(0x20, swapped_word(1, lanes), ALL_LANES);
+        p.r(0x10);
+        p.r(0x20);
+        p.v(swapped_word(1, lanes));
+        assert_eq!(p.mon.rules_hit(), vec![want], "{lanes} lanes");
+    }
+}
+
+#[test]
+fn ord_needs_the_whole_word_to_match_the_other_burst() {
+    let mut p = P::new(true, 4000);
+    p.w(0x10, d(1), ALL_LANES);
+    p.w(0x20, d(2), ALL_LANES);
+    p.r(0x10);
+    p.r(0x20);
+    let mut x = d(2);
+    x[0] ^= 1;
+    p.v(x);
+    assert_eq!(p.mon.rules_hit(), vec![AvlRule::Data]);
+}
+
+#[test]
+fn ord_difference_is_counted_over_known_lanes_only() {
+    // the expected word has one known lane: whatever else differs from the other burst's word is not evidence
+    let mut p = P::new(true, 4000);
+    p.cyc(wr(0x10, d(1), 0x1, 1), ok());
+    p.w(0x20, d(2), ALL_LANES);
+    p.r(0x10);
+    p.r(0x20);
+    p.v(d(2));
+    assert_eq!(p.mon.rules_hit(), vec![AvlRule::Data]);
+}
+
+#[test]
+fn the_report_names_the_beat() {
+    let mut p = P::new(true, 4000);
+    p.cyc(wr(0x10, d(1), ALL_LANES, 2), ok());
+    p.cyc(wr(0, d(2), ALL_LANES, 1), ok());
+    p.cyc(rd(0x10, 2), ok());
+    p.v(d(1));
+    let mut x = d(2);
+    x[5] ^= 1;
+    p.v(x);
+    assert!(p.mon.violations[0].what.contains("lane 5 of beat 2 is"), "{}", p.mon.violations[0].what);
+}
+
+#[test]
+fn an_allowed_ambiguous_report_is_not_reattributed_later() {
+    let mut p = P::new(true, 4000);
+    p.mon.allow.push(AvlRule::Data);
+    p.w(0x10, d(1), ALL_LANES);
+    p.w(0x10, d(2), ALL_LANES & !1);
+    p.r(0x10);
+    p.v(d(2));
+    assert!(p.mon.violations.is_empty());
+    assert_eq!(p.mon.allowed, 1);
+    // another rule is recorded, then BE-1 is proven: the recorded violation keeps its rule
+    p.cyc(AvlIn::default(), o3(false, true, true));
+    p.cyc(AvlIn::default(), ok());
+    p.w(0x20, d(3), ALL_LANES);
+    p.w(0x20, d(4), 0xffff);
+    p.r(0x20);
+    p.v(d(4));
+    assert_eq!(p.mon.violations.iter().map(|v| v.rule).collect::<Vec<_>>(), vec![AvlRule::Cal, AvlRule::Be]);
+}
+
 // ---- the rule table itself
 #[test]
 fn every_rule_has_a_test_module_above() {

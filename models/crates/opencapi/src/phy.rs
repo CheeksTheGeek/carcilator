@@ -287,7 +287,13 @@ impl PhyTx {
                     Beat::Sync => (3, 0),
                     _ => (0, 0),
                 };
-                (0..BLOCK_CYCLES).map(|c| Cycle::raw(t + c as Ps * CYCLE_PS, raw, bn)).collect()
+                (0..BLOCK_CYCLES)
+                    .map(|c| {
+                        let mut cy = Cycle::raw(t + c as Ps * CYCLE_PS, raw, bn);
+                        cy.start = if c == 0 { FLIT as u8 } else { 0 };
+                        cy
+                    })
+                    .collect()
             }
             Beat::Block(p) => {
                 if self.fault == PhyFault::ScramblerReset && self.seen_run && t >= self.after && !self.fired {
@@ -443,14 +449,18 @@ impl PhyRx {
             self.ks = [None; LANES];
             self.phase = 0;
             self.acc.clear();
+            if cy.start != 0 {
+                self.rawc = 0;
+            }
             self.rawc += 1;
-            if self.rawc % BLOCK_CYCLES == 0 {
+            if self.rawc == BLOCK_CYCLES {
                 let b = match cy.raw {
                     1 => Beat::A,
                     2 => Beat::B(cy.bn),
                     3 => Beat::Sync,
                     _ => Beat::Zeros,
                 };
+                self.rawc = 0;
                 return Some((cy.t - (BLOCK_CYCLES as Ps - 1) * CYCLE_PS, b));
             }
             return None;

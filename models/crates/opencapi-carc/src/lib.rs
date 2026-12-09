@@ -2,12 +2,15 @@
 //! The OpenCAPI host (data link layer + transaction layer of crates/opencapi) as a Carcilator foreign module, clocked once per flit slot (2560 ps), with the DL rule
 //! checker (`OC-DL-*`) and the TL rule checker (`OC-TL-*`) watching both directions of the link at the pins.
 //!
-//! Pins of one direction (`tx_*` driven, `rx_*` read): `kind[2:0]` (0 zeros, 1 pattern A, 2 pattern B, 3 sync, 4 training block, 5 flit), `bn[5:0]` (repeats of
-//! x'FF00' of pattern B), `blk[63:0]`, `flit[511:0]` (byte 0 in bits 7:0). Short idle flits are not used (the device reference does not implement them).
+//! Clocked once per cycle of the lane layer (640 ps = a quarter of a flit slot). Pins of one direction (`tx_*` driven, `rx_*` read): the lanes (`raw`, `lbn`, `first`, `start`,
+//! `hdr`, `w`, `skew`, see tools/opencapi/gen_shell.py) and the sideband beat the sender meant to send (valid with `sbv`): `kind[2:0]` (0 zeros, 1 pattern A, 2 pattern B, 3 sync,
+//! 4 training block, 5 flit, 6 four short idle flits), `bn[5:0]`, `blk[63:0]`, `flit[511:0]` (byte 0 in bits 7:0). The host receives through `PhyRx` (it decodes the lanes),
+//! the DL rule checker judges the sideband beats and `PhyChk` (OC-DL-35 ..) the lanes against them.
 //!
 //! Parameters: `REV` (0 TL 3.0 / DL 3.0, 1 TL 3.1 / DL 3.1, 2 TL 4.0 / DL 4.0), `SEED`, `NREQ` (host requests), `RUN_US` (end of the run), `ERRS` (random wire
 //! errors per direction). Plusargs: `+OC_SEED=n`, `+OC_ERRS=n`, `+OC_HIT_H=i,j,..` / `+OC_HIT_D=i,j,..` (indices of the flits of the host / device transmitter the wire
-//! corrupts, counted from 0), `+OC_QUIET`.
+//! corrupts, counted from 0), `+OC_QUIET`, `+OC_PARITY` (error detection per lane on both sides), `+OC_SHORT` (DL 3.1 only: the device sends short idle flits), `+OC_WSKEW=<ps>` (the channel delays lane 3 of the device
+//! direction by that many ps).
 //! Output: `OC VIOLATION [<inst>] <rule> <name> t=<ps>: <msg>`, at the end `OC E2E PASS [<inst>] <counters>` or `OC E2E FAIL [<inst>]: <reason>`, `OC RULES [<inst>] <sorted
 //! ids>` and `$finish`.
 
@@ -15,17 +18,32 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use opencapi::chk::{ChkCfg, Checker};
 use opencapi::ep::{Cfg, Ep};
 use opencapi::flit::{Flit, SLOT_PS};
+use opencapi::phy::{CYCLE_PS, Cycle, LANES, PhyCfg, PhyRx, PhyTx};
+use opencapi::phychk::{PhyChk, PhyChkCfg};
 use opencapi::tlchk::{TlCfg, TlChecker};
 use opencapi::tlmodel::{Host, HostCfg, Req};
 use opencapi::tlspec::Rev;
 use opencapi::train::Beat;
 use periph::{Ps, Rng};
+use std::collections::VecDeque;
+
+struct LanePins {
+    sbv: usize,
+    raw: usize,
+    lbn: usize,
+    first: usize,
+    start: usize,
+    hdr: usize,
+    w: usize,
+    skew: usize,
+}
 
 struct Pins {
     kind: usize,
     bn: usize,
     blk: usize,
     flit: usize,
+    l: LanePins,
 }
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -40,44 +58,101 @@ fn limbs(f: &Flit) -> [u64; 8] {
     core::array::from_fn(|i| u64::from_le_bytes(f.b[8 * i..8 * i + 8].try_into().unwrap()))
 }
 
-fn read_beat(io: &Io<'_>, p: &Pins) -> Beat {
-    if io.input_has_x(p.kind) {
-        return Beat::Zeros;
+/// The known bits of a wide input as `n` 64-bit limbs (unknown bits read as 0).
+fn wide(io: &Io<'_>, idx: usize, n: usize) -> Vec<u64> {
+    let b = io.input(idx);
+    let (v, u) = (b.val_plane(), b.unk_plane());
+    (0..n).map(|i| v.get(i).copied().unwrap_or(0) & !u.get(i).copied().unwrap_or(0)).collect()
+}
+
+/// The sideband beat of the first cycle of a beat (`sbv`); a group of four short idle flits (kind 6) is returned as a flit carrier with `len` 0.
+fn read_sideband(io: &Io<'_>, p: &Pins) -> Option<Beat> {
+    if io.input_has_x(p.l.sbv) || io.input_u64(p.l.sbv) & 1 == 0 {
+        return None;
     }
-    match io.input_u64(p.kind) & 7 {
+    if io.input_has_x(p.kind) {
+        return Some(Beat::Zeros);
+    }
+    Some(match io.input_u64(p.kind) & 7 {
         1 => Beat::A,
         2 => Beat::B((io.input_u64(p.bn) & 0x3F) as u8),
         3 => Beat::Sync,
         4 => Beat::Block(io.input_u64(p.blk)),
-        5 => {
-            let b = io.input(p.flit);
-            let (v, u) = (b.val_plane(), b.unk_plane());
+        k @ (5 | 6) => {
+            let w = wide(io, p.flit, 8);
             let mut f = Flit::zero(64);
-            for i in 0..8 {
-                let w = v.get(i).copied().unwrap_or(0) & !u.get(i).copied().unwrap_or(0);
-                f.b[8 * i..8 * i + 8].copy_from_slice(&w.to_le_bytes());
+            for (i, x) in w.iter().enumerate() {
+                f.b[8 * i..8 * i + 8].copy_from_slice(&x.to_le_bytes());
+            }
+            if k == 6 {
+                f.len = 0;
             }
             Beat::Flit(f)
         }
         _ => Beat::Zeros,
+    })
+}
+
+fn read_cycle(io: &Io<'_>, p: &Pins, t: Ps) -> Cycle {
+    let u = |i: usize| if io.input_has_x(i) { 0 } else { io.input_u64(i) };
+    let hdr = u(p.l.hdr);
+    let w = wide(io, p.l.w, 2);
+    let sk = wide(io, p.l.skew, 2);
+    let start = match u(p.l.start) & 3 {
+        1 => 16,
+        2 => 64,
+        _ => 0,
+    };
+    Cycle {
+        t,
+        raw: (u(p.l.raw) & 7) as u8,
+        bn: (u(p.l.lbn) & 0x3F) as u8,
+        w: core::array::from_fn(|l| (w[l / 4] >> (16 * (l % 4))) as u16),
+        first: u(p.l.first) & 1 == 1,
+        hdr: core::array::from_fn(|l| (hdr >> (2 * l) & 3) as u8),
+        skew: core::array::from_fn(|l| (sk[l / 4] >> (16 * (l % 4))) & 0xFFFF),
+        act: 0xFF,
+        start,
     }
 }
 
-fn write_beat(io: &mut Io<'_>, p: &Pins, b: &Beat) {
-    let (kind, bn, blk) = match b {
-        Beat::Zeros => (0, 0, 0),
-        Beat::A => (1, 0, 0),
-        Beat::B(n) => (2, *n as u64, 0),
-        Beat::Sync => (3, 0, 0),
-        Beat::Block(w) => (4, 0, *w),
-        Beat::Flit(_) => (5, 0, 0),
-    };
-    io.set_output(p.kind, kind);
-    io.set_output(p.bn, bn);
-    io.set_output(p.blk, blk);
-    if let Beat::Flit(f) = b {
-        assert_eq!(f.len, 64, "opencapi-carc: short idle flits are not supported at the pins");
-        io.set_output_planes(p.flit, &limbs(f), &[0; 8]);
+fn write_cycle(io: &mut Io<'_>, p: &Pins, cy: &Cycle, sb: Option<&Beat>) {
+    io.set_output(p.l.raw, cy.raw as u64);
+    io.set_output(p.l.lbn, cy.bn as u64);
+    io.set_output(p.l.first, cy.first as u64);
+    io.set_output(
+        p.l.start,
+        match cy.start {
+            16 => 1,
+            64 => 2,
+            _ => 0,
+        },
+    );
+    io.set_output(p.l.hdr, (0..LANES).fold(0u64, |a, l| a | (cy.hdr[l] as u64) << (2 * l)));
+    let mut w = [0u64; 2];
+    let mut sk = [0u64; 2];
+    for l in 0..LANES {
+        w[l / 4] |= (cy.w[l] as u64) << (16 * (l % 4));
+        sk[l / 4] |= (cy.skew[l] & 0xFFFF) << (16 * (l % 4));
+    }
+    io.set_output_planes(p.l.w, &w, &[0; 2]);
+    io.set_output_planes(p.l.skew, &sk, &[0; 2]);
+    io.set_output(p.l.sbv, sb.is_some() as u64);
+    if let Some(b) = sb {
+        let (kind, bn, blk) = match b {
+            Beat::Zeros => (0, 0, 0),
+            Beat::A => (1, 0, 0),
+            Beat::B(n) => (2, *n as u64, 0),
+            Beat::Sync => (3, 0, 0),
+            Beat::Block(w) => (4, 0, *w),
+            Beat::Flit(_) => (5, 0, 0),
+        };
+        io.set_output(p.kind, kind);
+        io.set_output(p.bn, bn);
+        io.set_output(p.blk, blk);
+        if let Beat::Flit(f) = b {
+            io.set_output_planes(p.flit, &limbs(f), &[0; 8]);
+        }
     }
 }
 
@@ -144,6 +219,19 @@ pub struct OcHost {
     host: Host,
     dl: Checker,
     tl: TlChecker,
+    pchk: PhyChk,
+    ptx: PhyTx,
+    prx: PhyRx,
+    /// cycles of the host's transmitter still to drive (lane cycle + the sideband beat on the first one of a beat)
+    txq: VecDeque<(Cycle, Option<Beat>)>,
+    /// the device beat being collected: its sideband beat, its clean cycles so far, whether the wire hits it
+    cur: Option<(Beat, Vec<Cycle>, bool)>,
+    dec: Vec<(Ps, Beat)>,
+    phy_mis: u64,
+    wskew: Ps,
+    /// edge counter (one per cycle clock); every fourth is a slot edge
+    e: u64,
+    /// slot counter
     n: u64,
     hit: [Vec<u64>; 2],
     flits: [u64; 2],
@@ -151,11 +239,16 @@ pub struct OcHost {
     got_fed: usize,
     run_ps: Ps,
     quiet: bool,
-    printed: (usize, usize),
+    printed: (usize, usize, usize),
     done: bool,
     nreq: usize,
     idle_since: Option<Ps>,
     cnt_hits: [u64; 2],
+}
+
+/// One bit of flit byte 3 (lane 1, cycle 0) is wrong on the wire.
+fn wire_flip(cy: &mut Cycle) {
+    cy.w[1] ^= 0x2000;
 }
 
 impl Foreign for OcHost {
@@ -185,19 +278,65 @@ impl Foreign for OcHost {
         tcfg.rate = [0, 0];
         let mut ep = Ep::new(Cfg::new(cat, true));
         ep.enable();
+        let parity = init.test_plusarg("OC_PARITY");
+        let short = init.test_plusarg("OC_SHORT") && rev == Rev::Tl31;
+        let pcfg = PhyCfg { parity, ..Default::default() };
         OcHost {
             name: init.instance.to_string(),
-            rx: Pins { kind: idx_in(init, "rx_kind"), bn: idx_in(init, "rx_bn"), blk: idx_in(init, "rx_blk"), flit: idx_in(init, "rx_flit") },
-            tx: Pins { kind: idx_out(init, "tx_kind"), bn: idx_out(init, "tx_bn"), blk: idx_out(init, "tx_blk"), flit: idx_out(init, "tx_flit") },
+            rx: Pins {
+                kind: idx_in(init, "rx_kind"),
+                bn: idx_in(init, "rx_bn"),
+                blk: idx_in(init, "rx_blk"),
+                flit: idx_in(init, "rx_flit"),
+                l: LanePins {
+                    sbv: idx_in(init, "rx_sbv"),
+                    raw: idx_in(init, "rx_raw"),
+                    lbn: idx_in(init, "rx_lbn"),
+                    first: idx_in(init, "rx_first"),
+                    start: idx_in(init, "rx_start"),
+                    hdr: idx_in(init, "rx_hdr"),
+                    w: idx_in(init, "rx_w"),
+                    skew: idx_in(init, "rx_skew"),
+                },
+            },
+            tx: Pins {
+                kind: idx_out(init, "tx_kind"),
+                bn: idx_out(init, "tx_bn"),
+                blk: idx_out(init, "tx_blk"),
+                flit: idx_out(init, "tx_flit"),
+                l: LanePins {
+                    sbv: idx_out(init, "tx_sbv"),
+                    raw: idx_out(init, "tx_raw"),
+                    lbn: idx_out(init, "tx_lbn"),
+                    first: idx_out(init, "tx_first"),
+                    start: idx_out(init, "tx_start"),
+                    hdr: idx_out(init, "tx_hdr"),
+                    w: idx_out(init, "tx_w"),
+                    skew: idx_out(init, "tx_skew"),
+                },
+            },
             rev,
             ep,
             host,
             dl: Checker::new({
                 let mut c = ChkCfg::new(cat);
                 c.pm_enabled = init.test_plusarg("OC_PM");
+                if short {
+                    c.short_idle = true;
+                    c.no_short = [true, false];
+                }
                 c
             }),
             tl: TlChecker::new(tcfg),
+            pchk: PhyChk::new(PhyChkCfg { parity, ..Default::default() }),
+            ptx: PhyTx::new(pcfg.clone()),
+            prx: PhyRx::new(pcfg),
+            txq: VecDeque::new(),
+            cur: None,
+            dec: vec![],
+            phy_mis: 0,
+            wskew: init.plusarg("OC_WSKEW=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0),
+            e: 0,
             n: 0,
             hit,
             flits: [0; 2],
@@ -205,7 +344,7 @@ impl Foreign for OcHost {
             got_fed: 0,
             run_ps: init.plusarg("OC_RUN_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("RUN_US", 4000) as u64) * 1_000_000,
             quiet: init.test_plusarg("OC_QUIET"),
-            printed: (0, 0),
+            printed: (0, 0, 0),
             done: false,
             nreq,
             idle_since: None,
@@ -214,102 +353,183 @@ impl Foreign for OcHost {
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
-        write_beat(io, &self.tx, &Beat::Zeros);
+        write_cycle(io, &self.tx, &Cycle::raw(0, 0, 0), None);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
         if self.done {
             return;
         }
-        let t = self.n * SLOT_PS;
-        self.n += 1;
-        // the device beat started one slot ago (it is registered at the pins)
-        let mut rxb = read_beat(io, &self.rx);
-        let mut rx_hit = false;
-        if let Beat::Flit(f) = &rxb {
-            let i = self.flits[1];
-            self.flits[1] += 1;
-            if self.hit[1].contains(&i) {
-                rx_hit = true;
-                self.cnt_hits[1] += 1;
+        self.e += 1;
+        let e = self.e;
+        // ---- the device's cycle, driven at the previous edge
+        if e > 1 {
+            let t_c = (e - 1) * CYCLE_PS;
+            let clean = read_cycle(io, &self.rx, t_c);
+            let mut wire = clean.clone();
+            wire.skew[3] += self.wskew;
+            if let Some(b) = read_sideband(io, &self.rx) {
+                let mut hit = false;
+                if let Beat::Flit(f) = &b
+                    && f.len != 0
+                {
+                    let i = self.flits[1];
+                    self.flits[1] += 1;
+                    hit = self.hit[1].contains(&i);
+                    if hit {
+                        self.cnt_hits[1] += 1;
+                    }
+                }
+                self.cur = Some((b, vec![], hit));
             }
-            let _ = f;
-        }
-        let rx_clean = rxb;
-        if rx_hit && let Beat::Flit(f) = &mut rxb {
-            f.b[3] ^= 0x20;
-        }
-        if self.n > 1 {
-            self.dl.beat(1, t - SLOT_PS, &rx_clean, rx_hit);
-            self.ep.rx(t - SLOT_PS, &rxb);
-        }
-        // the transaction layer reacts every second slot
-        if self.n.is_multiple_of(2) && self.ep.queued() < 4 {
-            for f in self.host.tick(t) {
-                self.ep.submit(f);
+            if let Some((_, _, true)) = &self.cur
+                && wire.first
+            {
+                wire_flip(&mut wire);
             }
-        }
-        while let Some(f) = self.ep.poll() {
-            self.host.on_frame(&f);
-        }
-        let (beat, _dur) = self.ep.tx(t);
-        let mut wire = beat;
-        let mut hit = false;
-        if let Beat::Flit(f) = &beat {
-            let i = self.flits[0];
-            self.flits[0] += 1;
-            if self.hit[0].contains(&i) {
-                hit = true;
-                self.cnt_hits[0] += 1;
-                let mut g = *f;
-                g.b[3] ^= 0x20;
-                wire = Beat::Flit(g);
+            self.pchk.rx_view(1, &wire);
+            if let Some((t, b)) = self.prx.cycle(&wire) {
+                self.ep.rx(t, &b);
+                self.dec.push((t, b));
             }
-        }
-        self.dl.beat(0, t, &beat, hit);
-        write_beat(io, &self.tx, &wire);
-        // the TL checker sees the first transmission of every host frame and the first reception of every device frame
-        while self.fed < self.ep.sent.len() {
-            let (ft, fr) = self.ep.sent[self.fed].clone();
-            self.tl.frame(0, ft, &fr);
-            self.fed += 1;
-        }
-        while self.got_fed < self.ep.got.len() {
-            let (ft, fr) = self.ep.got[self.got_fed].clone();
-            self.tl.frame(1, ft, &fr);
-            self.got_fed += 1;
-        }
-        if !self.quiet {
-            let vd = self.dl.violations();
-            while self.printed.0 < vd.len() && self.printed.0 < 40 {
-                io.print(&format!("OC VIOLATION [{}] {}\n", self.name, vd[self.printed.0]));
-                self.printed.0 += 1;
+            if let Some(c) = self.cur.as_mut() {
+                c.1.push(clean);
             }
-            let vt = self.tl.violations();
-            while self.printed.1 < vt.len() && self.printed.1 < 40 {
-                io.print(&format!("OC VIOLATION [{}] {}\n", self.name, vt[self.printed.1]));
-                self.printed.1 += 1;
+            if let Some((b, cyc, hit)) = self.cur.clone() {
+                if let Beat::Flit(f) = &b
+                    && f.len == 0
+                {
+                    // four 16-byte idle flits, one per cycle
+                    let i = cyc.len() - 1;
+                    let mut s = Flit::zero(16);
+                    s.b[..16].copy_from_slice(&f.b[16 * i..16 * i + 16]);
+                    let sb = Beat::Flit(s);
+                    let t0 = cyc[i].t;
+                    let n0 = self.pchk.violations().len();
+                    self.pchk.beat(1, t0, &sb, &cyc[i..=i]);
+                    let hit = hit || self.phy_corrupts(n0);
+                    self.dl.beat(1, t0, &sb, hit);
+                    if let Some((_, d)) = self.dec.pop()
+                        && d != sb
+                        && !hit
+                    {
+                        self.phy_mis += 1;
+                    }
+                    if cyc.len() == 4 {
+                        self.cur = None;
+                    }
+                } else if cyc.len() == 4 {
+                    let t0 = cyc[0].t;
+                    let n0 = self.pchk.violations().len();
+                    self.pchk.beat(1, t0, &b, &cyc);
+                    let hit = hit || self.phy_corrupts(n0);
+                    self.dl.beat(1, t0, &b, hit);
+                    if let Some((_, d)) = self.dec.pop()
+                        && d != b
+                        && !hit
+                    {
+                        self.phy_mis += 1;
+                    }
+                    self.cur = None;
+                }
             }
+            self.dec.truncate(8);
         }
-        // the run ends a little after the last response (credits and ACKs settle), or at the time limit
-        if self.host.idle() && self.nreq > 0 {
-            let s = *self.idle_since.get_or_insert(t);
-            if t > s + 400 * SLOT_PS {
+        // ---- the host's slot: the transaction layer, the DL, a new beat
+        if e.is_multiple_of(4) {
+            let t = e * CYCLE_PS;
+            self.n += 1;
+            // the transaction layer reacts every second slot
+            if self.n.is_multiple_of(2) && self.ep.queued() < 4 {
+                for f in self.host.tick(t) {
+                    self.ep.submit(f);
+                }
+            }
+            while let Some(f) = self.ep.poll() {
+                self.host.on_frame(&f);
+            }
+            let (beat, _dur) = self.ep.tx(t);
+            let mut hit = false;
+            if let Beat::Flit(_) = &beat {
+                let i = self.flits[0];
+                self.flits[0] += 1;
+                if self.hit[0].contains(&i) {
+                    hit = true;
+                    self.cnt_hits[0] += 1;
+                }
+            }
+            self.dl.beat(0, t, &beat, hit);
+            let cycles = self.ptx.beat(t, &beat);
+            self.pchk.beat(0, t, &beat, &cycles);
+            for (k, mut cy) in cycles.into_iter().enumerate() {
+                if hit && k == 0 {
+                    wire_flip(&mut cy);
+                }
+                self.txq.push_back((cy, if k == 0 { Some(beat) } else { None }));
+            }
+            // the TL checker sees the first transmission of every host frame and the first reception of every device frame
+            while self.fed < self.ep.sent.len() {
+                let (ft, fr) = self.ep.sent[self.fed].clone();
+                self.tl.frame(0, ft, &fr);
+                self.fed += 1;
+            }
+            while self.got_fed < self.ep.got.len() {
+                let (ft, fr) = self.ep.got[self.got_fed].clone();
+                self.tl.frame(1, ft, &fr);
+                self.got_fed += 1;
+            }
+            if !self.quiet {
+                let vd = self.dl.violations();
+                while self.printed.0 < vd.len() && self.printed.0 < 40 {
+                    io.print(&format!("OC VIOLATION [{}] {}\n", self.name, vd[self.printed.0]));
+                    self.printed.0 += 1;
+                }
+                let vt = self.tl.violations();
+                while self.printed.1 < vt.len() && self.printed.1 < 40 {
+                    io.print(&format!("OC VIOLATION [{}] {}\n", self.name, vt[self.printed.1]));
+                    self.printed.1 += 1;
+                }
+                let vp = self.pchk.violations();
+                while self.printed.2 < vp.len() && self.printed.2 < 40 {
+                    io.print(&format!("OC VIOLATION [{}] {}\n", self.name, vp[self.printed.2]));
+                    self.printed.2 += 1;
+                }
+            }
+            // the run ends a little after the last response (credits and ACKs settle), or at the time limit
+            if self.host.idle() && self.nreq > 0 {
+                let s = *self.idle_since.get_or_insert(t);
+                if t > s + 400 * SLOT_PS {
+                    self.report(t, io);
+                    return;
+                }
+            }
+            if t >= self.run_ps {
                 self.report(t, io);
+                return;
             }
         }
-        if t >= self.run_ps {
-            self.report(t, io);
+        // ---- drive the next cycle
+        match self.txq.pop_front() {
+            Some((cy, sb)) => write_cycle(io, &self.tx, &cy, sb.as_ref()),
+            None => write_cycle(io, &self.tx, &Cycle::raw(e * CYCLE_PS, 0, 0), None),
         }
     }
 }
 
 impl OcHost {
+    /// True when the lane checker reported a scrambling or multiplexing error since `n0` violations: the receiver at the other end gets a corrupted flit, which the DL
+    /// checker has to treat as a wire error (the recovery, not the error, is judged).
+    fn phy_corrupts(&self, n0: usize) -> bool {
+        use opencapi::phyrules::PhyRule;
+        self.pchk.violations()[n0..].iter().any(|v| matches!(v.rule, PhyRule::Scrambler | PhyRule::LaneMux))
+    }
+
     fn report(&mut self, now: Ps, io: &mut Io<'_>) {
         self.done = true;
         self.tl.finish(now);
         let mut rules: Vec<String> = self.dl.rules().iter().map(|r| r.id().to_string()).collect();
         rules.extend(self.tl.rules().iter().map(|r| r.id().to_string()));
+        rules.extend(self.pchk.rules().iter().map(|r| r.id().to_string()));
         rules.sort_by_key(|r| (r.starts_with("OC-TL"), r.rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0)));
         let mut why = vec![];
         if !rules.is_empty() {
@@ -320,6 +540,9 @@ impl OcHost {
         }
         if self.host.mismatches != 0 {
             why.push(format!("{} read data mismatches ({})", self.host.mismatches, self.host.mismatch_info.clone().unwrap_or_default()));
+        }
+        if self.phy_mis != 0 && self.pchk.violations().is_empty() {
+            why.push(format!("{} lane decodes differ from the device beat", self.phy_mis));
         }
         if !self.ep.is_run() {
             why.push("the link is not in the run state".to_string());

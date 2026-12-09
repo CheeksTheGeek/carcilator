@@ -22,6 +22,9 @@ pub const D2H: usize = 1;
 pub struct ChkCfg {
     pub cat: Cat,
     pub short_idle: bool,
+    /// short idle flits are enabled on the link but this direction's transmitter does not send them (its replay sequences need no prefix, its flits need no length discipline
+    /// beyond the 64-byte one)
+    pub no_short: [bool; 2],
     pub buf_depth: usize,
     pub t_a: Ps,
     pub t_b: Ps,
@@ -38,6 +41,7 @@ impl ChkCfg {
         ChkCfg {
             cat,
             short_idle: false,
+            no_short: [false; 2],
             buf_depth: 128,
             t_a: US_1,
             t_b: US_1,
@@ -602,7 +606,7 @@ impl Checker {
         {
             let prev_sfn = self.s[d].prev_sfn;
             let mut bad = None;
-            if !is_data && dl.sfn && !self.cfg.short_idle {
+            if !is_data && dl.sfn && !(self.cfg.short_idle && !self.cfg.no_short[d]) {
                 bad = Some("short flit next set with short idles disabled");
             } else if prev_sfn && f.len != 16 {
                 bad = Some("64-byte flit after short flit next");
@@ -726,7 +730,7 @@ impl Checker {
             self.s[d].rnack = dl.nack;
             self.s[d].r_snap = self.s[d].ack_obs;
             self.s[d].r_pen = None;
-            if self.cfg.short_idle && !self.s[d].init_stream {
+            if self.cfg.short_idle && !self.cfg.no_short[d] && !self.s[d].init_stream {
                 let want = [(16u8, true), (16, true), (16, true), (16, false)];
                 let h: Vec<(u8, bool)> = self.s[d].hist4.iter().copied().collect();
                 if h != want {

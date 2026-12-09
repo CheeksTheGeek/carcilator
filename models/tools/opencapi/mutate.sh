@@ -22,7 +22,7 @@ while read -r path; do BINS+=("$path"); done < <(taskset -c 1-15,17-31 cargo tes
 [ "${#BINS[@]}" -ge 5 ] || { echo "no test binaries (${#BINS[@]})"; exit 1; }
 # the cheap test binaries first: a killed mutant stops at the first failing binary (the unit tests of the lib and doc tests do not matter)
 SORTED=()
-for n in rules_flit rules_train tl_rules catalogue clean faults tl_faults tl_exchange sweep; do
+for n in rules_flit rules_train phy_rules phy_codec tl_rules catalogue clean faults tl_faults tl_exchange phy_link sweep; do
   for b in "${BINS[@]}"; do [ "$(basename "$b" | sed 's/-[0-9a-f]*$//')" = "$n" ] && SORTED+=("$b"); done
 done
 BINS=("${SORTED[@]}")

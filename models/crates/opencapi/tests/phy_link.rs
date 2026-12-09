@@ -49,7 +49,7 @@ fn through_phy(cat: Cat, short: bool, parity: bool) -> (usize, usize, usize) {
             if let Beat::Flit(f) = beat {
                 shorts += (f.len == 16) as usize;
             }
-            if matches!(beat, Beat::Block(_)) && cyc % 4 != 0 {
+            if matches!(beat, Beat::Block(_)) && !cyc.is_multiple_of(4) {
                 misaligned += 1;
             }
             cyc += cys.len() as u64;

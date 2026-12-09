@@ -27,11 +27,11 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/opencapi/gen_shell.py" --out "$OUT/shell.sv"
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native CARGO_PROFILE_RELEASE_DEBUG=0
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${OC_TARGET_ROOT:-/mnt/bulk/carc-target}/ocapi2-e2e-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${OC_TARGET_ROOT:-/mnt/bulk/carc-target}/${OC_LANE:-ocapi2}-e2e-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ocapi2/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/oc_dlx.sv" "$RTL/oc_afu.sv" "$RTL/tb_oc.sv" \
+  "$OUT/shell.sv" "$RTL/oc_phy.sv" "$RTL/oc_dlx.sv" "$RTL/oc_afu.sv" "$RTL/tb_oc.sv" \
   --rust-dep opencapi-carc="$HERE/crates/opencapi-carc"

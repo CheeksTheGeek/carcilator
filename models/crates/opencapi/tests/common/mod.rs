@@ -32,7 +32,7 @@ pub fn cfg_loose(cat: Cat) -> ChkCfg {
 pub fn data_flit(seed: u8) -> Flit {
     let mut f = Flit::zero(FLIT);
     for (i, b) in f.b.iter_mut().enumerate() {
-        *b = seed.wrapping_mul(13).wrapping_add(i as u8 * 7);
+        *b = seed.wrapping_mul(13).wrapping_add((i as u8).wrapping_mul(7));
     }
     f.b[56] = 0xCC;
     f

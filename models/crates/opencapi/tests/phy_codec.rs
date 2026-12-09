@@ -134,7 +134,7 @@ fn lane_reversal_is_table_2_21() {
 fn data_flit(seed: u8) -> Flit {
     let mut f = Flit::zero(FLIT);
     for i in 0..64 {
-        f.b[i] = seed.wrapping_mul(7).wrapping_add(i as u8 * 13);
+        f.b[i] = seed.wrapping_mul(7).wrapping_add((i as u8).wrapping_mul(13));
     }
     f
 }

@@ -39,7 +39,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
   input  wire [7:0]   svf,
   input  wire [31:0]  svaf
 );
-  localparam [2:0] K_ZERO = 0, K_A = 1, K_B = 2, K_SYNC = 3, K_BLK = 4, K_FLIT = 5;
+  localparam [2:0] K_ZERO = 0, K_A = 1, K_B = 2, K_SYNC = 3, K_BLK = 4, K_FLIT = 5, K_SGRP = 6;   // 6: four 16-byte short idle flits (one 64/66 block)
   localparam integer TSLOTS = 400;              // 400 slots = 1.024 us >= 1 us (2.1: A / B for a programmable 1 us .. 16 ms)
   localparam integer DEPTH = 128;               // replay buffer (Table 9-1)
   localparam [35:0] TAPS = (36'd1 << 34) | (36'd1 << 33) | (36'd1 << 30) | (36'd1 << 23) | (36'd1 << 21) | (36'd1 << 20) | (36'd1 << 18)
@@ -73,6 +73,39 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       seal = (f & ~(512'hFFFFFFFFF << 476)) | ({476'b0, c} << 476);
     end
   endfunction
+
+  // ---- 16-byte short idle flit (DL 3.1, 4.7.1): the DL content sits in bytes 15:8 (bits 127:64, same layout as the 64-byte flit's bits 511:448); the CRC covers the 128 bits
+  function automatic [35:0] crc_short(input [127:0] d);
+    reg [35:0] r;
+    reg fb;
+    integer i;
+    begin
+      r = 36'd0;
+      for (i = 0; i < 128; i = i + 1) begin
+        fb = r[0];
+        r = {1'b0, r[35:1]};
+        if (fb) r = r ^ TAPS;
+        r[35] = d[i] ^ fb;
+      end
+      crc_short = r;
+    end
+  endfunction
+
+  function automatic [127:0] mk_short(input [4:0] a, input sfn);
+    reg [127:0] x;
+    begin
+      x = 128'b0;
+      x[67:64] = 4'hF;                 // data run length x'F' (idle)
+      x[91:87] = a;                    // ACK count 27:23
+      x[82] = sfn;                     // short flit next (bit 82 of the beat, 4.7.1)
+      x[127:92] = crc_short(x);
+      mk_short = x;
+    end
+  endfunction
+
+  reg short_en, in_short, pref, rs_pre_done, short_now, cont;
+  reg [4:0] sack;
+  initial begin short_en = (CAT == 1) && $test$plusargs("OC_SHORT"); in_short = 0; pref = 0; rs_pre_done = 0; short_now = 0; cont = 0; sack = 0; end
 
   // ---------------------------------------------------------------- state
   localparam [3:0] S_OFF = 0, S_A = 1, S_B = 2, S_SYNC = 3, S_T1 = 4, S_T2 = 5, S_T3 = 6, S_RUN = 7;
@@ -415,6 +448,25 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
             if (dbg) $display("DLX replay stream (no NACK) start=%0d srl=%0d run_slots=%0d fired=%0d", rs_start, rs_srl, run_slots, fired);
           end
         end
+        if (!rs_act) rs_pre_done = 0;
+        // ---- short idle flits (4.7.1): an idle chain of groups of four 16-byte flits, and before every replay sequence but the initial one a 64-byte idle flit with short flit next
+        // set, then three short idles with it set and one with it clear
+        short_now = 0;
+        sack = (owed > 31) ? 5'd31 : owed[4:0];
+        if (short_en && in_short) begin
+          cont = !pref && !(t_valid && !ack_wait && (tx_cnt - ack_ptr + t_nd + 2 <= DEPTH)) && !rs_act && !rpl_act && !need_nack && !replay_req && tx_rem == 0 && tx_unval == 0;
+          tx_flit <= {mk_short(5'd0, pref ? 1'b0 : cont), mk_short(5'd0, 1'b1), mk_short(5'd0, 1'b1), mk_short(sack, 1'b1)};
+          tx_kind <= K_SGRP; owed = owed - sack;
+          if (pref) rs_pre_done = 1;
+          in_short = cont; pref = 0; short_now = 1;
+        end else if (short_en && rs_act && !rs_init && !rs_pre_done) begin
+          if (svf == 8'd49 && !fired && run_slots > svaf) begin rs_pre_done = 1; fired = 1; end              // knob 49 ShortPrefix: this replay sequence has no short idle prefix (and no new idle chain starts, so the flit before it is a 64-byte flit)
+          else begin
+            f = 512'b0; f[451:448] = 4'hF; f[475:471] = sack; f[466] = 1'b1; f = seal(36'd0, f); owed = owed - sack;
+            tx_flit <= f; tx_kind <= K_FLIT; in_short = 1; pref = 1; short_now = 1;
+          end
+        end
+        if (!short_now) begin
         if (rs_act) begin
           // ---- replay flit (5.2, 9)
           f = 512'b0;
@@ -434,7 +486,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
           tx_kind <= K_FLIT; tx_flit <= f;
           rs_left = rs_left - 1;
           if (rs_left == 0) begin
-            rs_act = 0;
+            rs_act = 0; rs_pre_done = 0;
             if (!rs_nack) begin
               tx_unval = 0; tx_crc = 0; tx_rem = ack_rl;
               if (tx_cnt > ack_ptr) begin rpl_act = 1; rpl_i = ack_ptr; end
@@ -520,6 +572,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               f = 512'b0;
               f[451:448] = 4'hF;
               f[475:471] = ack5;
+              if (short_en && !(svf == 8'd49 && run_slots > svaf)) begin f[466] = 1'b1; in_short = 1; pref = 0; end
               if (svf == 8'd20 && !fired && run_slots > svaf) begin f[466] = 1'b1; fired = 1; end                  // knob 20 ShortFlit: short flit next while short idle flits are not enabled
               if (svf == 8'd36 && !fired && run_slots > svaf) begin f[459:456] = 4'hA; fired = 1; end              // knob 36 PmCode: a reserved power management message (DL 3.1)
               if (svf == 8'd37 && run_slots > svaf && pm_n < 2) begin f[459:456] = (pm_n == 0) ? 4'd1 : 4'd7; pm_n = pm_n + 1; end   // knob 37 PmSeq: message 1 followed by 7 (needs +OC_PM=1)
@@ -532,6 +585,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
             end
           end
         end
+        end   // !short_now
         scan_ack;
         if (dq_h != dq_t) begin
           f_valid <= 1; f_tmpl <= dq_tmpl[dq_h % 8]; f_ctl <= dq_ctl[dq_h % 8]; f_nd <= dq_nd[dq_h % 8]; f_data <= dq_data[dq_h % 8]; dq_h = dq_h + 1;

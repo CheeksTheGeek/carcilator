@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build the OpenCAPI end-to-end testbench with Carcilator at each TL revision (r0 = TL 3.0 / DL 3.0, r1 = TL 3.1 / DL 3.1, r2 = TL 4.0 / DL 4.0) and run the Rust host
 # (DL + TL + both rule checkers on the pins, crates/opencapi-carc) against the independent SV device (rtl/opencapi_ref: DLX + TLX + AFU memory):
-#   clean     no fault, no wire error: "OC E2E PASS", an empty "OC RULES" line, every request completed, no read data mismatch
+#   clean     no fault, no wire error (also with +OC_PARITY error detection per lane and, at r1, +OC_SHORT short idle flits from the device): "OC E2E PASS", an empty "OC RULES" line, every request completed, no read data mismatch
 #   wire      wire errors in both directions (random and chosen flit indexes), PASS again with NACKs and replays seen (replay works across the boundary)
 #   fault     one SV device fault knob (tools/opencapi/faults.tsv): "OC E2E FAIL [tb.host]" and the line "OC RULES [tb.host] <ids>" is EXACTLY the injected defect's rule. The
 #             testbench watchdog ("[tb]") and a missing verdict never count as a catch.
@@ -39,6 +39,11 @@ for c in "${CONFIGS[@]}"; do
   RUNS+=("$c|PASS|+OC_SEED=2 +OC_HIT_H=60,200,333 +OC_HIT_D=70,300,411|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=3,hits_d>=3")
   RUNS+=("$c|PASS|+OC_SEED=3 +OC_ERRS=6|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=1,hits_d>=1")
   RUNS+=("$c|PASS|+OC_SEED=4 +OC_HIT_H=45,46,47,48,49,50,51,52,53,54,55 +OC_HIT_D=80,81,82,83,84,85|completed>=$NREQ,mismatches=0,nacks>=1")
+  RUNS+=("$c|PASS|+OC_SEED=5 +OC_PARITY +OC_HIT_H=60,200 +OC_HIT_D=70,300|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=2,hits_d>=2")
+  if [ "$(rev_of "$c")" = 1 ]; then
+    RUNS+=("$c|PASS|+OC_SEED=6 +OC_SHORT +OC_PARITY +OC_ERRS=4|completed>=$NREQ,mismatches=0,nacks>=1")
+    RUNS+=("$c|PASS|+OC_SEED=7 +OC_SHORT +OC_HIT_H=60,200,333 +OC_HIT_D=70,300,411|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=3,hits_d>=3")
+  fi
   while IFS=$'\t' read -r name rule svf svaf extra revs; do
     case "$name" in '#'*|'') continue ;; esac
     case " $revs " in *" $(rev_of "$c") "*) ;; *) continue ;; esac

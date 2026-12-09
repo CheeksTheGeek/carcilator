@@ -1,4 +1,4 @@
-# name	rule	svf	svaf	extra plusargs	revs	(extra plusargs "-" = none; SV device fault knobs: rtl/opencapi_ref/oc_dlx.sv (1..11), oc_afu.sv (12..17); a run passes only when the rules the checkers report are EXACTLY the one listed)
+# name	rule	svf	svaf	extra plusargs	revs	(extra plusargs "-" = none; SV device fault knobs: rtl/opencapi_ref/oc_dlx.sv (1..11, 18..38, 49), oc_afu.sv (12..17, 40..44), oc_phy.sv (39, 45..48); svf 0 with a +OC_WSKEW channel fault; a run passes only when the rules the checkers report are EXACTLY the one listed)
 Crc	OC-DL-1	1	300	-	0 1 2
 RunLen	OC-DL-2	2	300	-	0 1 2
 ReplayMin	OC-DL-7	3	50	+OC_HIT_H=100,400	0 1 2
@@ -42,3 +42,10 @@ TlCreditSlot	OC-TL-5	41	300	-	0 1 2
 TlVcCredit	OC-TL-6	42	300	-	0 1 2
 TlCreditMax	OC-TL-8	43	300	-	0 1 2
 TlDataRun	OC-TL-10	44	300	-	0 1 2
+SyncHdr	OC-DL-35	39	300	-	0 1 2
+LaneParity	OC-DL-36	45	300	+OC_PARITY	0 1 2
+Scrambler	OC-DL-37	46	300	-	0 1 2
+LaneMux	OC-DL-38	47	300	-	0 1 2
+LaneSkew	OC-DL-39	48	300	-	0 1 2
+RxSkew	OC-DL-40	0	0	+OC_WSKEW=5121	0 1 2
+ShortPrefix	OC-DL-6	49	300	+OC_SHORT +OC_HIT_D=700,1100,1500	1

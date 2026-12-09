@@ -13,7 +13,7 @@ use periph::Ps;
 fn data_flit(seed: u8) -> Flit {
     let mut f = Flit::zero(FLIT);
     for i in 0..64 {
-        f.b[i] = seed.wrapping_mul(37).wrapping_add(i as u8 * 29) ^ 0x5C;
+        f.b[i] = seed.wrapping_mul(37).wrapping_add((i as u8).wrapping_mul(29)) ^ 0x5C;
     }
     f
 }

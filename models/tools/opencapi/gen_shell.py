@@ -4,16 +4,22 @@
 
 Usage: gen_shell.py --out FILE
 
-`oc_host_partner` is CLOCKED (carc_clock = "clk", one flit slot of 2560 ps per clock). The pins of the direction it receives are `rx_*`, the ones it drives `tx_*`: kind (0 zeros,
-1 pattern A, 2 pattern B, 3 sync, 4 training block, 5 flit), bn (repeats of x'FF00' of pattern B), blk (the 64-bit training block), flit (the 64-byte flit). Parameters are
+`oc_host_partner` is CLOCKED (carc_clock = "clk", one cycle of 640 ps per clock = a quarter of a flit slot). The pins of the direction it receives are `rx_*`, the ones it
+drives `tx_*`. Sideband beat (what the sender meant to send, valid with `sbv` in the first cycle of a beat): kind (0 zeros, 1 pattern A, 2 pattern B, 3 sync, 4 training block,
+5 flit, 6 four short idle flits), bn (repeats of x'FF00' of pattern B), blk (the 64-bit training block), flit (the 64-byte flit / four 16-byte flits). Lanes (oc_phy.sv): raw
+(0 zeros, 1 A, 2 B, 3 sync, 4 64/66 data), lbn, first (a 64/66 block starts), start (a flit of 16 / 64 bytes starts), hdr (8 x 2-bit sync header), w (8 x 16-bit word), skew
+(8 x 16-bit lane arrival offset in ps). Parameters are
 `longint` (names as read by the Rust side with Init::param_int).
 """
 import argparse
 
 PARAMS = {'REV': 2, 'SEED': 1, 'NREQ': 120, 'RUN_US': 4000, 'ERRS': 0}
+LANE = [('sbv', 1), ('raw', 3), ('lbn', 6), ('first', 1), ('start', 2), ('hdr', 16), ('w', 128), ('skew', 128)]
 PORTS = [('input', 'clk', 1),
-         ('input', 'rx_kind', 3), ('input', 'rx_bn', 6), ('input', 'rx_blk', 64), ('input', 'rx_flit', 512),
-         ('output', 'tx_kind', 3), ('output', 'tx_bn', 6), ('output', 'tx_blk', 64), ('output', 'tx_flit', 512)]
+         ('input', 'rx_kind', 3), ('input', 'rx_bn', 6), ('input', 'rx_blk', 64), ('input', 'rx_flit', 512)] + \
+        [('input', 'rx_' + n, w) for n, w in LANE] + \
+        [('output', 'tx_kind', 3), ('output', 'tx_bn', 6), ('output', 'tx_blk', 64), ('output', 'tx_flit', 512)] + \
+        [('output', 'tx_' + n, w) for n, w in LANE]
 
 
 def decl(d, w, n):

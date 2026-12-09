@@ -452,6 +452,12 @@ impl Checker {
         s.fp_reported = false;
         s.answer_due = None;
         s.retrained_since_pm = true;
+        // the receiver of this side starts counting again (the endpoint resets its deskew / TS2 / TS3 counts when it retrains)
+        s.rx.desk_run = 0;
+        s.rx.desk_last = None;
+        s.rx.ts2 = 0;
+        s.rx.ts3 = 0;
+        s.rx.data = false;
         let o = &mut self.sh[1 - d];
         o.pending = false;
         o.rem = 0;

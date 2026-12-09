@@ -298,7 +298,11 @@ impl Pm {
                 self.quick = true;
                 retrain = true;
             }
-            St::WakeDev { to, since, ready: false } if t >= since + self.cfg.wake => self.st = St::WakeDev { to, since, ready: true },
+            St::WakeDev { to, since, ready: false } if t >= since + self.cfg.wake => {
+                // ready: the host's retraining follows, with two matching deskew markers (7.1 step 12)
+                self.st = St::WakeDev { to, since, ready: true };
+                self.quick = true;
+            }
             _ => {}
         }
         // recalibration

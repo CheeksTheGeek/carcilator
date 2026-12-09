@@ -20,6 +20,7 @@ use opencapi::ep::{Cfg, Ep};
 use opencapi::flit::{Flit, SLOT_PS};
 use opencapi::phy::{CYCLE_PS, Cycle, LANES, PhyCfg, PhyRx, PhyTx};
 use opencapi::phychk::{PhyChk, PhyChkCfg};
+use opencapi::pm::Width;
 use opencapi::tlchk::{TlCfg, TlChecker};
 use opencapi::tlmodel::{Host, HostCfg, Req};
 use opencapi::tlspec::Rev;
@@ -244,6 +245,8 @@ pub struct OcHost {
     nreq: usize,
     idle_since: Option<Ps>,
     cnt_hits: [u64; 2],
+    /// width requests of the transaction layer still to make: (slot, width), `+OC_PMREQ=<slot>:<1|2|3>,..`
+    pmreq: Vec<(u64, Width)>,
 }
 
 /// One bit of flit byte 3 (lane 1, cycle 0) is wrong on the wire.
@@ -276,7 +279,26 @@ impl Foreign for OcHost {
         let cat = rev.cat();
         let mut tcfg = TlCfg::new(rev);
         tcfg.rate = [0, 0];
-        let mut ep = Ep::new(Cfg::new(cat, true));
+        // +OC_PMP: the power management and recalibration procedures of DL 3.1 on both sides (the device is oc_dlx.sv with the same plusarg); `+OC_RECAL=<slots>` is the
+        // recalibration period of the host, `+OC_PMREQ=<slot>:<width>,..` the width requests of its transaction layer (width 1 quarter, 2 half, 3 full)
+        let pmp = init.test_plusarg("OC_PMP") && rev == Rev::Tl31;
+        let mut hcfg = Cfg::new(cat, true);
+        if pmp {
+            hcfg.pm_enabled = true;
+            hcfg.recal_period = Some(init.plusarg("OC_RECAL=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(300) * SLOT_PS);
+        }
+        let pmreq: Vec<(u64, Width)> = init
+            .plusarg("OC_PMREQ=")
+            .map(|v| {
+                v.split(',')
+                    .filter_map(|x| {
+                        let (a, b) = x.split_once(':')?;
+                        Some((a.trim().parse().ok()?, Width::from_code(b.trim().parse().ok()?)?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut ep = Ep::new(hcfg);
         ep.enable();
         let parity = init.test_plusarg("OC_PARITY");
         let short = init.test_plusarg("OC_SHORT") && rev == Rev::Tl31;
@@ -320,7 +342,8 @@ impl Foreign for OcHost {
             host,
             dl: Checker::new({
                 let mut c = ChkCfg::new(cat);
-                c.pm_enabled = init.test_plusarg("OC_PM");
+                c.pm_enabled = init.test_plusarg("OC_PM") || pmp;
+                c.recal = pmp;
                 if short {
                     c.short_idle = true;
                     c.no_short = [true, false];
@@ -349,6 +372,7 @@ impl Foreign for OcHost {
             nreq,
             idle_since: None,
             cnt_hits: [0; 2],
+            pmreq,
         }
     }
 
@@ -448,6 +472,12 @@ impl Foreign for OcHost {
             while let Some(f) = self.ep.poll() {
                 self.host.on_frame(&f);
             }
+            while let Some(&(at, w)) = self.pmreq.first() {
+                if self.n < at || !self.ep.pmf.request(w) {
+                    break;
+                }
+                self.pmreq.remove(0);
+            }
             let (beat, _dur) = self.ep.tx(t);
             let mut hit = false;
             if let Beat::Flit(_) = &beat {
@@ -496,7 +526,7 @@ impl Foreign for OcHost {
                 }
             }
             // the run ends a little after the last response (credits and ACKs settle), or at the time limit
-            if self.host.idle() && self.nreq > 0 {
+            if self.host.idle() && self.nreq > 0 && self.pmreq.is_empty() && !self.ep.pmf.in_proc() {
                 let s = *self.idle_since.get_or_insert(t);
                 if t > s + 400 * SLOT_PS {
                     self.report(t, io);
@@ -548,7 +578,11 @@ impl OcHost {
             why.push("the link is not in the run state".to_string());
         }
         let counters = format!(
-            "rev={} frames_h={} frames_d={} completed={} mismatches={} nacks={} replays={} retrains={} hits_h={} hits_d={} beats={}",
+            "w_host={} w_dev={} n_width={} n_recal={} rev={} frames_h={} frames_d={} completed={} mismatches={} nacks={} replays={} retrains={} hits_h={} hits_d={} beats={}",
+            self.ep.pmf.width.code(),
+            self.ep.pmf.rx_pm,
+            self.ep.pmf.n_width,
+            self.ep.pmf.n_recal,
             self.rev.name(),
             self.tl.frames[0],
             self.tl.frames[1],

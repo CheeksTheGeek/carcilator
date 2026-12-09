@@ -103,6 +103,34 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
     end
   endfunction
 
+  // ---- DL 3.1 power management and recalibration (DL 2.0 section 7), device side, +OC_PMP: the host initiates, the device follows. Messages (Table 5-3): 0001 / 0010 / 0011
+  // running quarter / half / full width, 1000 / 1001 switch (full to half, half to quarter), 0100 / 0101 wake (quarter to half, half to full), 0110 / 0111 ready.
+  // Switch (7.2): the device repeats the host's switch message in one idle flit, sends two slots (5120 ps = one flit at x4 width) of dead cycles (arbitrary content), then the
+  // running message of the new width; its receiver ignores the two slots after the host's switch message. Wake (7.1): the device repeats the wake message, sends ready after
+  // PM_WAKE slots, follows the host's retraining with two matching deskew markers and sends the running message of the new width. Recalibration (7.3): the device echoes the
+  // host's 10 / 11 for RC_CAL slots, then sends 00 until the host is back at 00 / 01.
+  localparam integer PM_WAKE = 400, RC_CAL = 100;
+  reg pm_en, pm_quick;
+  reg [3:0] pm_cur, pm_w, pm_rx_last, pm_run_msg;
+  integer pm_state, pm_timer, pm_rx_dead, pm_dead_tx, rc_timer;     // pm_state: 0 idle, 1 switch pending, 2 dead cycles, 3 wake echo, 4 ready
+  reg [1:0] rc_state, rc_val, rc_msg;                                // rc_state: 0 idle, 1 calibrating (echo), 2 done (00)
+  initial begin
+    pm_en = (CAT == 1) && $test$plusargs("OC_PMP");
+    pm_quick = 0; pm_cur = 4'd3; pm_w = 0; pm_rx_last = 0; pm_run_msg = 4'd3; pm_state = 0; pm_timer = 0; pm_rx_dead = 0; pm_dead_tx = 0; rc_timer = 0; rc_state = 0; rc_val = 0; rc_msg = 0;
+  end
+  task automatic pm_rx(input [3:0] code, input [1:0] rc);
+    begin
+      if (pm_state == 0 && rc_state == 0 && svf != 8'd52) begin          // knob 52 PmEcho: the device does not answer the host's width change
+        if (code == 4'd8 || code == 4'd9) begin pm_state = 1; pm_w = code; end
+        else if (code == 4'd4 || code == 4'd5) begin pm_state = 3; pm_w = code; pm_timer = 0; end
+      end
+      if ((code == 4'd8 || code == 4'd9) && pm_rx_last != code) pm_rx_dead = 2;     // the host's dead cycles: the next two flits are ignored
+      pm_rx_last = code;
+      if (rc_state == 0 && (rc == 2'd2 || rc == 2'd3) && pm_state == 0) begin rc_state = 1; rc_val = rc; rc_timer = 0; end
+      else if (rc_state == 2 && (rc == 2'd0 || rc == 2'd1)) rc_state = 0;
+    end
+  endtask
+
   reg short_en, in_short, pref, rs_pre_done, short_now, cont;
   reg [4:0] sack;
   initial begin short_en = (CAT == 1) && $test$plusargs("OC_SHORT"); in_short = 0; pref = 0; rs_pre_done = 0; short_now = 0; cont = 0; sack = 0; end
@@ -245,6 +273,8 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
       rpl_act = 0; rs_act = 0; tx_rem = 0; tx_unval = 0; tx_crc = 0;
       ack_ptr = ack_ptr + ack_defer; ack_defer = 0; need_nack = 0; replay_req = 0; rx_pending = 0; rx_prev_nack = 0; rx_run = 0; rx_rem = 0; rx_n = 0; rx_crc = 0;
       fp_tx = 0; fp_rx = 0;
+      pm_rx_dead = 0; pm_dead_tx = 0;
+      if (pm_en && pm_state != 4) begin pm_cur = 4'd3; pm_state = 0; rc_state = 0; pm_quick = 0; end      // an unexpected retrain brings all lanes up at full width (7)
     end
   endtask
 
@@ -300,10 +330,13 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
           end
         end
         K_FLIT: begin
-          if (st == S_RUN) begin
+          if (st == S_RUN && pm_rx_dead > 0) begin
+            pm_rx_dead = pm_rx_dead - 1;                        // the remote's dead cycles (7.2): arbitrary content, ignored
+          end else if (st == S_RUN) begin
             // ---- 6, Figure 6-1: a replay flit with good CRC first
             f = rx_flit;
             okind = f[451:448];
+            if (pm_en && (okind == 4'hF || okind == 4'hA) && crc_flit(36'd0, f) == 36'd0) pm_rx((okind == 4'hF) ? f[459:456] : f[447:444], f[470:469]);
             if (okind == 4'hA && crc_flit(36'd0, f) == 36'd0) begin
               ackf = f[431:416] & SMASK;                          // bytes 53:52: acknowledge sequence number
               startf = f[447:432] & SMASK;                        // bytes 55:54: starting sequence number
@@ -403,12 +436,13 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
         tx_kind <= K_SYNC; st = S_T1; blk_idx = 0; ph_blocks = 0; sent_sync = 1;
         if (svf == 8'd30 && !fired) begin st = S_SYNC; fired = 1; end                                              // knob 30 Sync: the sync pattern is sent twice
       end else if (st == S_T1 || st == S_T2 || st == S_T3) begin
-        if (st == S_T1 && desk_run >= ((svf == 8'd32) ? 1 : 8) && ver_ok(peer_ver) && ph_blocks >= 1) begin st = S_T2; ph_blocks = 0; end
+        if (st == S_T1 && desk_run >= ((svf == 8'd32) ? 1 : (pm_quick ? 2 : 8)) && ver_ok(peer_ver) && ph_blocks >= 1) begin st = S_T2; ph_blocks = 0; end
         if (st == S_T2 && (ts2_cnt >= ((svf == 8'd33) ? 1 : 8) || ts3_cnt >= 8) && ph_blocks >= 1) begin st = S_T3; ph_blocks = 0; end
         if (st == S_T3 && (ts3_cnt >= ((svf == 8'd34) ? 1 : 8) || seen_flit) && ph_blocks >= 1) begin
           st = S_RUN; run_slots = 0; fired = 0; fp_tx = 0; fp_rx = 0;
           // the initial replay sequence (after a retrain the buffer is resent from the acknowledge pointer)
           ack_ptr = ack_ptr + ack_defer; ack_defer = 0; scan_ack;
+          pm_quick = 0; if (pm_en && pm_state == 4) begin pm_cur = (pm_w == 4'd5) ? 4'd3 : 4'd2; pm_state = 0; end
           rs_act = 1; rs_nack = 0; rs_init = 1; rs_left = 9; rs_total = 9; rs_start = ack_ptr; rs_srl = ack_rl; rpl_act = 0;
         end
       end
@@ -453,7 +487,21 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
         // set, then three short idles with it set and one with it clear
         short_now = 0;
         sack = (owed > 31) ? 5'd31 : owed[4:0];
-        if (short_en && in_short) begin
+        if (pm_en) begin
+          if (pm_state == 3) begin pm_timer = pm_timer + 1; if (pm_timer >= PM_WAKE) begin pm_state = 4; pm_quick = 1; end end
+          if (rc_state == 1) begin rc_timer = rc_timer + 1; if (rc_timer >= RC_CAL) rc_state = 2; end
+          rc_msg = (rc_state == 1) ? rc_val : 2'd0;
+          pm_run_msg = (pm_state == 3) ? pm_w : (pm_state == 4) ? (pm_w + 4'd2) : pm_cur;
+          if (svf == 8'd51 && !fired && run_slots > svaf && pm_state == 0) begin pm_state = 1; pm_w = 4'd8; fired = 1; end    // knob 51 PmInit: the device starts a width change itself
+          if (pm_dead_tx > 0) begin
+            tx_flit <= {16{32'hDEADBEEF ^ run_slots}}; tx_kind <= K_FLIT;     // dead cycles: arbitrary content (not a valid flit)
+            pm_dead_tx = pm_dead_tx - 1;
+            if (pm_dead_tx == 0) begin pm_cur = (pm_w == 4'd8) ? 4'd2 : 4'd1; pm_state = 0; end
+            short_now = 1;
+          end
+        end
+        if (short_now) begin
+        end else if (short_en && in_short) begin
           cont = !pref && !(t_valid && !ack_wait && (tx_cnt - ack_ptr + t_nd + 2 <= DEPTH)) && !rs_act && !rpl_act && !need_nack && !replay_req && tx_rem == 0 && tx_unval == 0;
           tx_flit <= {mk_short(5'd0, pref ? 1'b0 : cont), mk_short(5'd0, 1'b1), mk_short(5'd0, 1'b1), mk_short(sack, 1'b1)};
           tx_kind <= K_SGRP; owed = owed - sack;
@@ -478,6 +526,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
           owed = 0;                                       // the acknowledge sequence number covers everything received so far
           f[431:416] = ackf;                              // bytes 53:52
           f[447:432] = startf;                            // bytes 55:54
+          if (pm_en) begin f[447:444] = pm_run_msg; f[470:469] = rc_msg; end
           f[451:448] = 4'hA;
           f[455:452] = rs_srl[3:0];
           if (svf == 8'd21 && rs_init && rs_srl < 8) f[455:452] = rs_srl[3:0] + 4'd1;                            // knob 21 PrevRunLen: announces a data flit that does not follow
@@ -505,6 +554,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               rl = buf_e[rpl_i % DEPTH][526:523];
               f = {64'b0, e[447:0]};
               f[475:471] = ack5;
+              if (pm_en) f[470:469] = rc_msg;
               f[465:460] = buf_e[rpl_i % DEPTH][522:517];
               f[459:452] = buf_e[rpl_i % DEPTH][516:509];
               f[451:448] = rl;
@@ -540,6 +590,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               rl = t_nd;
               f = {64'b0, t_ctl};
               f[475:471] = ack5;
+              if (pm_en) f[470:469] = rc_msg;
               f[465:460] = t_tmpl;
               f[459:452] = 8'h00;
               f[451:448] = rl;
@@ -561,6 +612,7 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               // data flits sent and no frame to follow: a null control flit validates them (3, 4.1)
               f = 512'b0;
               f[475:471] = ack5;
+              if (pm_en) f[470:469] = rc_msg;
               f = seal(tx_crc, f);
               buf_e[tx_cnt % DEPTH] = 0;
               buf_e[tx_cnt % DEPTH][527] = 1'b1;
@@ -572,6 +624,16 @@ module oc_dlx #(parameter integer CAT = 2) (   // 0: DL 3.0, 1: DL 3.1, 2: DL 4.
               f = 512'b0;
               f[451:448] = 4'hF;
               f[475:471] = ack5;
+              if (pm_en) begin
+                f[470:469] = rc_msg;
+                f[459:456] = pm_run_msg;
+                if (pm_state == 1) begin
+                  f[459:456] = pm_w;                            // the switch message goes out in one idle flit
+                  pm_state = 2;
+                  pm_dead_tx = (svf == 8'd50 && !fired && run_slots > svaf) ? 0 : 2;     // knob 50 PmDead: no dead cycles
+                  if (pm_dead_tx == 0) begin fired = 1; pm_cur = (pm_w == 4'd8) ? 4'd2 : 4'd1; pm_state = 0; end
+                end
+              end
               if (short_en && !(svf == 8'd49 && run_slots > svaf)) begin f[466] = 1'b1; in_short = 1; pref = 0; end
               if (svf == 8'd20 && !fired && run_slots > svaf) begin f[466] = 1'b1; fired = 1; end                  // knob 20 ShortFlit: short flit next while short idle flits are not enabled
               if (svf == 8'd36 && !fired && run_slots > svaf) begin f[459:456] = 4'hA; fired = 1; end              // knob 36 PmCode: a reserved power management message (DL 3.1)

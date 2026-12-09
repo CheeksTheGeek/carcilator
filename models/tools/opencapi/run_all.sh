@@ -41,6 +41,8 @@ for c in "${CONFIGS[@]}"; do
   RUNS+=("$c|PASS|+OC_SEED=4 +OC_HIT_H=45,46,47,48,49,50,51,52,53,54,55 +OC_HIT_D=80,81,82,83,84,85|completed>=$NREQ,mismatches=0,nacks>=1")
   RUNS+=("$c|PASS|+OC_SEED=5 +OC_PARITY +OC_HIT_H=60,200 +OC_HIT_D=70,300|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=2,hits_d>=2")
   if [ "$(rev_of "$c")" = 1 ]; then
+    RUNS+=("$c|PASS|+OC_SEED=8 +OC_PMP +OC_PMREQ=300:2,1200:1,2600:2,4200:3 +OC_RECAL=400|completed>=$NREQ,mismatches=0,n_width>=4,n_recal>=3")
+    RUNS+=("$c|PASS|+OC_SEED=9 +OC_PMP +OC_PMREQ=200:2,900:1 +OC_RECAL=250 +OC_HIT_H=60,200,333 +OC_HIT_D=70,300,411|completed>=$NREQ,mismatches=0,n_width>=2,n_recal>=3,nacks>=1")
     RUNS+=("$c|PASS|+OC_SEED=6 +OC_SHORT +OC_PARITY +OC_ERRS=4|completed>=$NREQ,mismatches=0,nacks>=1")
     RUNS+=("$c|PASS|+OC_SEED=7 +OC_SHORT +OC_HIT_H=60,200,333 +OC_HIT_D=70,300,411|completed>=$NREQ,mismatches=0,nacks>=1,hits_h>=3,hits_d>=3")
   fi

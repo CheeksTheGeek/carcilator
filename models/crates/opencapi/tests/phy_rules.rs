@@ -328,6 +328,14 @@ fn lane_skew_ps_exact() {
     assert_eq!(p.first_t(PhyRule::LaneSkew), t);
 }
 
+#[test]
+fn lane_skew_equality_is_at_the_limit() {
+    // 16.5 UI = 33 / 2 UI = 640 ps exactly (66 UI = 2560 ps): equality is within the limit, one ps more is not
+    let cfg = PhyChkCfg { tx_skew_ui2: [33, 128], ..Default::default() };
+    assert!(skewed(0, 4, 640, cfg.clone()).none());
+    assert!(skewed(0, 4, 641, cfg).only(PhyRule::LaneSkew));
+}
+
 // ---- OC-DL-40 RxSkew ----
 
 #[test]

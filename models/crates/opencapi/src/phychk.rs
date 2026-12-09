@@ -115,7 +115,7 @@ impl PhyChk {
                 self.s[d].cur_ok = [true; LANES];
                 // skew
                 let sk = spread(cy);
-                let limit2 = lim(if d == 0 { "skew_host_ui2" } else { "skew_dev_ui2" }, self.cfg.tx_skew_ui2[d]) as u64;
+                let limit2 = if d == 0 { lim("skew_host_ui2", self.cfg.tx_skew_ui2[0]) } else { lim("skew_dev_ui2", self.cfg.tx_skew_ui2[1]) } as u64;
                 if sk * UI_DEN * 2 > limit2 * UI_NUM && !hdr_done[2] {
                     hdr_done[2] = true;
                     self.rep(PhyRule::LaneSkew, cy.t, format!("direction {d}: lane skew {sk} ps exceeds {} UI", limit2 as f64 / 2.0));

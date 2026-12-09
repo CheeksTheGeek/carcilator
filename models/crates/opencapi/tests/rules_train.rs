@@ -93,6 +93,22 @@ fn tr_order_ps_exact() {
     assert_eq!(c.violations()[0].rule, Rule::TrOrder);
 }
 
+#[test]
+fn tr_order_flit_after_a_pattern_or_ts1() {
+    // a flit may follow TS3, nothing else (a flit right after the sync pattern is OC-DL-23): after pattern A, B and TS1 it is out of order
+    let idle = Flit::idle(Cat::Dl40, &Dlc::default(), false);
+    for (setup, t) in [(Beat::A, 50_000u64), (Beat::B(32), 60_000), (Beat::Block(TS1), 70_000)] {
+        let mut c = Checker::new(ChkCfg::new(Cat::Dl40));
+        c.beat(0, t - 2 * SLOT_PS, &Beat::A, false);
+        if !matches!(setup, Beat::A) {
+            c.beat(0, t - SLOT_PS, &setup, false);
+        }
+        let n0 = c.violations().len();
+        c.beat(0, t, &Beat::Flit(idle), false);
+        assert!(c.violations()[n0..].iter().any(|v| v.rule == Rule::TrOrder && v.t == t), "{setup:?}: {}", dump(&c));
+    }
+}
+
 // ---- OC-DL-21 PatB ----
 
 fn first_b(log: &Log, d: usize) -> (usize, Ps) {

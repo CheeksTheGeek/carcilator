@@ -329,17 +329,33 @@ fn recal_lane_ps_exact() {
 
 #[test]
 fn pm_recal_excl_negative() {
-    // a width change starts during a recalibration
+    // a width change starts during a recalibration (either of the two alternating Recal Info values)
+    for val in [2u8, 3] {
+        let mut r = R::new(false);
+        r.pm = 2;
+        r.host(1);
+        r.host(val);
+        r.h.at(0, r.t);
+        let t = r.h.idle(0, false, |d| {
+            d.recal = val;
+            d.pm = 5;
+        });
+        assert!(r.h.only(Rule::PmRecalExcl), "{val}: {}", r.h.dump());
+        assert_eq!(r.h.first_t(Rule::PmRecalExcl), t);
+    }
+    // ... or while only the device is still recalibrating (it answers 10 / 11 until it finished)
     let mut r = R::new(false);
     r.pm = 2;
     r.host(1);
     r.host(2);
+    r.dev(2);
+    r.host(0);
     r.h.at(0, r.t);
     let t = r.h.idle(0, false, |d| {
-        d.recal = 2;
+        d.recal = 0;
         d.pm = 5;
     });
-    assert!(r.h.only(Rule::PmRecalExcl), "{}", r.h.dump());
+    assert!(r.h.rules().contains(&Rule::PmRecalExcl), "{}", r.h.dump());
     assert_eq!(r.h.first_t(Rule::PmRecalExcl), t);
     // a recalibration starts during a width change
     let mut r = R::new(false);

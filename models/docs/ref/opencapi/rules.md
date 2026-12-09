@@ -42,6 +42,12 @@ Generated from the `opencapi::rules::Rule` enum by `crates/opencapi/tests/catalo
 | OC-DL-32 | PmCode | DL 3.1 | DL 2.0 5.1.10, Table 5-3 | the power management message of an idle / replay flit is one of the codes 0000 .. 1001 (1010 .. 1111 reserved) and is 0000 unless power management is enabled |
 | OC-DL-33 | PmSeq | DL 3.1 | DL 2.0 7, 7.1, 7.2, Figure 7-1 | the power management message changes only along the legal width transitions (full to half to quarter and back, each through its switch / wake / ready messages) |
 | OC-DL-34 | Recal | DL 3.1 | DL 2.0 4.3, 7.3, Table 4-3 | Recal Info is sent only by DL 3.1; a device sends 00 unless it echoes the 10 / 11 the host is sending |
+| OC-DL-35 | SyncHdr | DL 3.0 | DL 2.0 10.1 | a 64/66 block starts with a 2-bit sync header: '10' for a control block (training sets, deskew marker), '01' for a data block (with error detection per lane enabled '00' and '11' are also legal, see OC-DL-36); never anything else |
+| OC-DL-36 | LaneParity | DL 3.0 | DL 2.0 10.2 | with error detection per lane enabled the sync header of a data block is '01' when the previous 64 bits of the lane (before scrambling) had an even number of ones, otherwise '00' and '11' alternate; the first data header after training is '01' |
+| OC-DL-37 | Scrambler | DL 3.0 | DL 2.0 2.3, 10.3, Figure 10-1 | after PHY training every 64/66 payload is scrambled with the PRBS23 stream of Figure 10-1 (headers are not): a lane's stream locks on a TS1 block, runs on without a reset through retraining and the blocks descramble to what the DL sent |
+| OC-DL-38 | LaneMux | DL 3.0 | DL 2.0 2.8, 2.9, Tables 2-12, 2-13, 2-14, 2-21 | flit bytes travel on the lanes as the table of the lane width in use says (x8: Table 2-12; half width outside / inside lanes: Tables 2-13 / 2-14), lane l on physical lane 7 - l when the lanes are reversed (Table 2-21) |
+| OC-DL-39 | LaneSkew | DL 3.0 | PHY25 Table 4-1, PHY32 Table 4-1, defined here (limits per direction) | the lane to lane skew of a transmitter is at most 10 UI for the host (25G; 12.5 UI at 32G) and 64 UI for an endpoint (the endpoint transmit skew allowance of the host receive budget of 132 UI) |
+| OC-DL-40 | RxSkew | DL 3.0 | PHY25 Table 4-1 (TCH_SKEW_Host_RX), PHY32 Table 4-1 | the skew between the lanes at the receiver input, channel included, is at most 132 UI, which is what the receiver's deskew must handle |
 
 ## Transaction layer (OC-TL)
 

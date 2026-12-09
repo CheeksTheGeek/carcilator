@@ -9,6 +9,7 @@ use opencapi::chk::ChkCfg;
 use opencapi::ep::{Cfg, Fault};
 use opencapi::flit::*;
 use opencapi::link::*;
+use opencapi::pm::Width;
 use opencapi::rules::Rule;
 use periph::Ps;
 
@@ -30,10 +31,12 @@ struct Sc {
     depth: usize,
     /// every frame has `data_max` data flits
     fixed: bool,
+    /// power management / recalibration scenario (see `run_pm`), 0: none
+    pmx: u8,
 }
 
 fn sc(cat: Cat, fault: Fault, side: usize) -> Sc {
-    Sc { cat, fault, side, both: false, early: false, slots: 500, hits: [vec![], vec![]], traffic: 0, data_max: 4, short: false, pm: false, dead1: false, depth: 128, fixed: false }
+    Sc { cat, fault, side, both: false, early: false, slots: 500, hits: [vec![], vec![]], traffic: 0, data_max: 4, short: false, pm: false, dead1: false, depth: 128, fixed: false, pmx: 0 }
 }
 
 fn scenario(r: Rule) -> Sc {
@@ -122,10 +125,65 @@ fn scenario(r: Rule) -> Sc {
             s
         }
         Rule::Recal => sc(Cat::Dl31, Fault::Recal, 1),
+        Rule::PmDead => pmx(Fault::PmDead, 0, 1, 700),
+        Rule::PmInit => pmx(Fault::PmInit, 1, 2, 700),
+        Rule::PmEcho => pmx(Fault::PmEcho, 1, 3, 700),
+        Rule::RecalSeq => pmx(Fault::RecalSeq, 0, 4, 2500),
+        Rule::RecalLane => pmx(Fault::RecalLane, 0, 5, 800),
+        Rule::PmRecalExcl => pmx(Fault::PmRecalExcl, 0, 6, 1800),
     }
 }
 
+fn pmx(fault: Fault, side: usize, x: u8, slots: u64) -> Sc {
+    let mut s = sc(Cat::Dl31, fault, side);
+    s.pmx = x;
+    s.slots = slots;
+    s
+}
+
+/// Power management and recalibration scenarios: both endpoints run the procedures of `pm.rs`, the checker has them enabled. 1: width change full to half (dead cycles),
+/// 2: nothing is requested (the device may not start one), 3: width change (the device answers), 4: recalibrations, 5: the first idle Recal Info, 6: half width, then a wake
+/// (full width) while the recalibration timer expires.
+fn run_pm(s: &Sc, fault: Fault) -> Link {
+    let mut h = Cfg::new(Cat::Dl31, true);
+    let mut d = Cfg::new(Cat::Dl31, false);
+    h.pm_enabled = true;
+    d.pm_enabled = true;
+    let recal = matches!(s.pmx, 4..=6);
+    if recal {
+        h.recal_period = Some(400 * SLOT_PS);
+        d.recal_period = Some(400 * SLOT_PS);
+    }
+    let mut cc = ChkCfg::new(Cat::Dl31);
+    cc.pm_enabled = true;
+    cc.recal = recal;
+    let mut l = Link::with(h, d, cc);
+    l.ep[0].pmf.next_cal = u64::MAX / 2;
+    l.train(5_000_000);
+    let t0 = l.now();
+    l.knob(s.side, fault, t0 + 20 * SLOT_PS);
+    l.ep[0].pmf.next_cal = t0 + if s.pmx == 6 { 330 * SLOT_PS } else { 50 * SLOT_PS };
+    match s.pmx {
+        1 | 3 => {
+            l.run_until(t0 + 30 * SLOT_PS);
+            assert!(l.ep[0].pmf.request(Width::Half));
+        }
+        6 => {
+            l.run_until(t0 + 30 * SLOT_PS);
+            assert!(l.ep[0].pmf.request(Width::Half));
+            l.run_until(t0 + 120 * SLOT_PS);
+            assert!(l.ep[0].pmf.request(Width::Full));
+        }
+        _ => {}
+    }
+    l.run_until(t0 + s.slots * SLOT_PS);
+    l
+}
+
 fn run(s: &Sc, fault: Fault) -> Link {
+    if s.pmx != 0 {
+        return run_pm(s, fault);
+    }
     let mut h = Cfg::new(s.cat, true);
     let mut d = Cfg::new(s.cat, false);
     if s.depth == 0 {

@@ -10,6 +10,7 @@
 //! exactly its own rule.
 
 use crate::flit::*;
+use crate::pm::{Pm, PmCfg};
 use crate::train::*;
 use periph::{Ps, US};
 use std::collections::VecDeque;
@@ -67,6 +68,18 @@ pub enum Fault {
     PmCode,
     PmSeq,
     Recal,
+    /// the dead cycles after a switch message are skipped (OC-DL-41)
+    PmDead,
+    /// the device starts a width change by itself (OC-DL-42)
+    PmInit,
+    /// the device does not answer the host's width change message (OC-DL-43)
+    PmEcho,
+    /// the host starts two recalibrations in a row with the same Recal Info (OC-DL-44)
+    RecalSeq,
+    /// the host sends the wrong idle Recal Info for the lane (OC-DL-45)
+    RecalLane,
+    /// the host starts a recalibration while a wake procedure runs (OC-DL-46)
+    PmRecalExcl,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +101,11 @@ pub struct Cfg {
     pub x4ol: bool,
     /// extra delay of the NackStart knob, ACK hold of the AckLate knob
     pub knob_delay: Ps,
+    /// power management (DL 3.1): lane power-up time, lane recalibration time, recalibration period of the host (`None`: no recalibration)
+    pub pm_enabled: bool,
+    pub pm_wake: Ps,
+    pub recal_cal: Ps,
+    pub recal_period: Option<Ps>,
 }
 
 impl Cfg {
@@ -110,6 +128,10 @@ impl Cfg {
             b_repeat: 32,
             x4ol: false,
             knob_delay: 40 * SLOT_PS,
+            pm_enabled: false,
+            pm_wake: 400 * SLOT_PS,
+            recal_cal: 100 * SLOT_PS,
+            recal_period: None,
         }
     }
 }
@@ -205,6 +227,8 @@ pub struct Ep {
     // power management / recalibration messages carried in idle and replay flits
     pub pm: u8,
     pub recal: u8,
+    /// the power management / recalibration procedures (DL 3.1, `pm.rs`); they drive `pm` and `recal` when enabled
+    pub pmf: Pm,
     /// every TL frame at its first transmission: start time of its control flit (replays are not listed)
     pub sent: Vec<(Ps, TlFrame)>,
     /// statistics
@@ -217,7 +241,9 @@ pub struct Ep {
 
 impl Ep {
     pub fn new(cfg: Cfg) -> Ep {
+        let pmf = Pm::new(PmCfg { host: cfg.host, enabled: cfg.pm_enabled && cfg.cat == Cat::Dl31, wake: cfg.pm_wake, cal: cfg.recal_cal, period: cfg.recal_period, x4ol: cfg.x4ol });
         Ep {
+            pmf,
             cfg,
             knob: Fault::None,
             after: 0,
@@ -401,6 +427,10 @@ impl Ep {
             }
             Beat::Flit(f) => {
                 if self.st == St::Run {
+                    // dead cycles of the remote (DL 2.0 7.2): the receiver ignores them
+                    if self.pmf.cfg.enabled && t >= self.pmf.rx_dead_from && t < self.pmf.rx_dead_until && f.len as usize == FLIT {
+                        return;
+                    }
                     self.rx_flit(t, f);
                 } else {
                     self.rx_data = true;
@@ -452,6 +482,10 @@ impl Ep {
     fn rx_flit(&mut self, t: Ps, f: &Flit) {
         let cat = self.cfg.cat;
         let kind = f.kind();
+        if self.pmf.cfg.enabled && matches!(kind, Kind::Idle | Kind::Replay) && f.crc_ok(&[]) {
+            let m = if kind == Kind::Replay { f.replay_pm() } else { f.fields(cat).pm };
+            self.pmf.on_rx(t, m, f.fields(cat).recal);
+        }
         // replay flit with good CRC (Figure 6-1, first decision)
         if kind == Kind::Replay && f.crc_ok(&[]) {
             let d = f.fields(cat);
@@ -554,6 +588,7 @@ impl Ep {
     // ---------------------------------------------------------------- transmit
 
     fn retrain(&mut self, t: Ps) {
+        self.pmf.on_retrain();
         self.n_retrains += 1;
         self.st = St::T1;
         self.blk = 0;
@@ -646,9 +681,10 @@ impl Ep {
         }
         // training sets
         if self.st == St::T1 {
-            let bypass = self.knob_on(Fault::Version, t) && self.rx_desk_run >= N_BLOCKS;
-            let early = self.knob_on(Fault::Ts1Exit, t) && self.rx_desk_run >= N_BLOCKS - 1 && self.rx_desk_run < N_BLOCKS;
-            if ((self.rx_desk_run >= N_BLOCKS && self.ver_ok()) || bypass || early) && self.ph_blocks >= 1 {
+            let need = self.pmf.desk_need(N_BLOCKS);
+            let bypass = self.knob_on(Fault::Version, t) && self.rx_desk_run >= need;
+            let early = self.knob_on(Fault::Ts1Exit, t) && self.rx_desk_run >= need - 1 && self.rx_desk_run < need;
+            if ((self.rx_desk_run >= need && self.ver_ok()) || bypass || early) && self.ph_blocks >= 1 {
                 if bypass || early {
                     self.fired = true;
                 }
@@ -674,6 +710,7 @@ impl Ep {
                     self.fired = true;
                 }
                 self.st = St::Run;
+                self.pmf.trained();
                 self.last_progress = t;
                 while let Some((t0, f)) = self.early_rx.pop_front() {
                     self.rx_flit(t0, &f);
@@ -812,7 +849,7 @@ impl Ep {
     }
 
     fn pm_msg(&mut self, t: Ps) -> u8 {
-        let mut pm = self.pm;
+        let mut pm = if self.pmf.cfg.enabled { self.pmf.idle_msg() } else { self.pm };
         if self.knob_on(Fault::PmCode, t) {
             pm = 0xA;
         }
@@ -829,6 +866,39 @@ impl Ep {
             return self.train_tick(t);
         }
         let cat = self.cfg.cat;
+        if self.pmf.cfg.enabled {
+            self.pmf.bug = match self.knob {
+                Fault::RecalSeq if t >= self.after => 1,
+                Fault::RecalLane if t >= self.after => 2,
+                Fault::PmRecalExcl if t >= self.after => 3,
+                Fault::PmInit if t >= self.after => 5,
+                Fault::PmEcho if t >= self.after => 6,
+                _ => 0,
+            };
+            if self.pmf.tick(t) {
+                self.retrain(t);
+                return self.train_tick(t);
+            }
+            if self.knob == Fault::PmDead && t >= self.after && !self.fired && self.pmf.in_dead() {
+                // the dead cycles are skipped: the running width message follows the switch message at once
+                while self.pmf.take_dead() {}
+                self.fired = true;
+            }
+            if self.pmf.take_dead() {
+                // dead cycles: a slot of arbitrary content
+                let mut f = Flit::zero(FLIT);
+                let mut x = t.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                for b in f.b.iter_mut() {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    *b = (x >> 24) as u8;
+                }
+                return (Beat::Flit(f), SLOT_PS);
+            }
+            self.pm = self.pmf.msg();
+            self.recal = self.pmf.recal_msg();
+        }
         // stray flits of the RunLen and Frame knobs
         if self.tx_rem == 0 && self.rs.is_none() && self.knob_now(Fault::RunLen, t) {
             let mut f = Flit::zero(FLIT);

@@ -9,7 +9,7 @@ impl Rule {
     /// The first DL category that has the rule.
     pub fn since(self) -> &'static str {
         match self {
-            Rule::ShortFlit | Rule::ShortPrefix | Rule::PmCode | Rule::PmSeq | Rule::Recal => "DL 3.1",
+            Rule::ShortFlit | Rule::ShortPrefix | Rule::PmCode | Rule::PmSeq | Rule::Recal | Rule::PmDead | Rule::PmInit | Rule::PmEcho | Rule::RecalSeq | Rule::RecalLane | Rule::PmRecalExcl => "DL 3.1",
             _ => "DL 3.0",
         }
     }
@@ -26,6 +26,8 @@ impl Rule {
             Rule::PatTime => "DL 2.0 revision 9 July 2020 revised section 2.6 (endpoint link speed discovery); DL 3.1 adds the alternative training step (2.5, not modelled)",
             Rule::ShortFlit | Rule::ShortPrefix => "DL 3.1: 16-byte short idle flits (4.7.1); versions 6, 8, 9 of Table 8-1",
             Rule::Recal | Rule::PmCode | Rule::PmSeq => "DL 3.1: dynamic lane power down and recalibration (7)",
+            Rule::PmDead | Rule::PmInit | Rule::PmEcho | Rule::RecalSeq | Rule::RecalLane | Rule::PmRecalExcl => "DL 3.1: the procedures of 7.1 .. 7.3 (revision 1 only; the other categories have no power management)",
+            Rule::Ts1Exit => "DL 3.1 after a wake (7.1 step 12): two matching deskew markers are enough; otherwise eight",
             _ => "",
         }
     }

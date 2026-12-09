@@ -8,6 +8,7 @@
 //! with the remote beats once they have arrived (start + duration). Callers present beats in nondecreasing time order.
 
 use crate::flit::*;
+use crate::pm::DEAD_PS;
 use crate::mutation::{lim, limu, off};
 use crate::rules::Rule;
 use crate::train::*;
@@ -34,6 +35,12 @@ pub struct ChkCfg {
     pub ack_window: Ps,
     /// power management enabled (DL 3.1): messages other than 0000 are legal
     pub pm_enabled: bool,
+    /// recalibration is enabled (the host sends Recal Info 01 / 00 by lane and runs the procedure of 7.3)
+    pub recal: bool,
+    /// the link is x4 OL: four lanes to recalibrate
+    pub x4ol: bool,
+    /// echo window of a power management message (defined here)
+    pub echo_window: Ps,
 }
 
 impl ChkCfg {
@@ -50,6 +57,9 @@ impl ChkCfg {
             replay_window: 32 * SLOT_PS,
             ack_window: 32 * SLOT_PS,
             pm_enabled: false,
+            recal: false,
+            x4ol: false,
+            echo_window: 64 * SLOT_PS,
         }
     }
 }
@@ -155,6 +165,10 @@ struct Side {
     pm_last: Option<u8>,
     retrained_since_pm: bool,
     recal_cur: u8,
+    pm_dead: Option<(Ps, Ps)>,
+    rc_last_start: u8,
+    rc_done: u32,
+    rc_dev_done: bool,
     rx: Rx,
     q: VecDeque<(Ps, Ps, Obs)>,
 }
@@ -194,6 +208,10 @@ impl Side {
             pm_last: None,
             retrained_since_pm: false,
             recal_cur: 0,
+            pm_dead: None,
+            rc_last_start: 0,
+            rc_done: 0,
+            rc_dev_done: false,
             rx: Rx::default(),
             q: VecDeque::new(),
         }
@@ -207,6 +225,11 @@ pub struct Checker {
     pub v: Vec<Violation<Rule>>,
     /// number of beats seen per direction
     pub beats: [u64; 2],
+    /// the last procedure message (switch / wake) the host sent and the one the device has still to echo: (due time, message)
+    host_proc: Option<u8>,
+    echo_due: Option<(Ps, u8)>,
+    /// a wake retraining: two matching deskew markers are enough (7.1 step 12)
+    quick: bool,
 }
 
 fn near(v: u64, reference: u64, m: u64) -> u64 {
@@ -217,7 +240,7 @@ fn near(v: u64, reference: u64, m: u64) -> u64 {
 
 impl Checker {
     pub fn new(cfg: ChkCfg) -> Checker {
-        Checker { cfg, s: [Side::new(), Side::new()], sh: [Shadow::default(), Shadow::default()], v: vec![], beats: [0; 2] }
+        Checker { cfg, s: [Side::new(), Side::new()], sh: [Shadow::default(), Shadow::default()], v: vec![], host_proc: None, echo_due: None, quick: false, beats: [0; 2] }
     }
 
     /// Test helper: start both directions in the run state at time `t` (hand-built flit streams).
@@ -502,7 +525,8 @@ impl Checker {
                 }
                 match ph {
                     Ph::T1 => {
-                        if (self.s[d].rx.desk_run as u64) < limu("n_blocks", N_BLOCKS as u64) {
+                        let need = if self.quick { limu("n_blocks_quick", 2) } else { limu("n_blocks", N_BLOCKS as u64) };
+                        if (self.s[d].rx.desk_run as u64) < need {
                             let n = self.s[d].rx.desk_run;
                             self.rep(Rule::Ts1Exit, t, format!("TS2 after {n} identical deskew markers"));
                         }
@@ -555,6 +579,9 @@ impl Checker {
                     self.rep(Rule::Ts3Exit, t, format!("first flit after {n} TS3 blocks"));
                 }
                 self.s[d].ph = Ph::Run;
+                if self.s[1 - d].ph == Ph::Run {
+                    self.quick = false;
+                }
                 self.s[d].init_stream = true;
                 self.s[d].last_prog = t;
                 self.s[d].prev_block = false;
@@ -576,8 +603,20 @@ impl Checker {
 
     fn flit(&mut self, d: usize, t: Ps, dur: Ps, f: &Flit, hit: bool) {
         let cat = self.cfg.cat;
-        self.train_flit(d, t);
         let kind = f.kind();
+        if let Some((from, until)) = self.s[d].pm_dead
+            && t >= from
+            && t < until
+            && f.len as usize == FLIT
+        {
+            // dead cycles (DL 2.0 7.2): arbitrary content the receiver ignores; a good idle or replay flit with a power management message is the transmitter ending them early
+            if f.crc_ok(&[]) && matches!(kind, Kind::Idle | Kind::Replay) {
+                let m = if kind == Kind::Replay { f.replay_pm() } else { f.fields(cat).pm };
+                self.pm(d, t, m);
+            }
+            return;
+        }
+        self.train_flit(d, t);
         let dl = f.fields(cat);
         self.shadow(d, t, dur, f, hit);
         let replay_ok = kind == Kind::Replay && f.crc_ok(&[]);
@@ -892,6 +931,12 @@ impl Checker {
                 self.rep(Rule::NackStart, t, format!("no NACK replay sequence by {due} ps"));
             }
         }
+        if let Some((due, code)) = self.echo_due
+            && t > due
+        {
+            self.echo_due = None;
+            self.rep(Rule::PmEcho, t, format!("no device echo of the power management message {code:04b} by {due} ps"));
+        }
         if let Some(due) = self.s[d].answer_due {
             if t > due {
                 self.s[d].answer_due = None;
@@ -1004,11 +1049,40 @@ impl Checker {
         }
         let prev = self.s[d].pm_last;
         let retr = self.s[d].retrained_since_pm;
+        // dead cycles after a switch message (7.2 Note 1): the running width message may not come before they are over
+        if let Some((from, until)) = self.s[d].pm_dead
+            && t >= from
+            && t < until
+            && matches!(code, 1..=3)
+        {
+            self.rep(Rule::PmDead, t, format!("running width message {code:04b} {} ps into dead cycles of {} ps", t - from, until - from));
+        }
+        if matches!(code, 8 | 9) && prev != Some(code) {
+            self.s[d].pm_dead = Some((t + SLOT_PS, t + SLOT_PS + limu("pm_dead", DEAD_PS)));
+        }
+        let proc = matches!(code, 4 | 5 | 8 | 9);
+        if d == D2H && proc && self.host_proc != Some(code) {
+            self.rep(Rule::PmInit, t, format!("device sends {code:04b} but the host's last procedure message is {:?}", self.host_proc));
+        }
+        if d == H2D && proc && prev != Some(code) {
+            self.host_proc = Some(code);
+            self.echo_due = Some((t + SLOT_PS + limu("echo_window", self.cfg.echo_window), code));
+            if self.cfg.recal && (matches!(self.s[H2D].recal_cur, 2 | 3) || self.s[D2H].recal_cur != 0) {
+                self.rep(Rule::PmRecalExcl, t, format!("width change {code:04b} during a recalibration"));
+            }
+        }
+        if d == D2H && self.echo_due.map(|e| e.1) == Some(code) {
+            self.echo_due = None;
+        }
+        if d == D2H && matches!(code, 6 | 7) {
+            self.quick = true;
+        }
         if let Some(p) = prev {
             // legal successors (Table 5-3 and the examples of section 7)
             let ok = p == code
                 || matches!((p, code), (3, 8) | (8, 2) | (2, 9) | (9, 1) | (1, 4) | (4, 6) | (6, 2) | (2, 5) | (5, 7) | (7, 3) | (0, 1..=3))
-                || (code == 3 && retr);
+                || (code == 3 && retr)
+                || (code == 2 && retr && matches!(p, 4 | 6));
             if !ok {
                 self.rep(Rule::PmSeq, t, format!("power management message {p:04b} followed by {code:04b}"));
             }
@@ -1021,11 +1095,45 @@ impl Checker {
         if self.cfg.cat != Cat::Dl31 {
             return;
         }
-        self.s[d].recal_cur = dl.recal;
-        if d == D2H && dl.recal != 0 {
+        let v = dl.recal;
+        let prev = self.s[d].recal_cur;
+        self.s[d].recal_cur = v;
+        if d == D2H && v != 0 {
             let host = self.s[H2D].recal_cur;
-            if !(matches!(host, 2 | 3) && dl.recal == host) {
-                self.rep(Rule::Recal, t, format!("device Recal Info {:02b} while the host sends {:02b}", dl.recal, host));
+            if !(matches!(host, 2 | 3) && v == host) {
+                self.rep(Rule::Recal, t, format!("device Recal Info {:02b} while the host sends {:02b}", v, host));
+            }
+        }
+        if !self.cfg.recal {
+            return;
+        }
+        let active = |x: u8| matches!(x, 2 | 3);
+        if d == D2H {
+            if active(prev) && v == 0 {
+                self.s[D2H].rc_dev_done = true;
+            }
+            return;
+        }
+        if !active(prev) && active(v) {
+            if v == self.s[H2D].rc_last_start {
+                self.rep(Rule::RecalSeq, t, format!("recalibration started with {v:02b} twice in a row"));
+            }
+            self.s[H2D].rc_last_start = v;
+            self.s[D2H].rc_dev_done = false;
+            if matches!(self.s[H2D].pm_last, Some(4 | 5 | 8 | 9)) || matches!(self.s[D2H].pm_last, Some(6 | 7)) {
+                self.rep(Rule::PmRecalExcl, t, format!("recalibration started during a width change (host message {:?}, device message {:?})", self.s[H2D].pm_last, self.s[D2H].pm_last));
+            }
+        } else if active(prev) && !active(v) {
+            if !self.s[D2H].rc_dev_done {
+                self.rep(Rule::RecalSeq, t, "recalibration ended before the device sent 00".into());
+            }
+            self.s[H2D].rc_done += 1;
+        }
+        if !active(v) {
+            let lanes = if self.cfg.x4ol { 4 } else { 8 };
+            let want = if self.s[H2D].rc_done % lanes == 0 { 1 } else { 0 };
+            if v != want {
+                self.rep(Rule::RecalLane, t, format!("host sends Recal Info {v:02b} with {} recalibrations done (next lane {}): {want:02b} expected", self.s[H2D].rc_done, self.s[H2D].rc_done % lanes));
             }
         }
     }

@@ -20,6 +20,7 @@ pub mod mutation;
 pub mod phy;
 pub mod phychk;
 pub mod phyrules;
+pub mod pm;
 pub mod rules;
 mod rules_since;
 pub mod tl_ops;

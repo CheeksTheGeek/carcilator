@@ -583,7 +583,11 @@ fn pm_code_ps_exact() {
 fn pm_seq_negative() {
     for (a, b) in [(3u8, 1u8), (3, 9), (2, 3), (1, 2), (8, 1), (0, 8)] {
         let mut h = H::with(pm_cfg());
-        h.idle(0, false, |d| d.pm = a);
+        let ta = h.idle(0, false, |d| d.pm = a);
+        if a >= 8 {
+            // after the dead cycles of a switch message (OC-DL-41 is about the time, this is about the order)
+            h.at(0, ta + SLOT_PS + opencapi::pm::DEAD_PS);
+        }
         let t = h.idle(0, false, |d| d.pm = b);
         assert!(h.only(Rule::PmSeq), "{a}->{b}: {}", h.dump());
         assert_eq!(h.first_t(Rule::PmSeq), t);

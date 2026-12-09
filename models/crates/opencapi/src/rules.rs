@@ -46,5 +46,11 @@ rule_enum! {
         PmCode => ("OC-DL-32", "DL 2.0 5.1.10, Table 5-3", "the power management message of an idle / replay flit is one of the codes 0000 .. 1001 (1010 .. 1111 reserved) and is 0000 unless power management is enabled"),
         PmSeq => ("OC-DL-33", "DL 2.0 7, 7.1, 7.2, Figure 7-1", "the power management message changes only along the legal width transitions (full to half to quarter and back, each through its switch / wake / ready messages)"),
         Recal => ("OC-DL-34", "DL 2.0 4.3, 7.3, Table 4-3", "Recal Info is sent only by DL 3.1; a device sends 00 unless it echoes the 10 / 11 the host is sending"),
+        PmDead => ("OC-DL-41", "DL 2.0 7.2 Note 1, 5.1.10", "after a switch message (1000 / 1001) a transmitter sends dead cycles for the time one flit takes at x4 width (5120 ps) before the running width message; a good idle or replay flit inside that time ends the dead cycles early"),
+        PmInit => ("OC-DL-42", "DL 2.0 7, 7.1, 7.2", "power management is always initiated by the host: a device sends a switch or wake message (1000, 1001, 0100, 0101) only to answer the one the host sends"),
+        PmEcho => ("OC-DL-43", "DL 2.0 7.1, 7.2, defined here (window)", "the device answers a switch or wake message of the host with the same message within the echo window (64 flit times, defined here)"),
+        RecalSeq => ("OC-DL-44", "DL 2.0 7.3", "the host starts every recalibration with Recal Info 10 or 11, alternating with the previous one, and leaves it (back to 00 / 01) only after the device has sent 00 again"),
+        RecalLane => ("OC-DL-45", "DL 2.0 7.3", "while it is not recalibrating the host sends Recal Info 01 when the next lane to recalibrate is lane 0 (every 8th recalibration on x8, every 4th on x4 OL) and 00 otherwise"),
+        PmRecalExcl => ("OC-DL-46", "DL 2.0 7, 7.3", "a width change (switch or wake message) is not started while a recalibration is in progress and a recalibration is not started while a width change is in progress"),
     }
 }
